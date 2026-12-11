@@ -9,7 +9,7 @@ Galerie, Dokumente, Dateien und automatisches Sichern aufs eigene Gerät. Kosten
 <a href="https://github.com/SkaFUU/Unforget-Releases/releases/latest"><img src="https://img.shields.io/github/v/release/SkaFUU/Unforget-Releases?label=Version" alt="Neueste Version"></a>
 <a href="https://github.com/SkaFUU/Unforget-Releases/releases"><img src="https://img.shields.io/github/downloads/SkaFUU/Unforget-Releases/total?label=Downloads" alt="Downloads"></a>
 <img src="https://img.shields.io/badge/Plattformen-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-3557d4" alt="Plattformen: Android, Windows, Linux">
-<!-- play-badge --><!-- /play-badge -->
+<!-- play-badge --><a href="https://play.google.com/store/apps/details?id=com.skafuu.unforget"><img src="https://img.shields.io/badge/Google%20Play-Unforget-3557d4" alt="Unforget bei Google Play"></a><!-- /play-badge -->
 </p>
 
 <p align="center"><a href="https://skafuu.github.io/Unforget-Releases/de.html">Website</a> ·
@@ -40,7 +40,7 @@ Gesichter erkennt nur der PC oder Server; am Handy sind Inhaltssuche und Texterk
 **Windows** – [`Unforget-Setup-1.0.0.exe`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe) laden und starten. Spätere Updates kommen in der App.
 
 <!-- play-android -->
-**Android** – [`Unforget-1.0.0-arm64.apk`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk) am Handy laden (Android 7 oder neuer, 64 Bit), öffnen und die Installation aus dieser Quelle erlauben. Google Play folgt, mit demselben Signaturschlüssel.
+**Android** – [Unforget im Google Play Store](https://play.google.com/store/apps/details?id=com.skafuu.unforget) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [`Unforget-1.0.0-arm64.apk`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.
 <!-- /play-android -->
 
 **Proxmox – eine Zeile** (empfohlen; in der Proxmox-Shell als root, Proxmox VE 8 oder 9):

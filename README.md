@@ -9,7 +9,7 @@ Gallery, documents, files and automatic backup to your own devices. Free, no acc
 <a href="https://github.com/SkaFUU/Unforget-Releases/releases/latest"><img src="https://img.shields.io/github/v/release/SkaFUU/Unforget-Releases?label=version" alt="Latest version"></a>
 <a href="https://github.com/SkaFUU/Unforget-Releases/releases"><img src="https://img.shields.io/github/downloads/SkaFUU/Unforget-Releases/total?label=downloads" alt="Downloads"></a>
 <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-3557d4" alt="Platforms: Android, Windows, Linux">
-<!-- play-badge --><!-- /play-badge -->
+<!-- play-badge --><a href="https://play.google.com/store/apps/details?id=com.skafuu.unforget"><img src="https://img.shields.io/badge/Google%20Play-Unforget-3557d4" alt="Unforget on Google Play"></a><!-- /play-badge -->
 </p>
 
 <p align="center"><a href="https://skafuu.github.io/Unforget-Releases/">Website</a> ·
@@ -40,7 +40,7 @@ Faces are recognized on the PC or server only; on the phone, content search and 
 **Windows** – download [`Unforget-Setup-1.0.0.exe`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe) and run it. Later updates come from within the app.
 
 <!-- play-android -->
-**Android** – download [`Unforget-1.0.0-arm64.apk`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk) on the phone (Android 7 or newer, 64-bit), open it and allow installing from this source. Google Play is to follow; it uses the same signing key.
+**Android** – install [Unforget from Google Play](https://play.google.com/store/apps/details?id=com.skafuu.unforget) (Android 7 or newer, 64-bit). Without the Play Store: download [`Unforget-1.0.0-arm64.apk`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk) on the phone, open it and allow installing from this source – the same app with the same signing key.
 <!-- /play-android -->
 
 **Proxmox – one line** (recommended; in the Proxmox shell as root, Proxmox VE 8 or 9):
