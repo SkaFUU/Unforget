@@ -1,0 +1,12 @@
+<en-US>
+New in 0.4.2:
+• Text: copy text from a photo – drag a frame or take the whole picture, then copy or share. Runs on the device.
+• Unforget Server: new shares go to the data drive; the dialog shows where a folder is stored and how much space is free
+• Focus frames no longer cover labels when using the keyboard
+</en-US>
+<de-DE>
+Neu in 0.4.2:
+• Text: Text aus einem Foto kopieren – Rahmen ziehen oder ganzes Bild, dann kopieren oder teilen. Läuft am Gerät.
+• Unforget Server: neue Freigaben landen auf dem Datenlaufwerk; der Dialog zeigt, wo ein Ordner liegt und wie viel frei ist
+• Fokusrahmen überdecken bei Bedienung mit der Tastatur keine Beschriftungen mehr
+</de-DE>

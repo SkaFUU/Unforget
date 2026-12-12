@@ -1,0 +1,6 @@
+src-tauri/crates/uf-core/tests/fixtures/** binary
+
+# Shell-Skripte und Docker laufen unter Linux: immer LF
+*.sh text eol=lf
+server/Dockerfile text eol=lf
+server/*.service text eol=lf

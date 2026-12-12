@@ -1,0 +1,101 @@
+# Docker-Image ghcr.io/skafuu/unforget bauen und veroeffentlichen – beim Veroeffentlichen eines Releases (Tag vX.Y.Z)
+# oder von Hand (Actions → Docker-Image → Run workflow, mit Tag). Jede Architektur baut auf ihrem eigenen Runner
+# (amd64: ubuntu-24.04, arm64: ubuntu-24.04-arm) – ohne Emulation. Danach ein gemeinsamer Eintrag fuer beide.
+# Tags: <version> (z. B. 1.1.0) und – nur bei Releases ohne Vorabkennung (-rc …) – latest.
+name: Docker-Image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag, z. B. v1.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/skafuu/unforget
+
+jobs:
+  build:
+    # nur im oeffentlichen Repo
+    if: github.repository == 'SkaFUU/Unforget'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: ${{ matrix.platform }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/SkaFUU/Unforget
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.title=Unforget Server
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+      - name: Digest merken
+        run: |
+          mkdir -p /tmp/digests
+          d="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${d#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.runner }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags fuer beide Architekturen setzen
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "Tag muss mit v beginnen: $TAG" >&2; exit 1 ;; esac
+          V="${TAG#v}"
+          T="-t $IMAGE:$V"
+          # Vorabversionen (1.2.0-rc.1) bekommen kein latest
+          case "$V" in *-*) ;; *) T="$T -t $IMAGE:latest" ;; esac
+          cd /tmp/digests
+          docker buildx imagetools create $T $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:$V"

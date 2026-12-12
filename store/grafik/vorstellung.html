@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Vorstellungsgrafik Google Play 1024x500. Aufruf: vorstellung.html?lang=de|en (Screenshot liegt daneben als shot-<lang>.png) -->
+<style>
+  html, body { margin:0; width:1024px; height:500px; overflow:hidden; }
+  body { background: radial-gradient(circle at 78% 30%, #2a4a8f 0%, #16213d 60%); color:#eef3ff; font-family: "Segoe UI", Roboto, system-ui, sans-serif; position:relative; }
+  .txt { position:absolute; left:64px; top:0; bottom:0; width:560px; display:flex; flex-direction:column; justify-content:center; }
+  .brand { display:flex; align-items:center; gap:22px; }
+  .brand img { width:104px; height:104px; border-radius:24px; }
+  h1 { font-size:68px; font-weight:700; margin:0; letter-spacing:-1px; }
+  .tag { font-size:34px; line-height:1.25; margin:34px 0 22px; font-weight:600; }
+  .tag b { color:#ffc72c; font-weight:700; }
+  .pts { font-size:22px; color:#b8c6e6; display:flex; gap:22px; flex-wrap:wrap; }
+  .phone { position:absolute; right:70px; top:38px; width:236px; height:524px; border-radius:34px; background:#0b1020; padding:10px; box-shadow:0 20px 60px rgba(0,0,0,.55); transform:rotate(4deg); }
+  .phone img { width:100%; height:100%; object-fit:cover; object-position:top; border-radius:26px; display:block; }
+</style>
+</head>
+<body>
+  <div class="txt">
+    <div class="brand"><img src="icon-512.png" alt=""><h1>Unforget</h1></div>
+    <div class="tag" id="tag"></div>
+    <div class="pts" id="pts"></div>
+  </div>
+  <div class="phone"><img id="shot" alt=""></div>
+<script>
+  const lang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'de';
+  const L = {
+    de: { tag: 'Fotos, Videos und Dokumente<br>an einem Ort – <b>ohne Cloud.</b>', pts: ['Handy', 'PC', 'Eigener Server'] },
+    en: { tag: 'Photos, videos and documents<br>in one place – <b>no cloud.</b>', pts: ['Phone', 'PC', 'Own server'] },
+  }[lang];
+  document.getElementById('tag').innerHTML = L.tag;
+  document.getElementById('pts').innerHTML = L.pts.map(p => '<span>✓ ' + p + '</span>').join('');
+  document.getElementById('shot').src = 'shot-' + lang + '.png';
+</script>
+</body>
+</html>

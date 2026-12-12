@@ -1,0 +1,24 @@
+Unforget
+Copyright (C) 2026 Michael Thallmayer (MT-Automation)
+
+Unforget (Windows app, Android app, Unforget Server, web interface and tools in this repository) is
+free software: you can redistribute it and/or modify it under the terms of the GNU Affero General
+Public License version 3 as published by the Free Software Foundation (see LICENSE). Only version 3
+applies (SPDX: AGPL-3.0-only).
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+Affero General Public License for more details.
+
+Source code: https://github.com/SkaFUU/Unforget
+The app shows this link under Settings -> About -> "Source code", also in the web interface of the
+Unforget Server (AGPL-3.0 section 13).
+
+Third-party components (libraries, recognition models, data) keep their own licenses:
+THIRD-PARTY-NOTICES.md and the folder licenses/.
+
+Contributions: see CLA.md.
+
+Names: "Unforget" and "MT-Automation" identify the original project. A modified version should
+make clear that it is modified (AGPL-3.0 section 5 a) and should not suggest that it is the
+original app.

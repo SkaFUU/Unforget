@@ -1,0 +1,14 @@
+[package]
+name = "uf-cmd"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Unforget: #[command] – Befehle einmal schreiben, aus Tauri und aus dem Server (HTTP) gleich aufrufbar"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"

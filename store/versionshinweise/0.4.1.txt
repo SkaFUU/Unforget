@@ -1,0 +1,10 @@
+<en-US>
+Unforget Server: offering shares in the Windows network (Samba) can now be switched on and off under Manage → Shares.
+New: create the Unforget Server on Proxmox with one line in the shell.
+The phone app is unchanged apart from the version number.
+</en-US>
+<de-DE>
+Unforget Server: Freigaben im Windows-Netz (Samba) lassen sich jetzt unter Verwalten → Freigaben ein- und ausschalten.
+Neu: den Unforget Server auf Proxmox mit einer Zeile in der Shell anlegen.
+Die Handy-App ist bis auf die Versionsnummer unverändert.
+</de-DE>

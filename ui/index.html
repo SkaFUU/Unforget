@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Unforget</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 18l5-5 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.5-.3 4.5 1.2 5 4"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-albums" viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/></symbol>
+  <symbol id="i-folders" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></symbol>
+  <symbol id="i-docs" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 15.5h6M9 19h4"/></symbol>
+<symbol id="i-tools"viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5"/><path d="M4 4l4 4M3 8l5-5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></symbol>
+  <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M4.5 9.5A8 8 0 1 1 6 17"/><path d="M4 4.5v5h5"/></symbol>
+  <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M19.5 9.5A8 8 0 1 0 18 17"/><path d="M20 4.5v5h-5"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 2.5V18h15.5"/><path d="M2.5 6H18v15.5"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2.2"/><path d="M9 6.5 3.5 18H9z"/><path d="M15 6.5 20.5 18H15z"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <!-- Stil 0.3: ein Satz Strich-Symbole statt Emojis (eigene Zeichnungen, keine fremde Lizenz) -->
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-vmore" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="18.5" r="1.3"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.2v.01"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3.5h6l-1 6 3 3.5H7l3-3.5zM12 13v7.5"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.3"/><circle cx="17.5" cy="6" r="2.3"/><circle cx="17.5" cy="18" r="2.3"/><path d="M8 11l7.4-4M8 13l7.4 4"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 9A8 8 0 0 0 5 8M4.5 15A8 8 0 0 0 19 16"/><path d="M5 3.5V8h4.5M19 20.5V16h-4.5"/></symbol>
+  <symbol id="i-once" viewBox="0 0 24 24"><path d="M4 12h15M14 7l5 5-5 5"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/></symbol>
+  <symbol id="i-backup" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4M12 13.5V8M9.5 10.2 12 7.8l2.5 2.4"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4.5L16.5 4a2 2 0 0 1 3 3L8 18.5z"/><path d="M14.5 6l3 3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-rows" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.6-6 7-6s6.200 2 7 6"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M8 10.5h5M10.5 8v5"/></symbol>
+  <symbol id="i-zoomout" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M8 10.5h5"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-openext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l11-6.500z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.500 12 4l8 7.500V20H4z"/></symbol>
+  <symbol id="i-textscan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 14v5h14v-5"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3.5 8.5a2 2 0 0 1 2-2h2.5l1.5-2h5l1.5 2h2.5a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17.5V5.5l10-2v12"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
+  <symbol id="i-checkall" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8 12.5l3 3 5.5-6"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="9.2" stroke-dasharray="2.2 2.6"/></symbol>
+  <symbol id="i-motion-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="9.2" stroke-dasharray="2.2 2.6"/><path d="M4 4l16 16"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="i-logo" viewBox="102 93 308 308"><defs><linearGradient id="i-logo-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#63a9ff"/><stop offset="1" stop-color="#4f55e8"/></linearGradient></defs><g stroke="none" fill="url(#i-logo-g)"><circle cx="256" cy="164" r="54"/><circle cx="343.5" cy="227.6" r="54"/><circle cx="310.1" cy="330.4" r="54"/><circle cx="201.9" cy="330.4" r="54"/><circle cx="168.5" cy="227.6" r="54"/></g><circle cx="256" cy="256" r="36" fill="#ffcf33" stroke="none"/><circle cx="256" cy="256" r="14" fill="#ffffff" stroke="none"/></symbol>
+</svg>
+
+<div id="app">
+  <nav id="nav" aria-label="Hauptmenü">
+    <div class="brand"><svg class="ic"><use href="#i-logo"/></svg><span>Unforget</span></div>
+    <!-- Welche Bibliothek(en) gezeigt werden; ab 0.4 steht hier auch „verbunden mit Server …“ -->
+    <button id="libSw" class="libsw" hidden aria-haspopup="menu"><svg class="ic"><use href="#i-pc"/></svg><span class="grow ell"></span><svg class="ic sm"><use href="#i-down"/></svg></button>
+    <button data-view="photos"><svg class="ic"><use href="#i-photos"/></svg><span>Fotos</span></button>
+    <button data-view="albums"><svg class="ic"><use href="#i-albums"/></svg><span>Alben</span></button>
+    <button data-view="map"><svg class="ic"><use href="#i-map"/></svg><span>Karte</span></button>
+    <button data-view="docs"><svg class="ic"><use href="#i-docs"/></svg><span>Dokumente</span></button>
+    <button data-view="people"><svg class="ic"><use href="#i-people"/></svg><span>Personen</span></button>
+    <div class="nav-grp">Verwalten</div>
+    <button data-view="files"><svg class="ic"><use href="#i-folders"/></svg><span>Dateien</span></button>
+    <button data-view="shares" class="srv-admin" hidden><svg class="ic"><use href="#i-disk"/></svg><span>Freigaben</span></button>
+    <button data-view="users" class="srv-admin" hidden><svg class="ic"><use href="#i-user"/></svg><span>Benutzer</span></button>
+    <button data-view="phones" class="pc-only"><svg class="ic"><use href="#i-phone"/></svg><span>Handys</span></button>
+    <button data-view="backup" class="mob-only"><svg class="ic"><use href="#i-backup"/></svg><span>Sichern</span><i class="nav-dot" hidden></i></button>
+    <button id="navMore" class="more-btn"><svg class="ic"><use href="#i-more"/></svg><span>Mehr</span></button>
+    <div class="grow"></div>
+    <button data-view="trash"><svg class="ic"><use href="#i-trash"/></svg><span>Papierkorb</span></button>
+    <button data-view="settings"><svg class="ic"><use href="#i-settings"/></svg><span>Einstellungen</span></button>
+    <!-- eine Statuszeile für alles, was läuft: Übertragung je Handy, Einlesen, sonst „Alles aktuell“ -->
+    <div id="statusBox" class="stat" role="status" aria-live="polite">
+      <div id="txStatus" class="tx-status" hidden></div>
+      <button id="status" class="st-line"><span class="st-ok" hidden><svg class="ic"><use href="#i-check"/></svg></span><span class="st-text"></span><div class="st-bar pbar"><i></i></div></button>
+    </div>
+    <button id="acctBtn" class="acct" hidden aria-haspopup="menu"><span class="ava"></span><span class="grow ell"></span><svg class="ic sm"><use href="#i-down"/></svg></button>
+  </nav>
+  <main id="main">
+    <section id="v-photos" class="view">
+      <header class="vbar">
+        <h1>Fotos</h1><span id="tlCount" class="hint"></span>
+        <div id="tlOrder" class="seg" hidden title="Reihenfolge der Suchtreffer"><button data-o="score">Beste zuerst</button><button data-o="date">Nach Datum</button></div>
+        <div class="grow"></div>
+        <input id="tlSearch" type="search" placeholder="Suchen: Traktor, Person, Ort …" title="Strg+F" aria-label="Fotos durchsuchen">
+        <button id="tlBackup" class="ibtn" title="Sichern"><svg class="ic"><use href="#i-backup"/></svg><i class="nav-dot" hidden></i></button>
+        <button id="tlFilterBtn" class="mob-only" aria-expanded="false" title="Filter: Favoriten, Personen, Zeitraum, Kamera, Foto/Video, Album, Standort"><svg class="ic"><use href="#i-filter"/></svg><span class="n"></span></button>
+        <!-- Zoom: eine Stufe fuer Kachelgroesse und Tag/Monat/Jahr (Strg+Mausrad, zwei Finger) -->
+        <div id="tlZoom" class="tl-zoom" title="Größe: kleiner = Monate, Jahre (Strg+Mausrad)">
+          <button class="zm ibtn plain" title="Verkleinern"><svg class="ic"><use href="#i-minus"/></svg></button>
+          <input type="range" min="0" max="300" step="1" aria-label="Größe der Fotos">
+          <button class="zp ibtn plain" title="Vergrößern"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <button class="zl txt" title="Stufe wechseln: Tage, Monate, Jahre"></button>
+        </div>
+        <!-- Auswahl: Teilen · Favorit · Zu Album · Löschen · ⋯ (Kopieren, Kopieren nach, Exportieren, Datum ändern …) -->
+        <div id="tlSelBar" class="selbar" hidden role="toolbar" aria-label="Auswahl">
+          <button class="x ibtn plain" title="Auswahl aufheben (Esc)"><svg class="ic"><use href="#i-close"/></svg></button><b class="n"></b>
+          <button class="all txt" title="Strg+A">Alle auswählen</button>
+          <div class="grow"></div>
+          <button class="clip" hidden>Kopieren</button>
+          <button class="copy" hidden>Kopieren nach …</button>
+          <button class="share" title="An eine andere App teilen"><svg class="ic"><use href="#i-share"/></svg><span>Teilen</span></button>
+          <button class="fav" title="Zu den Favoriten (sind alle schon Favoriten: entfernen)"><svg class="ic"><use href="#i-heart"/></svg><span>Favorit</span></button>
+          <button class="alb" title="Zu Album hinzufügen …"><svg class="ic"><use href="#i-albums"/></svg><span>Zu Album</span></button>
+          <button class="del danger" title="Löschen (Entf) – in den Papierkorb von Unforget"><svg class="ic"><use href="#i-trash"/></svg><span>Löschen</span></button>
+          <button class="more ibtn" title="Weitere Aktionen"><svg class="ic"><use href="#i-more"/></svg></button>
+        </div>
+      </header>
+      <div id="txBar" class="tx-phone" hidden></div>
+      <div id="pfBar" class="pf-bar" hidden></div>
+      <div id="tlFilters" class="sf-panel" hidden></div>
+      <div id="tlCard" hidden></div>
+      <div class="tl-wrap">
+        <div id="tl"><div id="tlInner"></div>
+          <!-- Erster Start: zwei Wege (Handy sichern oder Fotos von hier ansehen); beides geht auch später -->
+          <div id="tlEmpty" class="empty welcome" hidden>
+            <svg class="logo-big"><use href="#i-logo"/></svg>
+            <h2>Willkommen bei Unforget</h2>
+            <p>Deine Fotos und Dokumente – ohne Cloud. Womit möchtest du anfangen?</p>
+            <div class="wel-cards">
+              <div class="card wel-card main">
+                <svg class="ic"><use href="#i-phone"/></svg>
+                <b class="pc-text">Fotos vom Handy sichern</b><b class="mob-text">Fotos auf den PC sichern</b>
+                <span class="hint pc-text">Neue Handyfotos kommen von selbst hierher. Im eigenen WLAN, verschlüsselt.</span>
+                <span class="hint mob-text">Neue Fotos kommen von selbst auf deinen PC oder Server. Im eigenen WLAN, verschlüsselt.</span>
+                <button id="tlPhone" class="primary"><span class="pc-text">Handy verbinden …</span><span class="mob-text">Mit PC verbinden …</span></button>
+              </div>
+              <div class="card wel-card">
+                <svg class="ic"><use href="#i-folders"/></svg>
+                <b>Fotos von hier ansehen</b>
+                <span class="hint">Einen Ordner wählen – gern auch auf einem Netzlaufwerk. Unforget liest nur und lädt nichts hoch.</span>
+                <button id="tlAdd">Ordner hinzufügen …</button>
+              </div>
+            </div>
+            <p class="hint pc-text">Beides geht auch später: links unter „Handys“ und unter „Fotos“ → „Alle Ordner“.</p>
+          </div>
+        </div>
+        <div id="scrub"><div id="scrubMark"></div><div id="scrubBubble" hidden></div></div>
+      </div>
+    </section>
+
+    <section id="v-people" class="view" hidden>
+      <header class="vbar">
+        <h1>Personen</h1><span id="pplInfo" class="hint"></span>
+        <div class="grow"></div>
+        <button id="pplUndo" class="ibtn" title="Rückgängig (Strg+Z)" disabled><svg class="ic"><use href="#i-undo"/></svg></button>
+        <button id="pplQuiz" class="primary">Schnell zuordnen</button>
+        <button id="pplMore" class="ibtn" aria-haspopup="menu" title="Weitere Aktionen"><svg class="ic"><use href="#i-more"/></svg></button>
+      </header>
+      <div id="pplBox" class="scroll"></div>
+    </section>
+    <section id="v-map" class="view" hidden>
+      <header class="vbar">
+        <h1>Karte</h1><span id="mapCount" class="hint"></span>
+        <div class="grow"></div>
+        <button id="mapAddZone" title="Danach auf die Karte klicken" hidden>Zone setzen</button>
+        <button id="mapZones" title="Zonen zeigen und bearbeiten: Zuhause, Alltagsort, Dienstort, benannter Ort" aria-pressed="false">Zonen</button>
+        <button id="mapMore" aria-haspopup="menu" title="Kartenhintergrund aus dem Internet und Kartenquelle"><svg class="ic"><use href="#i-globe"/></svg><span>Hintergrund</span></button>
+        <button id="mapFit">Alle zeigen</button>
+      </header>
+      <div class="map-wrap">
+        <div class="map-main"><div id="mapEl"></div><div id="mapHint" class="map-hint" hidden></div></div>
+        <aside id="mapList" class="scroll"></aside>
+      </div>
+    </section>
+    <section id="v-albums" class="view" hidden>
+      <header class="vbar">
+        <h1>Alben</h1><span id="albCount" class="hint"></span><span id="albStatus" class="hint"></span>
+        <div class="grow"></div>
+        <button id="albMore" title="Wie Alben von selbst entstehen: Wohnort, Urlaube, Ausflüge, Dienstreisen, eigene Kategorien">Regeln …</button>
+        <button id="albNew" class="primary"><svg class="ic"><use href="#i-plus"/></svg><span>Neues Album …</span></button>
+      </header>
+      <div id="albChips" class="chips alb-chips"></div>
+      <div id="albBox" class="scroll"></div>
+    </section>
+    <section id="v-phones" class="view" hidden>
+    </section>
+    <section id="v-folders" class="view" hidden>
+      <header class="vbar"><h1>Ordner</h1></header>
+      <div id="fdRoots" class="fd-roots"></div>
+      <div id="fdEmpty"></div>
+      <div class="fd-wrap">
+        <div id="fdTree" class="scroll"></div>
+        <div id="fdBody" class="scroll"></div>
+      </div>
+    </section>
+    <section id="v-docs" class="view" hidden>
+      <header class="vbar">
+        <h1>Dokumente</h1><span id="docCount" class="hint"></span>
+        <div class="grow"></div>
+        <input id="docSearch" type="search" placeholder="Im Text suchen: Rechnung, Firma, Betrag …" title="Strg+F" aria-label="Dokumente durchsuchen">
+        <div id="docMode" class="seg"><button data-m="list" title="Liste" aria-label="Liste"><svg class="ic"><use href="#i-rows"/></svg></button><button data-m="grid" title="Kacheln" aria-label="Kacheln"><svg class="ic"><use href="#i-grid"/></svg></button></div>
+        <button id="docSort" hidden>Ordnen …</button>
+        <button id="docAdd" hidden>Ordner hinzufügen</button>
+        <button id="docMore" class="ibtn" aria-haspopup="menu" title="Weitere Aktionen"><svg class="ic"><use href="#i-more"/></svg></button>
+      </header>
+      <div id="docTypes" class="chips doc-types" hidden></div>
+      <div class="doc-wrap">
+        <div id="docList" class="scroll"></div>
+        <aside id="docPane" class="scroll" hidden></aside>
+      </div>
+    </section>
+    <section id="v-tools" class="view" hidden></section>
+    <section id="v-files" class="view" hidden>
+      <header class="vbar fm-head">
+        <h1>Dateien</h1><span id="fmCount" class="hint"></span>
+        <div class="grow"></div>
+        <input id="fmSearch" type="search" placeholder="In diesem Ordner suchen" aria-label="In diesem Ordner suchen">
+        <div id="fmMode" class="seg"><button data-m="list" title="Liste" aria-label="Liste"><svg class="ic"><use href="#i-rows"/></svg></button><button data-m="grid" title="Kacheln" aria-label="Kacheln"><svg class="ic"><use href="#i-grid"/></svg></button></div>
+        <button id="fmMore" class="ibtn" title="Weitere Aktionen" aria-label="Weitere Aktionen" aria-haspopup="menu"><svg class="ic"><use href="#i-more"/></svg></button>
+        <div id="fmSelBar" class="fm-selbar" hidden></div>
+      </header>
+      <div class="fm-bar">
+        <div class="fm-nav"><button id="fmBack" class="ibtn" title="Zurück (Alt+←)" aria-label="Zurück"><svg class="ic"><use href="#i-back"/></svg></button><button id="fmFwd" class="ibtn" title="Vor (Alt+→)" aria-label="Vor"><svg class="ic"><use href="#i-fwd"/></svg></button><button id="fmUpDir" class="ibtn" title="Übergeordneter Ordner (Alt+↑)" aria-label="Übergeordneter Ordner"><svg class="ic"><use href="#i-up"/></svg></button></div>
+        <div id="fmPath" class="fm-path grow"></div>
+        <div id="fmTools" class="row" hidden><button id="fmNew" title="Neuer Ordner …"><svg class="ic"><use href="#i-plus"/></svg><span>Neuer Ordner …</span></button><button id="fmUp" title="Hochladen …" hidden><svg class="ic"><use href="#i-up"/></svg><span>Hochladen …</span></button><button id="fmSend" class="primary" hidden><svg class="ic"><use href="#i-up"/></svg><span>Übertragen …</span></button><button id="fmAct" title="Aktionen für die Auswahl"><svg class="ic"><use href="#i-more"/></svg><span>Aktionen</span></button></div>
+      </div>
+      <div id="fmLoad" class="fm-load" hidden><i></i></div>
+      <div id="fmXfer" class="card fm-xfer" role="status" hidden></div>
+      <div class="fm-main">
+        <nav id="fmTree" class="fm-tree scroll" aria-label="Ordner"></nav>
+        <div class="fm-pane">
+          <div id="fmCols" class="fm-cols" hidden></div>
+          <div id="fmBody" class="scroll"></div>
+        </div>
+      </div>
+      <button id="fmFab" class="fab" title="Neuer Ordner" aria-label="Neuer Ordner" hidden><svg class="ic"><use href="#i-plus"/></svg></button>
+    </section>
+    <section id="v-shares" class="view" hidden><header class="vbar"><h1>Freigaben</h1><div class="grow"></div><button id="shNew" class="primary"><svg class="ic"><use href="#i-plus"/></svg><span>Neue Freigabe …</span></button></header><div id="shBody" class="pad scroll"></div></section>
+    <section id="v-users" class="view" hidden><header class="vbar"><h1>Benutzer</h1><div class="grow"></div><button id="usNew" class="primary"><svg class="ic"><use href="#i-plus"/></svg><span>Neuer Benutzer …</span></button></header><div id="usBody" class="pad scroll"></div></section>
+    <section id="v-trash" class="view" hidden></section>
+    <section id="v-backup" class="view" hidden></section>
+    <section id="v-settings" class="view" hidden><header class="vbar"><h1>Einstellungen</h1></header><div id="setBox" class="pad scroll"></div></section>
+  </main>
+</div>
+
+<!-- Handy: weitere Bereiche hinter „Mehr“ -->
+<div id="moreSheet" class="sheet-back" hidden>
+  <div class="more-sheet" role="dialog" aria-label="Mehr">
+    <div class="list">
+      <button class="li" data-go="map"><svg class="ic"><use href="#i-map"/></svg><b class="grow">Karte</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+      <button class="li" data-go="people"><svg class="ic"><use href="#i-people"/></svg><b class="grow">Personen</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+      <button class="li srv-admin" data-go="shares" hidden><svg class="ic"><use href="#i-disk"/></svg><b class="grow">Freigaben</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+      <button class="li srv-admin" data-go="users" hidden><svg class="ic"><use href="#i-user"/></svg><b class="grow">Benutzer</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+      <button class="li" data-go="trash"><svg class="ic"><use href="#i-trash"/></svg><b class="grow">Papierkorb</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+      <button class="li" data-go="settings"><svg class="ic"><use href="#i-settings"/></svg><b class="grow">Einstellungen</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+    </div>
+    <div id="moreStatus" class="hint"></div>
+  </div>
+</div>
+<div id="viewer" hidden>
+  <div class="v-main">
+    <div class="v-stage"></div>
+    <div class="v-top">
+      <button class="v-close" title="Schließen (Esc)"><svg class="ic pc-ic"><use href="#i-close"/></svg><svg class="ic mob-ic"><use href="#i-back"/></svg></button>
+      <span class="v-count"></span>
+      <div class="grow"></div>
+      <!-- PC: Favorit, Teilen, Bearbeiten, Info, Löschen, ⋮ · Handy: oben Zurück, Favorit, ⋮, unten Teilen, Bearbeiten, Info, Löschen -->
+      <button class="v-sound" hidden title="Ton"><svg class="ic"><use href="#i-mute"/></svg></button>
+      <button class="v-motion" hidden title="Bewegung aus"><svg class="ic"><use href="#i-motion"/></svg></button>
+      <button class="v-faces" hidden title="Gesichter im Bild zeigen und benennen (G)"><svg class="ic"><use href="#i-people"/></svg></button>
+      <button class="v-fav" title="Favorit (F)"><svg class="ic"><use href="#i-heart"/></svg></button>
+      <button class="v-text pc-only" title="Text aus dem Foto kopieren (T)"><svg class="ic"><use href="#i-textscan"/></svg></button>
+      <button class="v-share pc-only" title="Teilen"><svg class="ic"><use href="#i-share"/></svg></button>
+      <button class="v-edit" title="Zuschneiden, Drehen, Spiegeln, Geraderichten (R)"><svg class="ic"><use href="#i-crop"/></svg></button>
+      <button class="v-infobtn" title="Information (i)"><svg class="ic"><use href="#i-info"/></svg></button>
+      <button class="v-del" title="Löschen (Entf) – in den Papierkorb von Unforget"><svg class="ic"><use href="#i-trash"/></svg></button>
+      <button class="v-more" title="Öffnen, Kopieren, Im Ordner zeigen, Exportieren"><svg class="ic"><use href="#i-vmore"/></svg></button>
+    </div>
+    <button class="v-prev" title="Zurück (←)"><svg class="ic"><use href="#i-back"/></svg></button>
+    <button class="v-next" title="Weiter (→)"><svg class="ic"><use href="#i-fwd"/></svg></button>
+    <div class="v-bottom">
+      <!-- 0.4.4 Handy, Videos: eigene Zeile direkt über der Aktionsleiste (wie Google Fotos); blendet mit ihr ein und aus -->
+      <div class="vb-video" hidden>
+        <button class="vbv-play" aria-label="Pause"><svg class="ic"><use href="#i-pause"/></svg></button>
+        <span class="vbv-t">0:00</span>
+        <input class="vbv-seek" type="range" min="0" max="0" step="any" value="0" aria-label="Position im Video">
+        <span class="vbv-d">0:00</span>
+        <button class="vbv-mute" aria-label="Ton aus"><svg class="ic"><use href="#i-sound"/></svg></button>
+        <button class="vbv-full" aria-label="Vollbild"><svg class="ic"><use href="#i-expand"/></svg></button>
+      </div>
+      <div class="vb-acts">
+        <button class="vb-share"><svg class="ic"><use href="#i-share"/></svg><span>Teilen</span></button>
+        <button class="vb-text"><svg class="ic"><use href="#i-textscan"/></svg><span>Text</span></button>
+        <button class="vb-edit"><svg class="ic"><use href="#i-crop"/></svg><span>Bearbeiten</span></button>
+        <button class="vb-info"><svg class="ic"><use href="#i-info"/></svg><span>Info</span></button>
+        <button class="vb-del"><svg class="ic"><use href="#i-trash"/></svg><span>Löschen</span></button>
+      </div>
+    </div>
+  </div>
+  <aside class="v-info"></aside>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/util.js"></script>
+<script src="js/api.js"></script>
+<script src="js/thumbs.js"></script>
+<script src="js/ask.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/photofolders.js"></script>
+<script src="js/libraries.js"></script>
+<script src="js/files.js"></script>
+<script src="js/textgrab.js"></script>
+<script src="js/videoctl.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/officeview.js"></script>
+<script src="js/extview.js"></script>
+<script src="js/report.js"></script>
+<script src="js/map.js"></script>
+<script src="js/share.js"></script>
+<script src="js/albums.js"></script>
+<script src="js/folders.js"></script>
+<script src="js/fileman.js"></script>
+<script src="js/space.js"></script>
+<script src="js/docs.js"></script>
+<script src="js/search.js"></script>
+<script src="js/categories.js"></script>
+<script src="js/people.js"></script>
+<script src="js/facequiz.js"></script>
+<script src="js/tools.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/syncfolders.js"></script>
+<script src="js/phones.js"></script>
+<script src="js/qrscan.js"></script>
+<script src="js/backup.js"></script>
+<script src="js/transfer.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/account.js"></script>
+<script src="js/nas.js"></script>
+<script src="js/server.js"></script>
+<script src="js/update.js"></script>
+<script src="js/onboard.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

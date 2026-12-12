@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// Pixel aus Chrome fuer den Vergleich: volles Bild (nur dekodiert) und wie Sort My Pictures auf 1024 verkleinert
+(async () => {
+  const list = (await (await fetch('/list')).json()).slice(0, 6);
+  for (const f of list) {
+    const blob = await (await fetch('/img/' + f)).blob();
+    const full = await createImageBitmap(blob);
+    const c1 = new OffscreenCanvas(full.width, full.height);
+    c1.getContext('2d').drawImage(full, 0, 0);
+    const d1 = c1.getContext('2d').getImageData(0, 0, full.width, full.height).data;
+    await fetch(`/raw?f=${f}&k=full&w=${full.width}&h=${full.height}`, { method: 'POST', body: d1 });
+    const bmp = await createImageBitmap(blob, { resizeWidth: 1024, resizeQuality: 'medium' });
+    const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+    const c2 = new OffscreenCanvas(w, h);
+    c2.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    const d2 = c2.getContext('2d').getImageData(0, 0, w, h).data;
+    await fetch(`/raw?f=${f}&k=small&w=${w}&h=${h}&bw=${bmp.width}&bh=${bmp.height}`, { method: 'POST', body: d2 });
+  }
+  await fetch('/done', { method: 'POST' });
+})();
+</script>

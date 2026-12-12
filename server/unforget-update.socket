@@ -1,0 +1,16 @@
+# Unforget 0.4.3: Update-Helfer (root) hinter einem Socket. Nur root und die Gruppe unforget (der Unforget-Dienst)
+# duerfen ihn oeffnen. Angenommen wird nur die feste Aktion {"cmd":"update"} (unforget-nas --update-socket); der
+# Helfer startet dann unforget-update als eigene Einheit. Installation: install.sh
+[Unit]
+Description=Unforget: Update-Helfer (Socket)
+
+[Socket]
+ListenStream=/run/unforget-update.sock
+SocketUser=root
+SocketGroup=unforget
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,37 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.tmp
+/scratch/
+src-tauri/models/siglip2/
+src-tauri/pdfium/
+/build/
+src-tauri/crates/uf-core/tests/fixtures/download/
+src-tauri/models/ocr/
+src-tauri/onnxruntime/
+# Play-API-Schluessel (Dienstkonto) gehoert nie ins Repo – liegt unter %USERPROFILE%\.unforget-play\
+.unforget-play/
+key.json
+*-key.json
+*service-account*.json
+play-api*.json
+*.p12
+*.jks
+*.keystore
+
+# A8 (öffentliches Repo): Sperrdateien von Office, Schlüssel, Passwörter, Datenbanken, Protokolle, lokale Regeln
+~$*
+*.key
+*.pem
+.env
+.env.*
+# A9: Vorlage für Docker Compose (enthält keine Geheimnisse)
+!server/.env.example
+*passwort*.txt
+*password*.txt
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+CLAUDE.local.md

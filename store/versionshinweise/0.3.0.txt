@@ -1,0 +1,16 @@
+<en-US>
+• New layout: Photos · Albums · Documents · Backup · More – light and dark
+• Backup per folder: keep backed up, once or off; also in the background (Wi-Fi only by default, can be switched off)
+• Backs up all file types with all files access
+• Documents: large view with zoom, select and copy text; export by period and type
+• Faster: faces are detected on the PC, names come with syncing
+• Tax folder removed
+</en-US>
+<de-DE>
+• Neue Bedienung: Fotos · Alben · Dokumente · Sichern · Mehr – hell und dunkel
+• Sichern je Ordner: laufend, einmal oder aus; auch im Hintergrund (standardmäßig nur im WLAN, abschaltbar)
+• Sichert mit Zugriff auf alle Dateien alle Dateiarten
+• Dokumente: große Ansicht mit Zoom, Text markieren und kopieren; Export nach Zeitraum und Art
+• Schneller: Gesichter erkennt der PC, Namen kommen mit dem Abgleich
+• Steuermappe entfernt
+</de-DE>

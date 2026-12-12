@@ -1,0 +1,15 @@
+# Unforget 0.4: Samba-Helfer (root) hinter einem Socket. Nur root und die Gruppe unforget (der Unforget-Dienst)
+# duerfen ihn oeffnen. Je Verbindung startet systemd unforget-nas@.service. Installation: server/install-nas.sh
+[Unit]
+Description=Unforget: Samba-Helfer (Socket)
+
+[Socket]
+ListenStream=/run/unforget-nas.sock
+SocketUser=root
+SocketGroup=unforget
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

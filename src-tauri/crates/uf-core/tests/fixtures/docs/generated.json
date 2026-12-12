@@ -1,0 +1,12 @@
+{
+ "2024-03-12 Rechnung Musterwerk.pdf": "Text-PDF, 2 Seiten, Datum im Namen",
+ "scan-rechnung.pdf": "gescannte PDF (Bild), braucht Texterkennung",
+ "kassenzettel.jpg": "Foto eines Kassenzettels",
+ "kassenzettel-quer.jpg": "quer, Texterkennung muss drehen",
+ "kassenzettel-schraeg.jpg": "7 Grad schraeg, Zeilen muessen zusammenbleiben",
+ "garantie.docx": "Word mit Kopfzeile, Tabelle, Erstelldatum",
+ "~$garantie.docx": "Sperrdatei, muss fehlen",
+ "haushaltsbuch.xlsx": "Excel, zwei Blaetter",
+ "vertrag.odt": "ODT von Hand",
+ "kontoauszug-geschuetzt.pdf": "PDF mit Passwort"
+}

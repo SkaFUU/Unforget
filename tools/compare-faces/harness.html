@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sort My Pictures – Gesichter (Vergleich)</title>
+<!-- Laeuft die unveraenderte Gesichtserkennung von Sort My Pictures auf der Stichprobe (siehe run-old.js) -->
+<script src="/old/src/vendor/ort-wasm.js"></script>
+<script src="/old/src/vendor/face-models.js"></script>
+<script>const Util = { idb: { get: async () => null, set: async () => {} } }; const T = s => s;</script>
+<script src="/old/src/js/faces.js"></script>
+<script>
+(async () => {
+  try {
+    const list = await (await fetch('/list')).json();
+    const threads = await Faces.load();
+    const t0 = performance.now();
+    const out = new Array(list.length);
+    let next = 0;
+    // wie scanAll: ein Lauf mehr als Worker
+    const lane = async () => {
+      while (next < list.length) {
+        const i = next++;
+        const blob = await (await fetch('/img/' + encodeURIComponent(list[i]))).blob();
+        try {
+          const f = await Faces.detect(blob, { faceMinSize: 40 });
+          out[i] = { file: list[i], faces: f.map(x => ({ bbox: x.box, q: x.q, emb: Array.from(x.d) })) };
+        } catch (e) { out[i] = { file: list[i], error: String(e) }; }
+      }
+    };
+    await Promise.all(Array.from({ length: threads + 1 }, lane));
+    const secs = (performance.now() - t0) / 1000;
+    await fetch('/result', { method: 'POST', body: JSON.stringify({ mode: 'old', lanes: threads, secs, photos: out }) });
+  } catch (e) {
+    await fetch('/result', { method: 'POST', body: JSON.stringify({ error: String(e?.stack || e) }) });
+  }
+})();
+</script>

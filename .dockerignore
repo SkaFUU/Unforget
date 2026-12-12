@@ -1,0 +1,16 @@
+# Docker-Build (server/Dockerfile) braucht nur Quellen, ui, Lizenzen und die Gesichtsmodelle
+.git
+build
+node_modules
+docs
+store
+proxmox
+src-tauri/target
+src-tauri/gen
+src-tauri/pdfium
+src-tauri/onnxruntime
+src-tauri/models/ocr
+src-tauri/models/siglip2
+src-tauri/crates/uf-core/tests/fixtures
+**/*.apk
+**/*.aab

@@ -1,0 +1,12 @@
+<en-US>
+New in 0.4.3:
+• Unforget Server: updates from the browser – notice for administrators, "Update now", automatic rollback if the new version does not start, optional nightly updates
+• Esc closes the file view, also while editing text (asks first if there are unsaved changes) and with videos
+• Larger touch targets in "Free up space"
+</en-US>
+<de-DE>
+Neu in 0.4.3:
+• Unforget Server: Updates im Browser – Hinweis für Verwalter, „Jetzt aktualisieren“, automatisch zurück, falls die neue Version nicht startet, auf Wunsch nachts automatisch
+• Esc schließt die Datei-Ansicht, auch beim Textbearbeiten (mit Rückfrage bei ungespeicherten Änderungen) und bei Videos
+• Größere Tippflächen in „Platz schaffen“
+</de-DE>

@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unforget Server – for NAS and Linux, no cloud</title>
+<meta name="description" content="The Unforget Server for your Linux machine, Proxmox or a NAS running Linux containers: the whole family’s photos, videos and documents in one place, one user per person, shares in Windows Explorer – no cloud.">
+<meta name="theme-color" content="#16213d">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget/server.html">
+<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget/server-de.html">
+<link rel="stylesheet" href="site.css?v=1.0.0c">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header><div class="wrap">
+  <a class="name" href="index.html?en"><img src="icon.svg" alt="" width="34" height="34">Unforget</a>
+  <nav><a class="pg" href="#tour">Tour</a><a class="pg" href="#install">Install</a><a class="pg" href="#security">Security</a><a class="pg" href="guide.html">Guide</a><a class="pg" href="index.html?en">Home</a><span class="lang"><a href="server-de.html" hreflang="de" lang="de">DE</a> · <b>EN</b></span></nav>
+</div></header>
+
+<section class="hero"><div class="wrap">
+  <p class="kicker">Free · no cloud · Debian 12 · Proxmox · Docker · NAS with Linux</p>
+  <h1>Unforget Server.<br><span>For NAS and Linux.</span></h1>
+  <p class="lead">Your photos, videos and documents in one place – on your phone, PC and your own server. No cloud. For the whole family, with users and shares.</p>
+  <div class="btns" id="dl" data-page="server">
+    <a class="btn main" data-os="linux" href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/unforget-server-linux-x64.tar.gz"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3v11.2l4.1-4.1 1.4 1.4L12 17l-5.5-5.5 1.4-1.4 4.1 4.1V3zM4 19h16v2H4z"/></svg><span>Linux server<small>version 1.0.0 · Debian 12 · x64</small></span></a>
+    <a class="btn" data-os="android" href="https://play.google.com/store/apps/details?id=com.skafuu.unforget"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9h12v8a1 1 0 0 1-1 1h-1v3h-2v-3h-4v3H8v-3H7a1 1 0 0 1-1-1zM4 9h1v7H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm15 0h1a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1zM7.3 3.6l.9-.5 1.2 2A6 6 0 0 1 12 4.5a6 6 0 0 1 2.6.6l1.2-2 .9.5-1.2 2A5 5 0 0 1 18 8H6a5 5 0 0 1 2.5-2.4zM9.5 6.5a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2zm5 0a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2z"/></svg><span>Google Play<small>Android 7+ · free</small></span></a>
+    <a class="btn" data-os="win" href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg><span>Windows<small>version 1.0.0 · Windows 10/11</small></span></a>
+  </div>
+  <p class="apk-alt">Without the Play Store: <a href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk">download APK 1.0.0 directly</a></p>
+  <p class="dl-hint" id="dlHint" hidden>The one for your device comes first – the others are right next to it.</p>
+  <div class="hero-shot"><figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/en/s-fotos-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/en/s-fotos-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/en/s-fotos-hell.webp?v=1.0.0"><img src="img/en/s-fotos-hell.jpg?v=1.0.0" alt="Unforget Server in the browser: photos by month (test pictures)" width="1280" height="800" fetchpriority="high" decoding="async"></picture></figure></div>
+</div></section>
+
+<main class="wrap" id="main">
+  <ul class="chips"><li>Users</li><li>Shares</li><li>Windows Explorer</li><li>Browser</li><li>Faces</li><li>Content search</li><li>Text recognition</li><li>Proxmox</li></ul>
+
+  <section class="part" id="tour">
+    <h2>One server. <b>The whole family.</b></h2>
+    <p class="intro">The Unforget Server does what the PC would otherwise do – and adds users and shares.</p>
+    <div class="tour">
+    <div class="row">
+      <div class="txt"><p class="eyebrow">Users & shares</p><h3>One user per person. <b>Shares with rights.</b></h3><p>Everyone backs up their phone to the server and sees their own photos. What you have in common, you share – also as a network drive in Windows Explorer, with the same password.</p><ul><li><b>Read or write.</b> Rights per share and user, with a trash.</li><li><b>In the Windows network only if you want.</b> You switch Samba on and off in Unforget under Manage → Shares – users and rights stay.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/en/s-benutzer-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/en/s-benutzer-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/en/s-benutzer-hell.webp?v=1.0.0"><img src="img/en/s-benutzer-hell.jpg?v=1.0.0" alt="Users on the server: two test users" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row flip">
+      <div class="txt"><p class="eyebrow">The server computes</p><h3>Faces, content, text. <b>Even at night.</b></h3><p>Face recognition, content search and text recognition run on the server – no PC has to be on.</p><ul><li><b>In the browser or the app.</b> Sign in in the browser, or use Unforget for Windows with the “This PC · Server” switch.</li><li><b>Move from the PC.</b> Move an existing library to the server, names and albums included.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/en/d-suche-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/en/d-suche-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/en/d-suche-hell.webp?v=1.0.0"><img src="img/en/d-suche-hell.jpg?v=1.0.0" alt="Search for “glacier” (test pictures)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row">
+      <div class="txt"><p class="eyebrow">Files</p><h3>The server’s files. <b>View them right away.</b></h3><p>View photos, videos, PDF and text in the server’s folders, with thumbnails – in the browser, the Windows app and on the phone. Text files can be edited.</p><ul><li><b>Rights apply everywhere.</b> Everyone only sees what their shares allow.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/en/d-dateien-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/en/d-dateien-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/en/d-dateien-hell.webp?v=1.0.0"><img src="img/en/d-dateien-hell.jpg?v=1.0.0" alt="Files: folder with photos and a video (test data)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row flip phone-pic">
+      <div class="txt"><p class="eyebrow">Phones</p><h3>Back up phones. <b>Straight to the server.</b></h3><p>Each person signs in, opens “Connect phone …” and scans the code on the phone. New photos and the chosen folders then arrive by themselves – on your own Wi‑Fi, encrypted.</p><ul><li><b>Free up space.</b> What is verifiably on the server can leave the phone – restorable from the trash for 30 days.</li></ul></div>
+      <figure class="pic phone"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/en/p-fotos-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/en/p-fotos-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/en/p-fotos-hell.webp?v=1.0.0"><img src="img/en/p-fotos-hell.jpg?v=1.0.0" alt="Unforget on the phone: photos by month (test pictures)" width="648" height="1440" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    </div>
+  </section>
+
+  <section class="part" id="how">
+    <h2>How it works</h2>
+  <ol class="steps">
+    <li><b>Install the server.</b><br>On Proxmox, one line in the shell creates the container. With Docker, the ready-made image; otherwise the Linux package. All of it is below, ready to copy.</li>
+    <li><b>Add users.</b><br>Set up in the browser: add photo folders, one user per person.</li>
+    <li><b>Pair the phones.</b><br>Each person installs Unforget on the phone, signs in on the server and scans the code under “Backup”.</li>
+  </ol>
+  </section>
+
+  <section class="part" id="install">
+    <h2>Install</h2>
+    <div class="dl px" id="proxmox">
+      <h3>Proxmox: one line (recommended)</h3>
+      <p>In the Proxmox shell (node → Shell, as root), Proxmox VE 8 or 9:</p>
+      <div class="codebox"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh)"</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div>
+      <p>Prefer to look first, then run:</p>
+      <div class="codebox"><pre><code>curl -fsSLO https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh
+less unforget.sh
+bash unforget.sh</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div>
+      <ul><li><b>Standard or Advanced.</b> Standard means just confirm: 4 cores, 6 GB RAM, a 100 GB data drive, DHCP. Advanced lets you set the CT number, storage, sizes, cores, RAM, network and data drive yourself.</li><li><b>What happens:</b> a Debian 12 container is created, unprivileged. Unforget comes from the latest release, with a verified checksum. The data drive is mounted at <code>/srv/nas</code> and can be enlarged in the Proxmox GUI. At the end you get the address and the setup code.</li><li><b>Samba starts switched off.</b> For Windows Explorer you switch it on in Unforget under Manage → Shares.</li><li><b>Nothing else is changed:</b> no existing containers, storage, network, firewall or backup jobs. If the CT number is taken, the script stops.</li><li><b>Update:</b> <code>unforget-update</code> in the container or <code>bash unforget.sh update &lt;CT number&gt;</code> on the host. Data, users and shares stay.</li></ul>
+      <p class="note">Deleting the container also deletes the data drive – unless it is detached first. By default it is not part of Proxmox backups: back up your photos separately, e.g. with ZFS snapshots.</p>
+    </div>
+    <div class="dl" id="docker">
+      <h3>Docker: ready-made image (x64 and ARM64)</h3>
+      <p>For machines and NAS devices with Docker Compose, including a Raspberry Pi 4/5 with a 64-bit system. Faces, text recognition and content search are built in.</p>
+      <div class="codebox"><pre><code>mkdir unforget &amp;&amp; cd unforget
+curl -fsSLO https://raw.githubusercontent.com/SkaFUU/Unforget/main/server/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/SkaFUU/Unforget/main/server/.env.example
+nano .env          # FOTOS=/path/to/your/photos, PUID/PGID
+docker compose up -d
+docker compose logs | grep Einrichtungs-Code</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div>
+      <ul><li><b>Permissions:</b> in the container Unforget runs as <code>PUID</code>/<code>PGID</code> from <code>.env</code> – this user must be able to read the photos (and write, to tidy up), e.g. the owner of the photos (<code>id -u</code>, <code>id -g</code>). In the browser you add the folder as <code>/fotos</code>.</li><li><b>Update:</b> <code>docker compose pull &amp;&amp; docker compose up -d</code> – the data folder stays. Shares in the Windows network (Samba) need the Proxmox script or the package.</li></ul>
+    </div>
+    <div class="dl">
+      <h3>Linux package (without the Proxmox script or Docker): what you need</h3>
+      <ul><li>Debian 12 on x64, e.g. an unprivileged Proxmox LXC with 4 cores, 4–8 GB RAM and 20 GB of space.</li><li>Photo folders and shares live under <code>/srv</code>; mount drives or ZFS datasets there.</li><li>Off-the-shelf NAS devices without Linux containers can’t run the Unforget Server – but you can add them on the phone as a network drive.</li></ul>
+      <p class="note">The server only answers addresses from your own network or VPN. Don’t expose it to the internet with port forwarding – use your VPN (e.g. WireGuard) when you’re away.</p>
+    </div>
+    <div class="dl">
+      <h3>1. Download, verify and install the package (as root in the container)</h3>
+      <div class="codebox"><pre><code>wget https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/unforget-server-linux-x64.tar.gz
+echo "7c6a750c0a322c5556e954f47096d5b605294b5368d43fb392b7927cecb037ea  unforget-server-linux-x64.tar.gz" | sha256sum -c
+tar xzf unforget-server-linux-x64.tar.gz &amp;&amp; cd unforget-server-*
+sh install.sh          # server only – or: sh install.sh --nas-off (with the Samba helper, switch on in Manage → Shares)</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div>
+      <p class="note">SHA-256 of version 1.0.0: <code>7c6a750c0a322c5556e954f47096d5b605294b5368d43fb392b7927cecb037ea</code></p>
+      <p>Check the time zone: <code>timedatectl set-timezone Europe/Vienna</code> – otherwise video capture times are shifted.</p>
+    </div>
+    <div class="dl">
+      <h3>2. Mount your folders (Proxmox host, example container 107)</h3>
+      <div class="codebox"><pre><code>pct set 107 -mp0 /zpool/fotos,mp=/srv/fotos</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div>
+      <p>In unprivileged containers the <code>unforget</code> service must be able to read and write the files: <code>pct exec &lt;CT&gt; -- id unforget</code> shows e.g. uid 999 / gid 996, which are 100999 / 100996 on the host – <code>chown 100999:100996 /zpool/fotos</code>. The detailed guide is in the package as <code>LIESMICH.md</code> (German).</p>
+    </div>
+    <div class="dl">
+      <h3>3. Set up in the browser</h3>
+      <ol><li>Open <code>http://&lt;server-address&gt;:8080</code>. <code>journalctl -u unforget | grep Einrichtungs-Code</code> shows the setup code. The first user is the administrator.</li><li><b>Photos → All folders → Add folder:</b> add photo folders, e.g. <code>/srv/fotos</code>.</li><li><b>Manage → Users / Shares:</b> one user per person, each gets their own share; shared folders with rights.</li><li><b>Connect phones:</b> each person signs in, opens “Connect phone …” and scans the code with Unforget on the phone.</li></ol>
+    </div>
+    <div class="dl">
+      <h3>Updates and backup</h3>
+      <ul><li><b>Update:</b> created with the Proxmox script: <code>unforget-update</code> in the container. Otherwise download the new package, unpack it, <code>sh install.sh</code>. Data, users, shares and Samba on/off stay.</li><li><b>Backup:</b> <code>/var/lib/unforget</code> (database, thumbnails, users) and your folders under <code>/srv</code>. Mounted datasets are not part of the container’s Proxmox backup – back them up yourself, e.g. with ZFS snapshots.</li></ul>
+    </div>
+  </section>
+
+  <section class="part" id="security">
+    <h2>On your own network. <b>Under your control.</b></h2>
+    <p class="intro">What the server does, what it doesn’t – and what is up to you.</p>
+  <div class="cards">
+    <div><h3>Own network only</h3><p>The server only answers addresses from private networks (LAN, VPN). You allow further networks explicitly.</p></div>
+    <div><h3>Passwords only as a hash</h3><p>The server stores passwords only as a hash (argon2). Everyone sees only their own photos and the shares they have rights to.</p></div>
+    <div><h3>No account with us</h3><p>Server, users and data stay with you. We have no access and receive nothing.</p></div>
+    <div><h3>Encrypted from the phone</h3><p>Phones back up end-to-end encrypted (ChaCha20-Poly1305) straight to the server.</p></div>
+  </div>
+  <div class="limits"><h3>To be honest</h3><ul><li><b>Your backup.</b> The server backs up the phones – back up the server itself (<code>/var/lib/unforget</code>, <code>/srv</code>) as well.</li><li><b>No remote access built in.</b> Only through your own VPN.</li><li><b>Linux containers required.</b> Off-the-shelf NAS devices without containers can’t run the server.</li></ul></div>
+  </section>
+
+  <section class="part" id="compare">
+    <h2>Unforget compared</h2>
+  <div class="cmp-wrap"><table class="cmp">
+    <thead><tr><th></th><th class="us">Unforget</th><th>Cloud photo service</th><th>NAS photo app</th><th>File manager app</th></tr></thead>
+    <tbody>
+      <tr><th>Cloud required</th><td class="us">No</td><td>Yes</td><td>No</td><td>No</td></tr>
+      <tr><th>Recognizes documents (type, amount, due dates)</th><td class="us">Yes</td><td>Rarely</td><td>Rarely</td><td>No</td></tr>
+      <tr><th>Free up phone storage</th><td class="us">Yes – only what is backed up</td><td>Yes</td><td>Partly</td><td>By hand</td></tr>
+      <tr><th>Own server</th><td class="us">Yes – PC, Linux server or NAS running Linux</td><td>No</td><td>Yes – the maker’s NAS</td><td>No</td></tr>
+      <tr><th>Cost</th><td class="us">Free, no subscription</td><td>Usually a subscription above a storage size</td><td>Buying the NAS</td><td>Usually free</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note-s">Typical for such services and apps – individual products differ.</p>
+  </section>
+
+  <section class="part" id="faq">
+    <h2>Frequently asked questions</h2>
+  <div class="faq">
+    <details><summary>Do I need a PC?</summary><p>No. The server takes the PC’s place: phones back up to it, it detects faces and content, and you use it in the browser. You can use the Windows app as well, but you don’t have to.</p></details>
+    <details><summary>Where are my photos?</summary><p>On the phone they stay where they are. Backed-up copies are on your server in the folders under <code>/srv</code>; database and thumbnails are in <code>/var/lib/unforget</code>. Nothing is stored with us or in a cloud.</p></details>
+    <details><summary>What happens when I get a new phone?</summary><p>Install Unforget on the new phone, sign in on the server and pair again. Names, albums and favourites come with syncing; you can bring backed-up photos and files back to the phone under “Files” whenever you want them there.</p></details>
+    <details><summary>What does Unforget cost?</summary><p>Nothing. Server, phone app and Windows app are free – no subscription, no ads, no in-app purchases. You only need your own machine or NAS.</p></details>
+    <details><summary>What can the phone do on its own?</summary><p>Gallery with motion photos, map, albums and editing; documents with type, amount and due dates and full-text search; view, organize and edit files; add network drives. Content search and text recognition in photos are add-ons on the phone. Only the server or PC detects faces.</p></details>
+    <details><summary>Does it run on my NAS?</summary><p>If it can run Linux containers (e.g. Debian 12 on x64), yes. Off-the-shelf NAS devices without containers can’t run the Unforget Server – but you can add them on the phone as a network drive.</p></details>
+  </div>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <a href="guide.html">Guide</a><a href="https://www.mt-automation.at/unforget/privacy/">Privacy policy</a><a href="https://www.mt-automation.at/unforget/terms/">Terms of use</a><a href="https://www.mt-automation.at/impressum.html">Imprint</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Austria
+</div></footer>
+<script src="site.js?v=1.0.0" defer></script>
+</body>
+</html>

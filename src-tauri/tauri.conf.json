@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Unforget",
+  "version": "1.1.0-rc.5",
+  "identifier": "com.skafuu.unforget",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Unforget",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 360,
+        "minHeight": 480,
+        "backgroundColor": "#1d2024",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob: uf: http://uf.localhost https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://*.tile.opentopomap.org; media-src 'self' uf: http://uf.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost uf: http://uf.localhost https://nominatim.openstreetmap.org https://tile.openstreetmap.org https://*.tile.opentopomap.org"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": { "models/yunet.onnx": "models/yunet.onnx", "models/sface.onnx": "models/sface.onnx", "models/siglip2/": "models/siglip2/", "pdfium/pdfium.dll": "pdfium/pdfium.dll", "models/ocr/": "models/ocr/", "../licenses/": "licenses/", "../LICENSE": "licenses/LICENSE-unforget.txt" },
+    "category": "Photography",
+    "shortDescription": "Photos, videos and documents in one place – no cloud",
+    "copyright": "© 2026 MT-Automation",
+    "windows": {
+      "nsis": { "installerHooks": "nsis-hooks.nsh", "languages": ["English", "German"], "displayLanguageSelector": false }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4OUU3MjRBNUVFRTg2RDIKUldUU2h1NWVTbktlZUkyMFp4Q0hRSW5YTDhCcWQzdjRMWFUrWGM5UjdtaHMwL0hHR3VoUm82aGIK",
+      "endpoints": ["https://github.com/SkaFUU/Unforget/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

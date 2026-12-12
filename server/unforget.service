@@ -1,0 +1,21 @@
+# systemd-Dienst fuer die Unforget Server-Edition (Proxmox-LXC, Debian 12). Installation: docs/server-installation.md
+[Unit]
+Description=Unforget Server-Edition
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=unforget
+ExecStart=/opt/unforget/unforget-server --data /var/lib/unforget --listen 0.0.0.0:8080
+Restart=always
+RestartSec=3
+# abschotten: nur Datenordner und /srv beschreibbar (Fotos, Freigaben, Papierkorb, Drehen, Abgleich-Ziel).
+# Samba aendert nicht dieser Dienst, sondern der Helfer unforget-nas (eigener Dienst, server/install-nas.sh).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/unforget /srv
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+# Unforget 0.4.3: Update-Helfer, eine Verbindung = ein Aufruf (unforget-update.socket). Laeuft als root und kennt nur
+# die Aktion „update“: dann startet er /usr/local/bin/unforget-update --ui als eigene Einheit (unforget-upgrade),
+# die einen Neustart von unforget uebersteht. Keine Befehle, URLs oder Pfade vom Dienst –
+# siehe src-tauri/crates/uf-server/src/bin/unforget-nas.rs (update_request)
+[Unit]
+Description=Unforget: Update-Helfer
+
+[Service]
+ExecStart=/opt/unforget/unforget-nas --update-socket
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+PrivateTmp=yes
+ProtectHome=yes
+TimeoutSec=30

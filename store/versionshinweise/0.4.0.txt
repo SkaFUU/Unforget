@@ -1,0 +1,18 @@
+<en-US>
+New in 0.4:
+• Motion photos play
+• New photos show up in the gallery right away
+• Files: view photos, videos, PDF and text right in Unforget – with thumbnails on PC, server and network drive too
+• Edit text files
+• New: Unforget Server for NAS and Linux
+• Many improvements to handling and display
+</en-US>
+<de-DE>
+Neu in 0.4:
+• Bewegte Fotos spielen ab
+• Neue Fotos sind sofort in der Galerie
+• Dateien: Fotos, Videos, PDF und Text direkt in Unforget ansehen – mit Vorschaubildern auch auf PC, Server und Netzlaufwerk
+• Textdateien bearbeiten
+• Neu: Unforget Server für NAS und Linux
+• Viele Verbesserungen an Bedienung und Darstellung
+</de-DE>

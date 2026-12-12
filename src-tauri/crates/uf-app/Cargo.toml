@@ -1,0 +1,31 @@
+[package]
+name = "uf-app"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Unforget: Befehle der App (ohne Tauri) – gemeinsam fuer die Tauri-Huelle und unforget-server"
+
+[dependencies]
+uf-core = { path = "../uf-core" }
+uf-cmd = { path = "../uf-cmd" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+# Zusatzpakete laden (nur auf Knopfdruck)
+ureq = "3"
+rayon = "1"
+parking_lot = "0.12"
+percent-encoding = "2"
+# Abgleich PC/Server <-> Handy (syncnet.rs): Anfragen annehmen, QR-Code zum Koppeln
+tiny_http = "0.12"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# eigene Laufzeit fuer asynchrone Befehle (wie tauri::async_runtime), Anfragen/Antworten des uf-Protokolls
+tokio = { version = "1", features = ["rt-multi-thread"] }
+http = "1"
+smb2 = "0.43"
+base64 = "0.22"
+blake3 = "1"
+
+# PC/Server: Bibliotheksordner ueberwachen (neue Dateien sofort in der Galerie, watch.rs); am Handy meldet Android
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }

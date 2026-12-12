@@ -1,0 +1,26 @@
+{
+ "source": "nasa-sts132-crew.jpg",
+ "width": 1200,
+ "height": 798,
+ "files": {
+  "jpeg-exif.jpg": 173564,
+  "jpeg-orient6.jpg": 174253,
+  "jpeg-noorient.jpg": 173552,
+  "jpeg-sideways.jpg": 159633,
+  "jpeg-exif-quirk.jpg": 173564,
+  "IMG_20230621_143208.jpg": 173257,
+  "IMG-20230621-WA0003.jpg": 127730,
+  "png-exif.png": 235036,
+  "png-plain.png": 234727,
+  "webp-exif.webp": 78598,
+  "tiff-exif.tif": 462948,
+  "heic-exif.heic": 385487,
+  "avif-exif.avif": 74123,
+  "gif-plain.gif": 89654,
+  "bmp-plain.bmp": 459414,
+  "VID_20230621_143208.mp4": 23423,
+  "video-3gpp-loci.mp4": 23481,
+  "video-apple.mov": 23728,
+  "video-rotated.mp4": 24208
+ }
+}

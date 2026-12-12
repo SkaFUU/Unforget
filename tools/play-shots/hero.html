@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Produktbild der Website/README: PC-Fenster + Handy. Aufruf: hero.html?pc=<url>&phone=<url>&bg=0|1  (von hero.mjs) -->
+<style>
+  html, body { margin:0; width:1600px; height:1000px; overflow:hidden; background:transparent; }
+  body.bg { background:#16213d; }
+  .pc { position:absolute; left:20px; top:40px; width:1240px; border-radius:14px; overflow:hidden;
+        box-shadow:0 30px 70px rgba(0,0,0,.35), 0 0 0 1px rgba(127,127,127,.35); background:#fff; }
+  .bar { height:34px; display:flex; align-items:center; gap:8px; padding:0 14px; background:#e9ecf1; }
+  body.dark .bar { background:#24282f; }
+  .bar i { width:12px; height:12px; border-radius:50%; background:#c4c9d1; display:block; }
+  body.dark .bar i { background:#4a505a; }
+  .pc img { width:1240px; height:775px; display:block; }
+  .phone { position:absolute; right:30px; bottom:20px; width:330px; height:720px; padding:12px; border-radius:46px; background:#0b1020;
+           box-shadow:0 30px 70px rgba(0,0,0,.45), inset 0 0 0 2px #2a3150; box-sizing:border-box; }
+  .phone img { width:100%; height:100%; object-fit:cover; object-position:top; border-radius:35px; display:block; }
+</style>
+</head>
+<body>
+  <div class="pc"><div class="bar"><i></i><i></i><i></i></div><img id="pc" alt=""></div>
+  <div class="phone"><img id="phone" alt=""></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  if (q.get('bg') === '1') document.body.classList.add('bg');
+  if (q.get('dark') === '1') document.body.classList.add('dark');
+  document.getElementById('pc').src = q.get('pc');
+  document.getElementById('phone').src = q.get('phone');
+</script>
+</body>
+</html>

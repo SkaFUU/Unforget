@@ -1,0 +1,30 @@
+[package]
+name = "uf-server"
+version = "1.1.0-rc.5"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Unforget Server-Edition: ohne Bildschirm (Linux), Browser-Oberflaeche mit Anmeldung, nur LAN/VPN"
+
+[[bin]]
+name = "unforget-server"
+path = "src/main.rs"
+
+[dependencies]
+uf-app = { path = "../uf-app" }
+uf-core = { path = "../uf-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+parking_lot = "0.12"
+tiny_http = "0.12"
+http = "1"
+# Passwort der Anmeldung (nur als Hash gespeichert)
+argon2 = "0.5"
+blake3 = "1"
+# 0.4.3 Update-Prüfung (latest.json) und Ortszeit des nächtlichen Fensters
+ureq = "3"
+chrono = "0.4"
+
+# 1.1.0 (A9 M2): SIGTERM/SIGINT abfangen (docker stop, Strg+C) und sauber beenden
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

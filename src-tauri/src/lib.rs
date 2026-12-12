@@ -1,0 +1,368 @@
+// Unforget: Tauri-Huelle (PC, Handy) um die App ohne Huelle (crates/uf-app). Hier nur, was es nur mit Tauri gibt:
+// Fenster, Taskleiste, Meldungen, Updater, Dialoge, das uf-Protokoll der WebView und das Android-Plugin.
+// Alle Befehle der Oberflaeche laufen ueber `uf` (Name + JSON) in uf_app::dispatch – genau wie im Server.
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{Emitter, Manager};
+use uf_app::{err, AppState, R};
+
+#[cfg(desktop)]
+mod tray;
+// Android: Sichern im Hintergrund – Aufrufe aus Kotlin ueber JNI (auch ohne Fenster)
+#[cfg(target_os = "android")]
+mod android_bg;
+
+/// Host fuer uf-app: Ereignisse, Pfade, Taskleiste, Meldungen ueber Tauri
+struct TauriHost(tauri::AppHandle);
+
+impl uf_app::Host for TauriHost {
+    fn emit(&self, event: &str, payload: Value) {
+        let _ = self.0.emit(event, payload);
+    }
+    fn app_data_dir(&self) -> std::io::Result<PathBuf> {
+        self.0.path().app_data_dir().map_err(std::io::Error::other)
+    }
+    fn app_local_data_dir(&self) -> std::io::Result<PathBuf> {
+        self.0.path().app_local_data_dir().map_err(std::io::Error::other)
+    }
+    fn app_cache_dir(&self) -> std::io::Result<PathBuf> {
+        self.0.path().app_cache_dir().map_err(std::io::Error::other)
+    }
+    fn resource_dir(&self) -> std::io::Result<PathBuf> {
+        self.0.path().resource_dir().map_err(std::io::Error::other)
+    }
+    fn version(&self) -> String {
+        self.0.package_info().version.to_string()
+    }
+    fn restart(&self) -> ! {
+        self.0.restart()
+    }
+    /// Fortschritt im Symbol in der Taskleiste (gruen; gelb = wartet; aus = fertig)
+    fn taskbar(&self, frac: Option<f64>, waiting: bool) {
+        #[cfg(mobile)]
+        {
+            let _ = (frac, waiting);
+        }
+        #[cfg(desktop)]
+        {
+            use tauri::window::{ProgressBarState, ProgressBarStatus};
+            let Some(w) = self.0.get_webview_window("main") else { return };
+            let st = match frac {
+                Some(f) if f < 0.999 => ProgressBarState {
+                    status: Some(if waiting { ProgressBarStatus::Paused } else { ProgressBarStatus::Normal }),
+                    progress: Some((f * 100.0) as u64),
+                },
+                _ => ProgressBarState { status: Some(ProgressBarStatus::None), progress: None },
+            };
+            let _ = w.set_progress_bar(st);
+        }
+    }
+    fn notify(&self, title: &str, body: &str) {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = self.0.notification().builder().title(title).body(body).show();
+    }
+    /// 0.4: Server in eigenem Fenster. Fremde Adresse = kein Zugriff auf die App (die Rechte in capabilities/ gelten
+    /// nur fuer das Hauptfenster „main“). Gibt es das Fenster schon: zur Adresse wechseln und nach vorn holen.
+    #[cfg(desktop)]
+    fn open_window(&self, label: &str, url: &str) -> Result<(), String> {
+        let u: tauri::Url = url.parse().map_err(|_| "Adresse ungültig".to_string())?;
+        if !matches!(u.scheme(), "http" | "https") {
+            return Err("Adresse ungültig".into());
+        }
+        // Testinstanz (UNFORGET_TEST_NOFOCUS): im Hintergrund öffnen, nichts nach vorn holen
+        let quiet = std::env::var("UNFORGET_TEST_NOFOCUS").is_ok();
+        if let Some(w) = self.0.get_webview_window(label) {
+            if w.url().map(|x| x.origin() != u.origin()).unwrap_or(true) {
+                w.navigate(u).map_err(|e| e.to_string())?;
+            }
+            if !quiet {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            return Ok(());
+        }
+        let title = format!("Unforget – Server {}", u.host_str().unwrap_or_default());
+        tauri::WebviewWindowBuilder::new(&self.0, label, tauri::WebviewUrl::External(u)).title(title).inner_size(1300.0, 860.0).min_inner_size(420.0, 500.0).focused(!quiet).visible(!quiet).build().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+fn ufapp(app: &tauri::AppHandle) -> uf_app::AppHandle {
+    app.state::<uf_app::AppHandle>().inner().clone()
+}
+
+/// Alle Befehle der Oberflaeche (ausser den Tauri-eigenen unten)
+#[tauri::command]
+async fn uf(app: tauri::AppHandle, cmd: String, args: Option<Value>) -> R<Value> {
+    let a = ufapp(&app);
+    match uf_app::dispatch(a, &cmd, args.unwrap_or(Value::Null)) {
+        Some(f) => f.await,
+        None => Err(format!("unbekannter Befehl {cmd}")),
+    }
+}
+
+// ---------- Updates (🌐, nur nach Zustimmung bzw. auf Knopfdruck) ----------
+// Neue Versionen liegen als GitHub-Release in SkaFUU/Unforget (latest.json + Update-Paket).
+// Installiert wird nur, was mit dem geheimen Schluessel des Herausgebers signiert ist (pubkey in tauri.conf.json).
+// UNFORGET_UPDATE_URL: andere Adresse fuer latest.json (zum Testen).
+#[cfg(desktop)]
+fn updater(app: &tauri::AppHandle) -> R<tauri_plugin_updater::Updater> {
+    use tauri_plugin_updater::UpdaterExt;
+    let mut b = app.updater_builder();
+    if let Ok(u) = std::env::var("UNFORGET_UPDATE_URL") {
+        b = b.endpoints(vec![u.parse().map_err(err)?]).map_err(err)?;
+    }
+    b.build().map_err(err)
+}
+
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: Option<String>,
+    date: Option<String>,
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> R<Option<UpdateInfo>> {
+    let u = updater(&app)?.check().await.map_err(|e| format!("Update-Prüfung fehlgeschlagen: {e}"))?;
+    Ok(u.map(|u| UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
+}
+
+/// Herunterladen (Fortschritt als "update-progress"), Signatur pruefen, Installer starten. Unforget wird dafuer beendet.
+#[cfg(desktop)]
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> R<()> {
+    let Some(u) = updater(&app)?.check().await.map_err(err)? else { return Err("Kein Update gefunden.".into()) };
+    let done = std::sync::atomic::AtomicU64::new(0);
+    let a = app.clone();
+    u.download_and_install(
+        |n, total| {
+            let d = done.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed) + n as u64;
+            let _ = a.emit("update-progress", (d, total));
+        },
+        || {},
+    )
+    .await
+    .map_err(|e| format!("Update fehlgeschlagen: {e}"))?;
+    app.restart();
+}
+
+// Handy: neue Versionen kommen als APK (Download aus dem Release); hier keine Pruefung im Programm
+#[cfg(mobile)]
+#[tauri::command]
+async fn update_check() -> R<Option<UpdateInfo>> {
+    Ok(None)
+}
+#[cfg(mobile)]
+#[tauri::command]
+async fn update_install() -> R<()> {
+    Err("Auf dem Handy wird Unforget über eine neue App-Version aktualisiert.".into())
+}
+
+// ---------- Teilen an andere Apps ----------
+/// Fotos an andere Apps geben: Handy = Teilen-Menue von Android, PC = Teilen-Fenster von Windows
+#[tauri::command]
+async fn share_files(app: tauri::AppHandle, window: tauri::WebviewWindow, ids: Vec<i64>, title: String) -> R<()> {
+    let a = ufapp(&app);
+    let paths = uf_core::share::paths_of(&a.state::<AppState>().db.conn().map_err(err)?, &ids).map_err(err)?;
+    if paths.is_empty() {
+        return Err("Keine Datei zum Teilen".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (&app, &window);
+        let h = uf_app::MEDIA.get().ok_or("Plugin fehlt")?;
+        let list: Vec<String> = paths.iter().map(|p| p.to_string_lossy().to_string()).collect();
+        return h.run_mobile_plugin::<serde_json::Value>("shareFiles", serde_json::json!({ "paths": list, "title": title })).map(|_| ()).map_err(err);
+    }
+    #[cfg(windows)]
+    {
+        // Dateien im Hintergrund vorbereiten, das Fenster im UI-Thread zeigen
+        let files = tauri::async_runtime::spawn_blocking(move || uf_core::platform::windows::share_load(&paths)).await.map_err(err)?.map_err(err)?;
+        let hwnd = window.hwnd().map_err(err)?.0 as isize;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(uf_core::platform::windows::share_show(hwnd, files, &title).map_err(|e| e.to_string()));
+        })
+        .map_err(err)?;
+        return tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(10)).map_err(|_| "Teilen-Fenster antwortet nicht".to_string())?)
+            .await
+            .map_err(err)?;
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (app, window, title);
+        Err("Teilen gibt es hier nicht".into())
+    }
+}
+
+// Anfragen an das uf-Protokoll laufen auf einem eigenen Pool, damit viele Kacheln gleichzeitig die
+// Oberflaeche nicht blockieren und nicht hundert Threads auf einmal Vorschaubilder rechnen
+fn proto_pool() -> &'static rayon::ThreadPool {
+    static P: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    P.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(if cfg!(mobile) { 3 } else { 6 }).thread_name(|i| format!("uf-proto-{i}")).build().unwrap())
+}
+
+/// Dateien aus „Dateien“, die woanders liegen (warten meist aufs Netz, rechnen wenig)
+fn fern_pool() -> &'static rayon::ThreadPool {
+    static P: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    P.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(6).thread_name(|i| format!("uf-fern-{i}")).build().unwrap())
+}
+
+/// Android: Dekodierer des Systems (MediaPlugin.kt) fuer Video-Standbilder und HEIC/AVIF in den Kern einhaengen
+#[cfg(target_os = "android")]
+fn media_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("ufmedia")
+        .setup(|_app, api| {
+            let h = api.register_android_plugin("com.skafuu.unforget", "MediaPlugin")?;
+            // fuer uf-app (Dateizugriff, Ordnerliste, Teilen …): Aufruf mit Namen und JSON
+            let h1 = h.clone();
+            let _ = uf_app::MEDIA.set(uf_app::host::Media(Box::new(move |cmd, args| h1.run_mobile_plugin::<Value>(cmd, args).map_err(|e| e.to_string()))));
+            uf_core::platform::set_system_decoder(Box::new(move |src, dst, size| {
+                #[derive(serde::Serialize)]
+                struct Args {
+                    src: String,
+                    dst: String,
+                    size: u32,
+                }
+                let a = Args { src: src.to_string_lossy().into(), dst: dst.to_string_lossy().into(), size };
+                // mit Zeitlimit: haengt der Dekodierer des Systems (z. B. bei einer kaputten Datei), wartet der
+                // Bild-Faden nicht ewig – die Kachel bekommt einen Fehler und wird spaeter neu versucht
+                let (tx, rx) = std::sync::mpsc::channel();
+                let h2 = h.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(h2.run_mobile_plugin::<serde_json::Value>("decode", a).map(|_| ()).map_err(|e| e.to_string()));
+                });
+                match rx.recv_timeout(std::time::Duration::from_secs(12)) {
+                    Ok(r) => r,
+                    Err(_) => {
+                        uf_core::uflog!("vorschau", "Dekodierer des Systems: Zeitlimit 12 s ueberschritten");
+                        Err("Zeitlimit beim Dekodieren".into())
+                    }
+                }
+            }));
+            Ok(())
+        })
+        .build()
+}
+
+// ---------- Windows im Hintergrund (tray.rs) ----------
+/// Statuszeile der Oberfläche -> Text am Symbol in der Taskleiste
+#[tauri::command]
+async fn tray_status(app: tauri::AppHandle, text: String) -> R<()> {
+    #[cfg(desktop)]
+    tray::status(&app, &text);
+    let _ = (&app, &text);
+    Ok(())
+}
+
+/// Nach der Frage beim ersten Schließen bzw. aus den Einstellungen: Fenster in den Hintergrund oder beenden
+#[tauri::command]
+async fn bg_apply(app: tauri::AppHandle, hide: bool) -> R<()> {
+    if hide {
+        if let Some(w) = app.get_webview_window("main") {
+            w.hide().map_err(err)?;
+        }
+    } else {
+        app.exit(0);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn autostart_get() -> R<bool> {
+    #[cfg(desktop)]
+    return Ok(tray::autostart_get());
+    #[allow(unreachable_code)]
+    Ok(false)
+}
+
+#[tauri::command]
+async fn autostart_set(on: bool) -> R<()> {
+    #[cfg(desktop)]
+    return tray::autostart_set(on);
+    #[allow(unreachable_code)]
+    {
+        let _ = on;
+        Err("Nur am PC".into())
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(media_plugin());
+    // Updates ueber den Updater nur am PC (am Handy: neue App-Version)
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    // „Öffnen mit“ am PC: laeuft Unforget schon, zeigt der zweite Start die Datei dort (im selben Fenster).
+    // Nicht fuer Testinstanzen mit eigenem Datenordner (UNFORGET_DATA) – die sollen nie an die echte App weiterreichen.
+    #[cfg(desktop)]
+    let builder = if std::env::var_os("UNFORGET_DATA").is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if uf_app::cmd::ext::queue(argv.into_iter().skip(1)) {
+                let _ = app.emit("ext-open", ());
+            }
+            // nur eine Instanz: der zweite Start holt das (evtl. im Hintergrund laufende) Fenster nach vorn
+            tray::show(app);
+        }))
+    } else {
+        builder
+    };
+    // Datei als Startargument (PC: „Öffnen mit → Unforget“)
+    #[cfg(desktop)]
+    uf_app::cmd::ext::queue(std::env::args().skip(1));
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .register_asynchronous_uri_scheme_protocol("uf", |ctx, req, responder| {
+            let app = ufapp(ctx.app_handle());
+            // Bilder ueber die Warteschlange (neueste zuerst, veraltete verwerfen), Dateien direkt
+            if uf_app::protoqueue::queued(req.uri().path()) {
+                uf_app::protoqueue::push(app, req, Box::new(move |r| responder.respond(r)));
+                return;
+            }
+            // 0.4 Dateien ansehen: Dateien, die woanders liegen (Netzlaufwerk, PC/Server, Handy) – eigener Vorrat,
+            // ein langsames Netz hält die Bilder der Bibliothek nicht auf
+            let pool = if uf_app::protocol::remote_kind(req.uri().path()) { fern_pool() } else { proto_pool() };
+            pool.spawn(move || {
+                let state = app.state::<AppState>();
+                responder.respond(uf_app::protocol::handle(&state, &req));
+            });
+        })
+        .setup(|app| {
+            let host = Arc::new(TauriHost(app.handle().clone()));
+            // Android: lief das Sichern im Hintergrund schon (ohne Fenster gestartet), dieselbe App übernehmen –
+            // nur die Hülle wechselt (Ereignisse gehen jetzt an die Oberfläche)
+            if let Some(a) = uf_app::AppHandle::global() {
+                a.set_host(host);
+                app.manage(a.clone());
+                uf_core::uflog!("start", "Oberflaeche uebernimmt die laufende Sicherung");
+            } else {
+                let a = uf_app::AppHandle::new(host);
+                app.manage(a.clone());
+                uf_app::init(&a)?;
+            }
+            #[cfg(desktop)]
+            tray::setup(app.handle())?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Fenster schließen: im Hintergrund weiterlaufen (Einstellung „bgRun“), einmal fragen oder beenden
+            #[cfg(desktop)]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && tray::on_close(window) {
+                    api.prevent_close();
+                }
+            }
+            let _ = (window, event);
+        })
+        .invoke_handler(tauri::generate_handler![uf, update_check, update_install, share_files, tray_status, bg_apply, autostart_get, autostart_set])
+        .run(tauri::generate_context!())
+        .expect("Unforget konnte nicht starten");
+}

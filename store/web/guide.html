@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unforget – guide: set up PC, phone and server</title>
+<meta name="description" content="Step by step: set up Unforget on the PC, connect your phone, Unforget Server with users and shares, network drives, updates, clean-up – and what to do when something doesn’t work.">
+<meta name="theme-color" content="#16213d">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget/guide.html">
+<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget/anleitung.html">
+<link rel="stylesheet" href="site.css?v=1.0.0c">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header><div class="wrap">
+  <a class="name" href="index.html?en"><img src="icon.svg" alt="" width="34" height="34">Unforget</a>
+  <nav><a class="pg" href="index.html?en">Home</a><a class="pg" href="server.html">Unforget Server</a><span class="lang"><a href="anleitung.html" hreflang="de" lang="de">DE</a> · <b>EN</b></span></nav>
+</div></header>
+
+<section class="hero g-hero"><div class="wrap">
+  <h1>Guide.<br><span>Step by step.</span></h1>
+  <p class="lead">From the first start to the network drive – explained briefly, in the words the app uses. The pictures show test data.</p>
+</div></section>
+
+<main class="wrap" id="main">
+  <nav class="toc" aria-label="Contents"><h2>Contents</h2><ol>
+    <li><a href="#pc">First steps on the PC</a></li>
+    <li><a href="#phone">Connect your phone</a></li>
+    <li><a href="#server">Set up the server</a></li>
+    <li><a href="#users">Shares and users</a></li>
+    <li><a href="#drives">Network drive in Windows and on the phone</a></li>
+    <li><a href="#update">Updating</a></li>
+    <li><a href="#space">Duplicate files, free up space, trash</a></li>
+    <li><a href="#help">When something doesn’t work</a></li>
+  </ol></nav>
+
+  <section class="part g-sec" id="pc">
+    <h2><span class="g-num">1</span>First steps on the PC</h2>
+    <p class="intro">Unforget for Windows shows your photos and documents and is where your phone backs up to.</p>
+    <div class="g-row">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Install.</b> Download <a href="index.html?en#download">Unforget Setup</a> and run it. If Windows says “Windows protected your PC”: <b>More info → Run anyway</b>.</p></li>
+        <li><p><b>Choose a folder.</b> On first start you see “Welcome to Unforget”. Under “View photos from here”, click <b>Add folder …</b> and pick your photo folder. Add more folders later under <b>Photos → All folders → Add folder</b>.</p></li>
+        <li><p><b>Let it read.</b> New photos show up right away. Unforget computes thumbnails, faces, picture content and text in the background – with many thousands of photos the first run takes a few hours. You can search before it’s done. The line at the bottom left shows the progress, and “Everything read in” at the end.</p></li>
+        <li><p><b>Nothing is uploaded.</b> Unforget only reads your folders. It goes online only if you allow it (map, place names, updates).</p></li>
+        <li><p><b>Keep it running.</b> So your phone can back up while the window is closed: <b>Settings → General → Start with Windows</b>.</p></li>
+      </ol></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-start-hell.webp?v=1.0.0"><img src="img/en/g-start-hell.jpg?v=1.0.0" alt="Unforget on the PC at first start: “Welcome to Unforget”" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="phone">
+    <h2><span class="g-num">2</span>Connect your phone</h2>
+    <p class="intro">The phone backs up new photos and the folders you choose to your PC or server by itself – on your own Wi‑Fi, encrypted.</p>
+    <div class="g-row">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Install the app.</b> Get Unforget for Android on the phone (<a href="index.html?en#download">download</a>).</p></li>
+        <li><p><b>Show the code.</b> On the PC, <b>Connect phone …</b> – on the welcome screen or under <b>Phones</b> on the left. On the server, each person signs in in the browser and opens <b>Phones → Connect phone …</b>. The code is valid for 15 minutes. If Windows asks about the network: <b>Allow</b>.</p></li>
+        <li><p><b>Scan.</b> On the phone, tap <b>Backup → Connect to PC</b> and scan the code. Can’t scan? “Copy the code” on the PC, then <b>Paste code …</b> on the phone.</p></li>
+        <li><p><b>Choose.</b> Under “What is backed up”, set each folder to <b>Keep backed up</b>, <b>Transfer once</b> or <b>Off</b>. Add folders with <b>Back up another folder …</b>.</p></li>
+        <li><p><b>When.</b> By default: <b>Back up in the background</b> and <b>Wi-Fi only</b>; optionally <b>Only while charging</b>. Where the photos go on the PC is shown under “The photos go to” – <b>Change …</b> picks another folder.</p></li>
+      </ol></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/d-handys-hell.webp?v=1.0.0"><img src="img/en/d-handys-hell.jpg?v=1.0.0" alt="Connect a phone: QR code on the PC" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="server">
+    <h2><span class="g-num">3</span>Set up the server</h2>
+    <p class="intro">The Unforget Server runs on Proxmox or a Linux machine (Debian 12, x64). It does what the PC would otherwise do – for the whole family.</p>
+    <div class="g-row">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Create the container.</b> In the Proxmox shell (node → Shell, as root) run this line and confirm <b>Standard</b>: </p><div class="codebox"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh)"</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div><p> Without Proxmox: <a href="server.html#install">install the Linux package</a>.</p></li>
+        <li><p><b>Note address and code.</b> At the end the script shows the address <code>http://&lt;server-address&gt;:8080</code> and the <b>setup code</b>. Later, <code>journalctl -u unforget | grep Einrichtungs-Code</code> in the container shows it.</p></li>
+        <li><p><b>First start in the browser.</b> Open the address, enter the setup code, your name and a password, then <b>Create account</b>. The first account is the administrator.</p></li>
+        <li><p><b>Existing photos.</b> If there are photos on the server already, add the folder under <b>Photos → All folders → Add folder</b>. Unforget reads shares (next section) by itself.</p></li>
+        <li><p><b>Back up yourself.</b> By default the data drive is not part of Proxmox backups. Back up your photos separately, e.g. with ZFS snapshots.</p></li>
+      </ol></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-server-hell.webp?v=1.0.0"><img src="img/en/g-server-hell.jpg?v=1.0.0" alt="First setup in the browser: setup code, name, password (example values)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="users">
+    <h2><span class="g-num">4</span>Shares and users</h2>
+    <p class="intro">One user per person. It works in the browser, the Windows app, on the phone and in Windows Explorer – always with the same password. What you have in common goes into shares.</p>
+    <div class="g-row">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Add users.</b> <b>Manage → Users → New user …</b>: name and password (at least 6 characters). Tick <b>Administrator</b> only for people who should change users and shares.</p></li>
+        <li><p><b>Own share.</b> “Create own share” is preselected: that person’s phones back up there, and only they have access.</p></li>
+        <li><p><b>Shared folder.</b> <b>Manage → Shares → New share …</b>, e.g. “public” for everyone or “Family”. Unforget creates the folder on the data drive.</p></li>
+        <li><p><b>Set rights.</b> Per share and user: <b>no access</b>, <b>read</b> or <b>read and write</b>. At first only you have access. Changes apply right away.</p></li>
+        <li><p><b>For Windows Explorer.</b> Under <b>Shares</b>, switch on <b>Offer in the Windows network (Samba)</b> – it is off after installation.</p></li>
+      </ol></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-freigaben-hell.webp?v=1.0.0"><img src="img/en/g-freigaben-hell.jpg?v=1.0.0" alt="Share “Familie” with rights per user (test users)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="drives">
+    <h2><span class="g-num">5</span>Network drive in Windows and on the phone</h2>
+    <p class="intro">You can also reach the server’s shares in Windows Explorer and on the phone under “Files”.</p>
+    <div class="g-row phone-pic">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Windows: open.</b> The server appears in Explorer under <b>Network</b>. If it doesn’t, type <code>\\&lt;server-address&gt;\&lt;share&gt;</code> into the address bar.</p></li>
+        <li><p><b>Windows: sign in.</b> With the name shown under <b>Manage → Users</b> as “Sign-in name in Explorer”, and your Unforget password. Tick “Remember my credentials”.</p></li>
+        <li><p><b>Windows: as a drive.</b> Right-click the share → <b>Map network drive …</b> (on Windows 11 first “Show more options”) and pick a letter, e.g. Z:.</p></li>
+        <li><p><b>Phone.</b> <b>Files → Add network drive …</b>: server (name or IP address), share, user name, password – or <b>Search the network</b>. Then <b>Connect</b>. SMB 2 and 3 are supported.</p></li>
+        <li><p><b>Your own Unforget PC or server</b> needs no network drive on the phone: once connected, it shows up under <b>Files</b> as a place of its own.</p></li>
+      </ol></div>
+      <figure class="pic phone"><picture><source type="image/webp" srcset="img/en/g-netz-hell.webp?v=1.0.0"><img src="img/en/g-netz-hell.jpg?v=1.0.0" alt="Adding a network drive on the phone (example values)" width="648" height="1440" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="update">
+    <h2><span class="g-num">6</span>Updating</h2>
+    <p class="intro">Every update keeps your photos, users, shares and settings.</p>
+    <div class="g-row">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Windows.</b> <b>Settings → About → Check for updates now</b>, then <b>Install now</b>. Unforget restarts afterwards. On first start Unforget asks whether it may check by itself.</p></li>
+        <li><p><b>Phone.</b> Download the new APK from the <a href="index.html?en#download">website</a> and install it over the old one – everything stays.</p></li>
+        <li><p><b>Server.</b> As administrator, <b>Settings → About</b>: when there is a new version, a notice with <b>Update now</b> appears. With <b>Check for updates once a day</b> and <b>Update automatically</b> it happens by itself – at night, when nothing is being read in.</p></li>
+        <li><p><b>Safe.</b> The server keeps the previous version. If the new one doesn’t start, it goes back by itself.</p></li>
+        <li><p><b>Without the browser.</b> <code>unforget-update</code> in the container or <code>bash unforget.sh update &lt;CT number&gt;</code> on the Proxmox host.</p></li>
+      </ol></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-update-hell.webp?v=1.0.0"><img src="img/en/g-update-hell.jpg?v=1.0.0" alt="Settings → About on the server: updates and “Report a problem”" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="space">
+    <h2><span class="g-num">7</span>Duplicate files, free up space, trash</h2>
+    <p class="intro">Clean-up always goes through the trash – so everything can be brought back.</p>
+    <div class="g-row">
+      <div class="g-txt"><ol class="g-steps">
+        <li><p><b>Find duplicate files.</b> On the PC or server: <b>Photos → All folders → Duplicate files …</b> (or <b>Settings → Library</b>, which shows the count). Unforget compares the content, not just the name, and suggests which copy stays.</p></li>
+        <li><p><b>Clear the copies.</b> Check the selection, then <b>… copies to the trash</b>.</p></li>
+        <li><p><b>Free up space on the phone.</b> On the phone, <b>Files → Free up space …</b> (at the phone’s storage) or on the PC under <b>Phones</b>. Choose: older than, which kinds, <b>Keep favourites</b>. Only what is verifiably on your PC or server is removed; the gallery keeps showing it.</p></li>
+        <li><p><b>Trash.</b> <b>Trash</b> on the left: <b>Restore</b> or <b>Delete permanently</b>. Space is freed only once it is emptied – with <b>Empty trash</b>, and in shares and on the phone also by itself after 30 days.</p></li>
+      </ol></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-doppelt-hell.webp?v=1.0.0"><img src="img/en/g-doppelt-hell.jpg?v=1.0.0" alt="Duplicate files: one copy of each picture stays, the others go to the trash (test pictures)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+
+  <section class="part g-sec" id="help">
+    <h2><span class="g-num">8</span>When something doesn’t work</h2>
+    <p class="intro">The most common cases – and what helps.</p>
+    <div class="g-row">
+      <div class="g-txt"><div class="g-help">
+        <div><h3>The phone can’t find the PC or server</h3><p>Are both on the same Wi‑Fi? Guest networks and some routers keep devices apart – switch to your normal Wi‑Fi. Is the PC on and Unforget open (or “Start with Windows” on)? If you didn’t choose <b>Allow</b> when Windows asked, allow Unforget in the Windows firewall. The code is valid for 15 minutes – otherwise just <b>Connect phone …</b> again. The phone tries again every minute.</p></div>
+        <div><h3>The network drive keeps asking for the password, or rights don’t apply</h3><p>Sign in with the “Sign-in name in Explorer” (<b>Manage → Users</b>) and the Unforget password, not with your Windows sign-in. Windows signs in to a server with only <b>one</b> user – whoever connected first applies to all shares of that server. To switch, disconnect that server’s drives and sign out of Windows and back in. To try another user, use the phone or a second PC. Changed rights apply right away.</p></div>
+        <div><h3>The disk is full</h3><p>Under <b>Manage → Shares</b> you see per share how much is used and free. Clear duplicate files and empty the trash – only then is space freed. Created with the Proxmox script: enlarge the data drive in the Proxmox GUI (container → Resources → drive → Resize). On the PC: under <b>Phones</b>, use <b>Change …</b> to pick a folder on another disk.</p></div>
+        <div><h3>The update didn’t work</h3><p>Server: if the new version doesn’t start, Unforget goes back to the previous one by itself – nothing is lost. If the update stops earlier (checksum, download, not enough space), nothing was changed. <code>journalctl -t unforget-update</code> in the container shows why. Windows: download the current <a href="https://github.com/SkaFUU/Unforget/releases/latest">Setup</a> and install it over the old one (“Setup”, not “Update”). Phone: install the APK again.</p></div>
+      </div>
+      <p class="note">Still stuck? <b>Settings → About → Report a problem …</b> – you see exactly what is included before sending (no file names, paths, names or places). Or write to <a href="mailto:support@mt-automation.at">support@mt-automation.at</a>.</p></div>
+      <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-hilfe-hell.webp?v=1.0.0"><img src="img/en/g-hilfe-hell.jpg?v=1.0.0" alt="Report a problem: the window shows what will be sent" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <p class="g-top"><a href="#main">↑ Back to top</a></p>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <a href="guide.html">Guide</a><a href="https://www.mt-automation.at/unforget/privacy/">Privacy policy</a><a href="https://www.mt-automation.at/unforget/terms/">Terms of use</a><a href="https://www.mt-automation.at/impressum.html">Imprint</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Austria
+</div></footer>
+<script src="site.js?v=1.0.0" defer></script>
+</body>
+</html>

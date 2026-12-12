@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unforget – Anmelden</title>
+<style>
+  /* Farben wie in der Oberfläche (ui/css/app.css, Stil 0.3); Kontrast WCAG AA */
+  :root { --bg:#f3f4f7; --panel:#fff; --ink:#1a1d23; --muted:#565e6b; --line:#868e9b; --soft:#dcdfe5; --brand:#3557d0; --brand-ink:#fff; --warn:#c0271f; --ok:#1d7a3a; --mid:#b8860b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --panel:#1f2227; --ink:#e9ebef; --muted:#a3aab5; --line:#6b7380; --soft:#363b44; --brand:#8ea6ff; --brand-ink:#0f1a3d; --warn:#ff7b73; --ok:#6fd08c; --mid:#f0b429; } }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--ink);
+    font:15px/1.45 "Segoe UI Variable Text","Segoe UI",Roboto,system-ui,sans-serif; padding:16px; }
+  form { background:var(--panel); border:1px solid var(--soft); border-radius:12px; padding:28px; width:100%; max-width:380px; display:flex; flex-direction:column; gap:12px; }
+  .head { display:flex; align-items:center; gap:12px; }
+  .head svg { width:40px; height:40px; flex:none; }
+  h1 { font-size:20px; margin:0; font-weight:600; }
+  .lang { margin-left:auto; display:flex; border:1px solid var(--soft); border-radius:8px; overflow:hidden; }
+  .lang button { all:unset; cursor:pointer; padding:4px 10px; font-size:13px; color:var(--ink); }
+  .lang button[aria-pressed=true] { background:var(--brand); color:var(--brand-ink); font-weight:600; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+  input { font:inherit; min-height:40px; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
+  button[type=submit] { font:inherit; font-weight:600; min-height:40px; border:0; border-radius:8px; background:var(--brand); color:var(--brand-ink); cursor:pointer; }
+  /* 0.4.2: Fokusrahmen nach innen – er ragt nicht in die Beschriftung darüber */
+  :focus-visible { outline:2px solid var(--brand); outline-offset:-2px; }
+  input:focus-visible { outline-offset:-2px; }
+  button[type=submit]:focus-visible, .lang button[aria-pressed=true]:focus-visible { outline-color:var(--brand-ink); }
+  .hint { font-size:13px; color:var(--muted); margin:0; }
+  .err { color:var(--warn); font-size:13px; margin:0; min-height:1em; }
+  .pw { display:flex; flex-direction:column; gap:6px; margin-top:-4px; }
+  .pw-bar { height:6px; border-radius:3px; background:var(--soft); overflow:hidden; }
+  .pw-bar i { display:block; height:100%; width:0; border-radius:3px; transition:width .2s, background .2s; }
+  .pw-bar i.lo { background:var(--warn); } .pw-bar i.mid { background:var(--mid); } .pw-bar i.hi { background:var(--ok); }
+  .pw-word { margin:0; }
+  .pw-rules { list-style:none; margin:0; padding:0; display:grid; gap:2px; font-size:13px; }
+  .pw-rules li { display:flex; align-items:center; gap:6px; }
+  .pw-ic { width:16px; height:16px; flex:none; display:inline-flex; }
+  .pw-ic svg { width:16px; height:16px; }
+  .pw-rules li.y .pw-ic { color:var(--ok); } .pw-rules li.n .pw-ic { color:var(--warn); }
+</style>
+</head>
+<body>
+<form method="post" action="login">
+  <div class="head">
+    <svg viewBox="102 93 308 308" aria-hidden="true"><g fill="#5b7cf0"><circle cx="256" cy="164" r="54"/><circle cx="343.5" cy="227.6" r="54"/><circle cx="310.1" cy="330.4" r="54"/><circle cx="201.9" cy="330.4" r="54"/><circle cx="168.5" cy="227.6" r="54"/></g><circle cx="256" cy="256" r="36" fill="#ffcf33"/><circle cx="256" cy="256" r="14" fill="#fff"/></svg>
+    <h1>Unforget</h1>
+    <div class="lang" role="group" aria-label="Sprache / Language"><button type="button" data-l="de">DE</button><button type="button" data-l="en">EN</button></div>
+  </div>
+  <p class="hint" data-en="{{HINT_EN}}">{{HINT}}</p>
+  {{SETUP}}
+  <label><span data-en="Name">Name</span><input name="user" autocomplete="username" required autofocus></label>
+  <label><span data-en="Password">Passwort</span><input name="pass" type="password" autocomplete="{{AUTO}}" required minlength="{{MIN}}"></label>
+  {{METER}}
+  <p class="err" role="alert" data-en="{{ERR_EN}}">{{ERR}}</p>
+  <button type="submit" data-en="{{BUTTON_EN}}">{{BUTTON}}</button>
+  {{HTTPS}}
+</form>
+<script>
+  // Sprache wie in der Oberfläche (gemerkt unter unforget.lang), sonst die des Browsers
+  (() => {
+    let lang = 'de';
+    try { lang = JSON.parse(localStorage.getItem('unforget.lang') || 'null') || localStorage.getItem('unforget.lang') || (navigator.language || 'de').slice(0, 2); } catch { lang = (navigator.language || 'de').slice(0, 2); }
+    if (lang !== 'de') lang = 'en';
+    const els = [...document.querySelectorAll('[data-en]')].map(e => [e, e.textContent, e.dataset.en]);
+    const set = l => {
+      lang = l;
+      document.documentElement.lang = l;
+      for (const [e, de, en] of els) e.textContent = l === 'en' && en ? en : de;
+      document.title = l === 'en' ? 'Unforget – Sign in' : 'Unforget – Anmelden';
+      document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.l === l)));
+    };
+    document.querySelectorAll('.lang button').forEach(b => { b.onclick = () => { set(b.dataset.l); try { localStorage.setItem('unforget.lang', b.dataset.l); } catch { /* egal */ } }; });
+    set(lang);
+  })();
+</script>
+</body>
+</html>

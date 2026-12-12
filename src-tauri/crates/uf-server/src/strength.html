@@ -1,0 +1,36 @@
+<div class="pw" aria-live="polite">
+  <div class="pw-bar" aria-hidden="true"><i></i></div>
+  <p class="pw-word hint"><span data-en="Strength">Stärke</span>: <b data-k="word"></b></p>
+  <ul class="pw-rules">
+    <li data-r="len"><span class="pw-ic"></span><span data-en="at least 10 characters">mindestens 10 Zeichen</span></li>
+    <li data-r="case"><span class="pw-ic"></span><span data-en="upper and lower case letters">Groß- und Kleinbuchstaben</span></li>
+    <li data-r="num"><span class="pw-ic"></span><span data-en="a number">eine Zahl</span></li>
+    <li data-r="sym"><span class="pw-ic"></span><span data-en="a special character">ein Sonderzeichen</span></li>
+  </ul>
+  <p class="hint" data-en="Recommended, not required – the minimum is 6 characters.">Empfehlung, keine Pflicht – mindestens nötig sind 6 Zeichen.</p>
+</div>
+<script>
+  // Stärke-Anzeige (Empfehlung): je Regel Haken oder Kreuz, Balken rot -> gelb -> grün
+  (() => {
+    const box = document.querySelector('.pw'), inp = document.querySelector('input[name=pass]');
+    const ok = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const no = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+    const de = document.documentElement;
+    const words = { de: ['zu kurz', 'schwach', 'mittel', 'gut', 'stark'], en: ['too short', 'weak', 'medium', 'good', 'strong'] };
+    const paint = () => {
+      const p = inp.value;
+      const r = { len: [...p].length >= 10, case: /\p{Ll}/u.test(p) && /\p{Lu}/u.test(p), num: /\d/.test(p), sym: /[^\p{L}\p{N}\s]/u.test(p) };
+      const n = Object.values(r).filter(Boolean).length;
+      const short = [...p].length < 6;
+      const level = short ? 0 : Math.max(1, n);
+      box.querySelectorAll('[data-r]').forEach(li => { const y = r[li.dataset.r]; li.className = y ? 'y' : 'n'; li.querySelector('.pw-ic').innerHTML = y ? ok : no; });
+      const bar = box.querySelector('.pw-bar i');
+      bar.style.width = (p ? Math.max(8, level * 25) : 0) + '%';
+      bar.className = level <= 1 ? 'lo' : level <= 3 ? 'mid' : 'hi';
+      box.querySelector('[data-k=word]').textContent = p ? words[de.lang === 'en' ? 'en' : 'de'][level] : '–';
+    };
+    inp.addEventListener('input', paint);
+    new MutationObserver(paint).observe(de, { attributes: true, attributeFilter: ['lang'] });
+    paint();
+  })();
+</script>

@@ -1,0 +1,15 @@
+{
+  "id": "siglip2-b16-224-q4-e8",
+  "name": "SigLIP 2 B/16 224",
+  "size": 224,
+  "resize": "squash",
+  "filter": "bilinear",
+  "mean": [0.5, 0.5, 0.5],
+  "std": [0.5, 0.5, 0.5],
+  "textLen": 64,
+  "padFixed": true,
+  "padId": 0,
+  "lower": true,
+  "visionOut": "pooler_output",
+  "textOut": "pooler_output"
+}

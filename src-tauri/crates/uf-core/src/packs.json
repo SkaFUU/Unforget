@@ -1,0 +1,23 @@
+{
+ "base": "https://github.com/SkaFUU/Unforget/releases/download/packs-1/",
+ "packs": [
+  {
+   "id": "faces",
+   "file": "unforget-faces-1.zip",
+   "size": 10383025,
+   "sha256": "63f0533c0620f6290f5496ee89811fdcf5f477dd957547af33b36f0e44cd4fdb"
+  },
+  {
+   "id": "ocr",
+   "file": "unforget-ocr-1.zip",
+   "size": 11860179,
+   "sha256": "5215121f4fe6aed2330d8ed766064323e11bd265494e560cfd52c71339a26857"
+  },
+  {
+   "id": "clip",
+   "file": "unforget-clip-1.zip",
+   "size": 290681332,
+   "sha256": "c10966241c0acd46db95e51ff10511dc360d274b3e947a7d576e833c53ba9841"
+  }
+ ]
+}

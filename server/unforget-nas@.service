@@ -1,0 +1,14 @@
+# Unforget 0.4: Samba-Helfer, eine Verbindung = ein Aufruf (unforget-nas.socket). Laeuft als root, kennt nur feste
+# Befehle (Freigaben anwenden, Samba-Passwort setzen, Freigabe-Ordner anlegen) – siehe src-tauri/crates/uf-server/src/bin/unforget-nas.rs
+[Unit]
+Description=Unforget: Samba-Helfer
+
+[Service]
+ExecStart=/opt/unforget/unforget-nas --socket
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+PrivateTmp=yes
+ProtectHome=yes
+TimeoutSec=90

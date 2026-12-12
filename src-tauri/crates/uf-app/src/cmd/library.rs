@@ -1,0 +1,139 @@
+// Bibliothek (Ordner, Zeitleiste, Karte, Details, Einstellungen)
+#![allow(unused_imports)]
+use crate::*;
+
+// ---------- Befehle ----------
+#[uf_cmd::command]
+pub async fn library_list(state: State<'_, AppState>) -> R<Vec<library::Root>> {
+    library::roots(&state.db.conn().map_err(err)?).map_err(err)
+}
+
+/// area: photos (Standard) | documents
+#[uf_cmd::command]
+pub async fn library_add(app: AppHandle, state: State<'_, AppState>, path: String, area: Option<String>) -> R<i64> {
+    let id = library::add_root_area(&state.db.conn().map_err(err)?, &path, area.as_deref().unwrap_or("photos")).map_err(err)?;
+    start_index(&app);
+    Ok(id)
+}
+
+#[uf_cmd::command]
+pub async fn library_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> R<()> {
+    library::remove_root(&state.db.conn().map_err(err)?, id).map_err(err)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+#[uf_cmd::command]
+pub async fn timeline(state: State<'_, AppState>, scope: Option<Vec<String>>) -> R<library::Timeline> {
+    let c = state.db.conn().map_err(err)?;
+    let tl = library::timeline(&c).map_err(err)?;
+    // Bereich (Handy: gewaehlter Ordner) und gewaehlte Bibliotheken (PC); nicht erreichbare markiert
+    library::for_view(&c, tl, scope.as_deref().unwrap_or_default()).map_err(err)
+}
+
+#[uf_cmd::command]
+pub async fn geo(state: State<'_, AppState>) -> R<library::Geo> {
+    let c = state.db.conn().map_err(err)?;
+    let g = library::geo(&c).map_err(err)?;
+    // Karte: nur Fotos der gewaehlten Bibliotheken
+    let Some(keep) = uf_core::libraries::view_ids(&c).map_err(err)? else { return Ok(g) };
+    let mut out = library::Geo::default();
+    for i in 0..g.ids.len() {
+        if keep.contains(&g.ids[i]) {
+            out.ids.push(g.ids[i]);
+            out.lat.push(g.lat[i]);
+            out.lon.push(g.lon[i]);
+            out.t.push(g.t[i]);
+            out.day.push(g.day[i]);
+            out.video.push(g.video[i]);
+        }
+    }
+    Ok(out)
+}
+
+/// Bibliotheken am PC (Dieser PC, je Handy, eigene) mit Anzahl, dazu die Auswahl
+#[uf_cmd::command]
+pub async fn libraries_list(state: State<'_, AppState>) -> R<Value> {
+    let c = state.db.conn().map_err(err)?;
+    let libs = uf_core::libraries::list_counted(&c).map_err(err)?;
+    Ok(serde_json::json!({ "libs": libs, "selected": uf_core::libraries::selected(&c).map_err(err)? }))
+}
+
+/// Auswahl (leer = alle); lokal, nie abgeglichen
+#[uf_cmd::command]
+pub async fn libraries_select(app: AppHandle, state: State<'_, AppState>, keys: Vec<String>) -> R<()> {
+    db::setting_set(&state.db.conn().map_err(err)?, &uf_core::libraries::sel_key(), &serde_json::json!(keys)).map_err(err)?;
+    let _ = app.emit("libraries-changed", ());
+    Ok(())
+}
+
+/// Eigene Bibliothek anlegen/aendern (Name, Ordner – auch Netzlaufwerk/UNC); neue Ordner werden eingelesen
+#[uf_cmd::command]
+pub async fn library_save(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, name: String, dirs: Vec<String>) -> R<i64> {
+    let id = uf_core::libraries::save(&state.db.conn().map_err(err)?, id, &name, &dirs).map_err(err)?;
+    let _ = app.emit("libraries-changed", ());
+    start_index(&app);
+    Ok(id)
+}
+
+/// Eigene Bibliothek loeschen – nur aus Unforget, die Dateien bleiben
+#[uf_cmd::command]
+pub async fn library_delete(app: AppHandle, state: State<'_, AppState>, id: i64) -> R<()> {
+    uf_core::libraries::delete(&state.db.conn().map_err(err)?, id).map_err(err)?;
+    let _ = app.emit("libraries-changed", ());
+    Ok(())
+}
+
+#[uf_cmd::command]
+pub async fn asset_detail(state: State<'_, AppState>, id: i64, exif: bool) -> R<library::Detail> {
+    library::detail(&state.db.conn().map_err(err)?, id, exif).map_err(err)
+}
+
+#[uf_cmd::command]
+pub async fn stats(state: State<'_, AppState>) -> R<library::Stats> {
+    library::stats(&state.db, &state.cache).map_err(err)
+}
+
+#[uf_cmd::command]
+pub async fn settings_get(state: State<'_, AppState>) -> R<serde_json::Map<String, Value>> {
+    db::settings_all(&state.db.conn().map_err(err)?).map_err(err)
+}
+
+/// Einstellung speichern; Datums-Einstellungen bestimmen das Aufnahmedatum neu
+#[uf_cmd::command]
+pub async fn settings_set(app: AppHandle, state: State<'_, AppState>, key: String, value: Value) -> R<()> {
+    db::setting_set(&state.db.conn().map_err(err)?, &key, &value).map_err(err)?;
+    // Sichern im Hintergrund (Handy): Planung bei Android anpassen
+    crate::bg::setting_changed(&app, &key);
+    if key == "utcPrefixes" || key == "videoDateFromName" {
+        index::recompute_dates(&state.db).map_err(err)?;
+        state.people.lock().dirty = true;
+        let _ = app.emit("library-changed", ());
+    }
+    if key.starts_with("face") {
+        state.people.lock().dirty = true;
+    }
+    // Inhaltssuche eingeschaltet: fehlende Bildmerkmale gleich einlesen
+    if key == "clip" && value.as_bool() == Some(true) {
+        start_index(&app);
+    }
+    // Texterkennung ein- bzw. umgeschaltet: laufenden Lauf mit den neuen Einstellungen neu starten
+    if key == "ocr" || key == "ocrDevice" {
+        restart_index(&app);
+    }
+    // nur das Dokument zeigen an/aus: Logo-Kacheln der Dokument-Fotos haengen am gezeigten Bild
+    if key == "docScan" {
+        uf_core::docs::scan_changed(&state.db.conn().map_err(err)?).map_err(err)?;
+        restart_index(&app);
+    }
+    // eigene Betriebsnamen geaendert: Eingang/Ausgang aller Dokumente neu bestimmen (schnell, nur aus dem Text)
+    if key == "ownNames" {
+        uf_core::docs::facts_stale(&state.db.conn().map_err(err)?).map_err(err)?;
+        restart_index(&app);
+    }
+    // Regel „wann einlesen“ geaendert: gleich anwenden
+    if key.starts_with("idx") && gate(&state) != *state.gate.lock() {
+        restart_index(&app);
+    }
+    Ok(())
+}

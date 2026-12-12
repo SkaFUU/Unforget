@@ -1,0 +1,14 @@
+<en-US>
+• Smoother scrolling: thumbnails load as soon as a swipe slows down and one screen ahead
+• Documents: after "Organize", the list, search and details show the new file names – also fixed for earlier runs
+• "Show log" now works on the phone: the log opens in the app and can be shared
+• Removed the "On this day" card
+• Buttons at the top right of the timeline no longer start fast scrolling
+</en-US>
+<de-DE>
+• Flüssigeres Scrollen: Vorschaubilder laden, sobald ein Wisch langsamer wird, und eine Bildschirmhöhe im Voraus
+• Dokumente: Nach „Ordnen“ zeigen Liste, Suche und Details die neuen Dateinamen – auch für frühere Läufe
+• „Protokoll zeigen“ funktioniert am Handy: Das Protokoll öffnet sich in der App und lässt sich teilen
+• Rückblick „Heute vor … Jahren“ entfernt
+• Knöpfe rechts oben in der Zeitleiste starten kein Schnellscrollen mehr
+</de-DE>

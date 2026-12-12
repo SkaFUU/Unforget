@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unforget – Fotos, Videos und Dokumente an einem Ort, ohne Cloud</title>
+<meta name="description" content="Deine Fotos, Videos und Dokumente an einem Ort – auf Handy, PC und eigenem Server. Ohne Cloud. Galerie, Dokumente, Dateien und automatisches Sichern aufs eigene Gerät, kostenlos.">
+<meta name="theme-color" content="#16213d">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget/index.html">
+<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget/de.html">
+<link rel="stylesheet" href="site.css?v=1.0.0c">
+</head>
+<body>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<header><div class="wrap">
+  <a class="name" href="de.html"><img src="icon.svg" alt="" width="34" height="34">Unforget</a>
+  <nav><a class="pg" href="#tour">Rundgang</a><a class="pg" href="#security">Sicherheit</a><a class="pg" href="#roadmap">Roadmap</a><a class="pg" href="server-de.html">Unforget Server</a><a class="pg" href="anleitung.html">Anleitung</a><span class="lang"><a href="index.html?en" hreflang="en" lang="en">EN</a> · <b>DE</b></span></nav>
+</div></header>
+
+<section class="hero"><div class="wrap">
+  <p class="kicker">Kostenlos · ohne Cloud · Android, Windows, Linux</p>
+  <h1>Deine Fotos und Dateien.<br><span>Ordnen. Sichern. Finden.</span></h1>
+  <p class="lead">Deine Fotos, Videos und Dokumente an einem Ort – auf Handy, PC und eigenem Server. Ohne Cloud.</p>
+  <div class="btns" id="dl">
+    <a class="btn main" data-os="win" href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg><span>Windows<small>Version 1.0.0 · Windows 10/11</small></span></a>
+    <a class="btn" data-os="android" href="https://play.google.com/store/apps/details?id=com.skafuu.unforget"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9h12v8a1 1 0 0 1-1 1h-1v3h-2v-3h-4v3H8v-3H7a1 1 0 0 1-1-1zM4 9h1v7H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm15 0h1a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1zM7.3 3.6l.9-.5 1.2 2A6 6 0 0 1 12 4.5a6 6 0 0 1 2.6.6l1.2-2 .9.5-1.2 2A5 5 0 0 1 18 8H6a5 5 0 0 1 2.5-2.4zM9.5 6.5a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2zm5 0a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2z"/></svg><span>Google Play<small>Android 7+ · kostenlos</small></span></a>
+    <a class="btn" data-os="linux" href="server-de.html"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm0 9h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm2-6v2h2V7zm0 9v2h2v-2z"/></svg><span>Linux-Server / NAS<small>Version 1.0.0 · Debian 12</small></span></a>
+  </div>
+  <p class="apk-alt">Ohne Play Store: <a href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk">APK 1.0.0 direkt laden</a></p>
+  <p class="dl-hint" id="dlHint" hidden>Passend zu deinem Gerät vorne – alle anderen gleich daneben.</p>
+  <div class="hero-shot"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/hero-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/hero-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/hero-hell.webp?v=1.0.0"><img src="img/de/hero-hell.jpg?v=1.0.0" alt="Unforget am PC und am Handy: Fotos nach Monaten (Testbilder)" width="1600" height="1000" fetchpriority="high" decoding="async"></picture></div>
+</div></section>
+
+<main class="wrap" id="main">
+  <ul class="chips"><li>Fotos</li><li>Videos</li><li>Bewegte Fotos</li><li>Dokumente</li><li>PDF</li><li>Text</li><li>Netzlaufwerk</li><li>NAS</li></ul>
+
+  <section class="part" id="tour">
+    <h2>Einmal durch. <b>Alles bei dir.</b></h2>
+    <p class="intro">Galerie, Dokumente, Dateien und Sichern in einer App – am Handy, am PC und auf deinem Server.</p>
+    <div class="tour">
+    <div class="row">
+      <div class="txt"><p class="eyebrow">Galerie</p><h3>Zeitleiste, Karte, Alben. <b>Von selbst geordnet.</b></h3><p>Fotos und Videos nach Tag, Monat oder Jahr – flüssig auch bei zehntausenden Bildern. Alben für Urlaube und Ausflüge entstehen aus Datum und Ort.</p><ul><li><b>Bearbeiten ohne Risiko.</b> Zuschneiden, drehen, geraderichten – das Original ist zurückholbar.</li><li><b>Personen.</b> Gesichter erkennt dein PC oder Server; die Namen kommen mit dem Abgleich aufs Handy.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/d-alben-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/d-alben-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/d-alben-hell.webp?v=1.0.0"><img src="img/de/d-alben-hell.jpg?v=1.0.0" alt="Automatische Alben für Urlaub und Ausflug (Testbilder)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row flip phone-pic">
+      <div class="txt"><p class="eyebrow">Bewegte Fotos</p><h3>Bewegte Fotos. <b>Spielen ab.</b></h3><p>Bewegte Fotos spielen beim Ansehen kurz ab – am Handy, am PC und im Browser des Servers.</p><ul><li><b>Gängige Formate.</b> Pixel (auch ältere), Samsung und iPhone-Live-Photos.</li><li><b>Original bleibt.</b> Unforget liest das Video nur aus der Datei, geändert wird nichts.</li></ul></div>
+      <figure class="pic phone"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/p-bewegt-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/p-bewegt-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/p-bewegt-hell.webp?v=1.0.0"><img src="img/de/p-bewegt-hell.jpg?v=1.0.0" alt="Bewegtes Foto im Vollbild am Handy (Testbild)" width="648" height="1440" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row">
+      <div class="txt"><p class="eyebrow">Suche</p><h3>Finden, was auf dem Bild ist. <b>In vielen Sprachen.</b></h3><p>Suche nach „Gletscher“, „Hund“ oder „Geburtstagstorte“ – dazu nach Namen, Orten, Zeitraum, Kamera und Album.</p><ul><li><b>Gerechnet bei dir.</b> Kein Bild verlässt dafür dein Gerät.</li><li><b>Am PC und Server eingebaut.</b> Am Handy gibt es die Inhaltssuche als Zusatzpaket zum Herunterladen.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/d-suche-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/d-suche-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/d-suche-hell.webp?v=1.0.0"><img src="img/de/d-suche-hell.jpg?v=1.0.0" alt="Suche nach „Gletscher“ findet passende Bilder (Testbilder)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row flip phone-pic">
+      <div class="txt"><p class="eyebrow">Dokumente</p><h3>Rechnungen und Belege. <b>Fristen im Blick.</b></h3><p>Unforget erkennt Art, Datum, Betrag und Absender und zeigt, was demnächst fällig ist – Zahlungen und ablaufende Garantien.</p><ul><li><b>Volltextsuche.</b> In PDF, Word und Excel – in Scans und Fotos von Belegen per Texterkennung (am Handy als Zusatzpaket).</li><li><b>Deine Korrektur gilt.</b> Alles lässt sich von Hand richtigstellen.</li></ul></div>
+      <figure class="pic phone"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/p-dokumente-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/p-dokumente-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/p-dokumente-hell.webp?v=1.0.0"><img src="img/de/p-dokumente-hell.jpg?v=1.0.0" alt="Dokumentliste mit Rechnungen, Kassenbons und Garantien (erfundene Beispiele)" width="648" height="1440" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row">
+      <div class="txt"><p class="eyebrow">Dateien & Speicher</p><h3>Alle Dateien. <b>Und Platz am Handy.</b></h3><p>Ordner anlegen, kopieren, verschieben, Papierkorb – Fotos, Videos, PDF und Text direkt ansehen, mit Vorschaubildern; Textdateien bearbeiten.</p><ul><li><b>Platz schaffen.</b> Entfernt vom Handy nur, was nachweislich auf deinem PC oder Server liegt – 30 Tage im Papierkorb zurückholbar.</li><li><b>Netzlaufwerk und PC als Ort.</b> NAS oder Windows-Freigabe einbinden; dein PC oder Server erscheint als eigener Ort.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/d-dateien-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/d-dateien-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/d-dateien-hell.webp?v=1.0.0"><img src="img/de/d-dateien-hell.jpg?v=1.0.0" alt="Dateien am PC: Ordner mit Fotos und Video (Testdaten)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row flip">
+      <div class="txt"><p class="eyebrow">Sichern</p><h3>Aufs eigene Gerät. <b>Von selbst.</b></h3><p>QR-Code scannen, fertig: Neue Fotos und die Ordner, die du wählst, gehen im Hintergrund auf deinen PC oder Server – standardmäßig nur im WLAN.</p><ul><li><b>Direkt und verschlüsselt.</b> Von Gerät zu Gerät im eigenen Netz, ohne Server von uns.</li><li><b>Alle Dateiarten.</b> Nicht nur Fotos; Namen, Alben und Favoriten gleichen sich in beide Richtungen ab.</li></ul></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/d-handys-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/d-handys-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/d-handys-hell.webp?v=1.0.0"><img src="img/de/d-handys-hell.jpg?v=1.0.0" alt="Handy verbinden: QR-Code am PC" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    <div class="row">
+      <div class="txt"><p class="eyebrow">Unforget Server</p><h3>Für NAS und Linux. <b>Für die ganze Familie.</b></h3><p>Ein Benutzer je Person, Freigaben im Windows-Explorer – Gesichter, Inhalte und Texte rechnet der Server. Bedient im Browser oder mit der Windows-App.</p><ul><li><b>Läuft ohne PC.</b> Die Handys sichern direkt auf den Server.</li><li><b>Nur im eigenen Netz.</b> Von unterwegs über dein eigenes VPN.</li></ul><a class="more" href="server-de.html">Zum Unforget Server →</a></div>
+      <figure class="pic"><picture><source media="(prefers-color-scheme: dark)" type="image/webp" srcset="img/de/s-fotos-dunkel.webp?v=1.0.0"><source media="(prefers-color-scheme: dark)" srcset="img/de/s-fotos-dunkel.jpg?v=1.0.0"><source type="image/webp" srcset="img/de/s-fotos-hell.webp?v=1.0.0"><img src="img/de/s-fotos-hell.jpg?v=1.0.0" alt="Unforget Server im Browser: Fotos nach Monaten (Testbilder)" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
+    </div>
+    </div>
+  </section>
+
+  <section class="part" id="how">
+    <h2>So funktioniert’s</h2>
+  <ol class="steps">
+    <li><b>Handy-App installieren.</b><br>Unforget für Android – Galerie, Dokumente und Dateien gehen sofort, auch ganz ohne PC.</li>
+    <li><b>PC oder Server dazu.</b><br>Unforget für Windows installieren – oder den Unforget Server auf deinem Linux-Rechner bzw. NAS.</li>
+    <li><b>Koppeln.</b><br>Am Handy „Sichern“ öffnen und den QR-Code am PC oder Server scannen. Ab jetzt sichert dein Handy von selbst.</li>
+  </ol>
+  </section>
+
+  <section class="part" id="security">
+    <h2>Deine Daten. <b>Dein Zuhause.</b></h2>
+    <p class="intro">Was wo liegt, was nie das Haus verlässt – und wo die Grenzen sind.</p>
+  <div class="cards">
+    <div><h3>Was wo liegt</h3><p>Fotos bleiben am Handy, wo sie sind. Gesicherte Kopien liegen auf deinem PC oder Server im Ordner, den du wählst. Datenbank und Vorschaubilder liegen auf dem jeweiligen Gerät.</p></div>
+    <div><h3>Was nie das Haus verlässt</h3><p>Fotos, Dokumente, Gesichtsmerkmale und Namen gehen nur zwischen deinen gekoppelten Geräten – Ende-zu-Ende verschlüsselt (ChaCha20-Poly1305). Kein Konto bei uns, keine Werbung, keine Analyse.</p></div>
+    <div><h3>Internet nur auf Wunsch</h3><p>Kartenhintergrund, Ortsnamen und Zusatzpakete brauchen Internet – gekennzeichnet und anfangs aus. Am PC fragt Unforget einmal, ob es nach Updates suchen darf.</p></div>
+    <div><h3>Server mit Grenzen</h3><p>Der Unforget Server antwortet nur Adressen aus dem eigenen Netz oder VPN. Passwörter speichert er nur als Prüfwert (argon2); Freigaben haben Rechte je Benutzer.</p></div>
+  </div>
+  <div class="limits"><h3>Ehrlich gesagt</h3><ul><li><b>Ohne Kopplung keine Sicherung.</b> Solange das Handy nicht mit PC oder Server verbunden ist, liegt alles nur am Handy.</li><li><b>Gesichter nur auf PC oder Server.</b> Das Handy erkennt keine Gesichter; es bekommt die Namen über den Abgleich.</li><li><b>Gesichert wird im eigenen Netz.</b> Standardmäßig nur im WLAN – was unterwegs entsteht, kommt, sobald du daheim bist.</li><li><b>Keine zweite Kopie von selbst.</b> Unforget sichert das Handy; PC oder Server sicherst du zusätzlich selbst (z. B. externe Platte, Snapshots).</li><li><b>Kein Zugriff von unterwegs eingebaut.</b> Nur über dein eigenes VPN.</li></ul></div>
+  </section>
+
+  <section class="part" id="roadmap">
+    <h2>Jetzt da. <b>Als Nächstes.</b></h2>
+    <p class="intro">Was es heute gibt und was geplant ist. „Später“ sind Ideen ohne Termin – keine Zusage.</p>
+    <div class="road">
+      <div class="now"><h3>Jetzt da</h3><p class="sub">Version 1.0.0</p><ul><li>Galerie mit bewegten Fotos, Karte und Alben</li><li>Dokumente mit Art, Betrag und Fristen</li><li>Dateien mit Betrachter, Textbearbeitung und „Platz schaffen“</li><li>Doppelte Dateien finden und aufräumen (PC und Server)</li><li>Sichern auf PC oder Server, im eigenen WLAN</li><li>Unforget Server mit Benutzern und Freigaben</li><li>Videos wie gewohnt: Doppeltippen springt, lang drücken spult</li><li>Anleitung Schritt für Schritt</li><li>Im Google Play Store</li></ul></div>
+      <div><h3>Als Nächstes</h3><p class="sub">geplant</p><ul><li>Word- und Excel-Dateien direkt ansehen</li><li>Feinschliff an Bedienung und Darstellung</li></ul></div>
+      <div><h3>Später</h3><p class="sub">Ideen, ohne Termin</p><ul><li>Zugriff von unterwegs ohne eigenes VPN</li><li>Offline-Ordner am Handy</li><li>Aufräumen: überflüssige Dateien</li><li>Abgleich zwischen PC und Server</li></ul></div>
+    </div>
+  </section>
+
+  <section class="part" id="compare">
+    <h2>Unforget im Vergleich</h2>
+  <div class="cmp-wrap"><table class="cmp">
+    <thead><tr><th></th><th class="us">Unforget</th><th>Cloud-Fotodienst</th><th>NAS-Foto-App</th><th>Dateimanager-App</th></tr></thead>
+    <tbody>
+      <tr><th>Cloud nötig</th><td class="us">Nein</td><td>Ja</td><td>Nein</td><td>Nein</td></tr>
+      <tr><th>Dokumente erkennen (Art, Betrag, Fristen)</th><td class="us">Ja</td><td>Selten</td><td>Selten</td><td>Nein</td></tr>
+      <tr><th>Speicher am Handy freiräumen</th><td class="us">Ja – nur was gesichert ist</td><td>Ja</td><td>Teils</td><td>Von Hand</td></tr>
+      <tr><th>Eigener Server</th><td class="us">Ja – PC, Linux-Server oder NAS mit Linux</td><td>Nein</td><td>Ja – NAS des Herstellers</td><td>Nein</td></tr>
+      <tr><th>Kosten</th><td class="us">Kostenlos, ohne Abo</td><td>Meist Abo ab einer Speichergröße</td><td>Kauf des NAS</td><td>Meist kostenlos</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note-s">Typische Angaben für solche Dienste und Apps – im Einzelfall verschieden.</p>
+  </section>
+
+  <section class="part" id="faq">
+    <h2>Häufige Fragen</h2>
+  <div class="faq">
+    <details><summary>Brauche ich einen PC?</summary><p>Nein. Galerie, Dokumente und Dateien funktionieren am Handy allein. Zum Sichern und für „Platz schaffen“ brauchst du einen PC mit Windows oder einen Linux-Server bzw. ein NAS mit Linux-Containern, auf dem Unforget läuft.</p></details>
+    <details><summary>Wo liegen meine Fotos?</summary><p>Am Handy bleiben sie, wo sie sind – Unforget verschiebt nichts ungefragt. Gesicherte Kopien liegen auf deinem PC oder Server im Ordner, den du dort als Ziel wählst. Nichts liegt bei uns oder in einer Cloud.</p></details>
+    <details><summary>Was passiert beim Handywechsel?</summary><p>Unforget aufs neue Handy, mit demselben PC oder Server koppeln. Namen, Alben und Favoriten kommen mit dem Abgleich; deine gesicherten Fotos und Dateien holst du in „Dateien“ vom PC oder Server zurück aufs Handy, wenn du sie dort haben willst.</p></details>
+    <details><summary>Was kostet Unforget?</summary><p>Nichts. Unforget ist kostenlos – Handy-App, Windows-App und Server – ohne Abo, ohne Werbung, ohne In-App-Käufe. Speicherplatz brauchst du nur auf deinen eigenen Geräten.</p></details>
+    <details><summary>Was kann das Handy allein?</summary><p>Galerie mit bewegten Fotos, Karte, Alben und Bearbeiten; Dokumente mit Art, Betrag und Fristen und Volltextsuche; alle Dateien ansehen, ordnen und Text bearbeiten; Netzlaufwerke einbinden. Inhaltssuche und Texterkennung in Fotos gibt es am Handy als Zusatzpaket zum Herunterladen. Gesichter erkennt nur der PC oder Server.</p></details>
+  </div>
+  </section>
+
+  <section class="part" id="download">
+    <h2>Herunterladen</h2>
+    <div class="dl"><h3>Windows</h3><ol><li><a href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe"><b>Unforget-Setup-1.0.0.exe</b></a> laden (rund 315 MB) und starten. Alle Versionen: <a href="https://github.com/SkaFUU/Unforget/releases/latest">Releases</a> – dort „Setup“ nehmen, nicht „Update“.</li><li>Beim ersten Start zeigt Windows evtl. „Der Computer wurde durch Windows geschützt“ (die App ist neu): <b>Weitere Informationen → Trotzdem ausführen</b>.</li></ol></div>
+    <div class="dl"><h3>Android</h3><p>Im <a href="https://play.google.com/store/apps/details?id=com.skafuu.unforget"><b>Google Play Store</b></a> installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: <a href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk"><b>Unforget-1.0.0-arm64.apk</b></a> (rund 66 MB) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.</p></div>
+    <div class="dl"><h3>Linux-Server</h3><p><a href="https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/unforget-server-linux-x64.tar.gz"><b>unforget-server-linux-x64.tar.gz</b></a> (Version 1.0.0, Debian 12, x64) – Installation: <a href="server-de.html#install">Unforget Server</a>.</p></div>
+    <p class="more">Für Fortgeschrittene: Fotos und Dokumente nach Muster umbenennen und einsortieren, Dokumente eines Zeitraums als Ordner oder ZIP exportieren, Regeln je Ordner – alles mit Vorschau und Rückgängig.</p>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <a href="anleitung.html">Anleitung</a><a href="https://www.mt-automation.at/unforget/datenschutz/">Datenschutz</a><a href="https://www.mt-automation.at/unforget/nutzungsbedingungen/">Nutzungsbedingungen</a><a href="https://www.mt-automation.at/impressum.html">Impressum</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Österreich
+</div></footer>
+<script src="site.js?v=1.0.0" defer></script>
+</body>
+</html>
