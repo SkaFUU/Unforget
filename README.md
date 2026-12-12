@@ -2,6 +2,8 @@
 
 **English** | [Deutsch](README.de.md)
 
+[![Unforget on Google Play](https://img.shields.io/badge/Google%20Play-Unforget-3557d4)](https://play.google.com/store/apps/details?id=com.skafuu.unforget)
+
 **Your photos, videos and documents in one place – on your phone, PC and your own server. No cloud.**
 
 Unforget is a gallery, document filing and file manager in one app – for Android, Windows and Linux servers. It backs everything up automatically to your own PC or server at home.
@@ -11,7 +13,7 @@ Website: https://www.mt-automation.at/unforget/ · Downloads: [latest release](h
 ## Getting started
 
 1. Install Unforget for Windows ([download](https://github.com/SkaFUU/Unforget/releases/latest)) – or the [Unforget Server](https://www.mt-automation.at/unforget/) (website → Server) on Linux.
-2. Get Unforget on your phone (Google Play, closed test running).
+2. Get Unforget on your phone from [Google Play](https://play.google.com/store/apps/details?id=com.skafuu.unforget).
 3. On the phone, **Backup → Connect to PC** and scan the QR code on the PC. From then on the phone backs itself up.
 
 ## What it does
