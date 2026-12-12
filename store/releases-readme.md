@@ -6,16 +6,16 @@
 Gallery, documents, files and automatic backup to your own devices. Free, no account with us, no ads.</p>
 
 <p align="center">
-<a href="https://github.com/SkaFUU/Unforget-Releases/releases/latest"><img src="https://img.shields.io/github/v/release/SkaFUU/Unforget-Releases?label=version" alt="Latest version"></a>
-<a href="https://github.com/SkaFUU/Unforget-Releases/releases"><img src="https://img.shields.io/github/downloads/SkaFUU/Unforget-Releases/total?label=downloads" alt="Downloads"></a>
+<a href="https://github.com/SkaFUU/Unforget/releases/latest"><img src="https://img.shields.io/github/v/release/SkaFUU/Unforget?label=version" alt="Latest version"></a>
+<a href="https://github.com/SkaFUU/Unforget/releases"><img src="https://img.shields.io/github/downloads/SkaFUU/Unforget/total?label=downloads" alt="Downloads"></a>
 <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Windows%20%C2%B7%20Linux-3557d4" alt="Platforms: Android, Windows, Linux">
 <!-- play-badge --><a href="https://play.google.com/store/apps/details?id=com.skafuu.unforget"><img src="https://img.shields.io/badge/Google%20Play-Unforget-3557d4" alt="Unforget on Google Play"></a><!-- /play-badge -->
 </p>
 
-<p align="center"><a href="https://skafuu.github.io/Unforget-Releases/">Website</a> ·
-<a href="https://github.com/SkaFUU/Unforget-Releases/releases/latest">Download</a> ·
-<a href="https://skafuu.github.io/Unforget-Releases/server.html">Server</a> ·
-<a href="https://skafuu.github.io/Unforget-Releases/guide.html">Guide</a> ·
+<p align="center"><a href="https://skafuu.github.io/Unforget/">Website</a> ·
+<a href="https://github.com/SkaFUU/Unforget/releases/latest">Download</a> ·
+<a href="https://skafuu.github.io/Unforget/server.html">Server</a> ·
+<a href="https://skafuu.github.io/Unforget/guide.html">Guide</a> ·
 <a href="https://www.mt-automation.at/unforget/privacy/">Privacy</a> ·
 <a href="README.de.md">Deutsch</a></p>
 
@@ -37,7 +37,7 @@ Faces are recognized on the PC or server only; on the phone, content search and 
 
 ## Quick start
 
-**Windows** – download [`Unforget-Setup-1.0.0.exe`](https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe) and run it. Later updates come from within the app.
+**Windows** – download [`Unforget-Setup-1.0.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-Setup-1.0.0.exe) and run it. Later updates come from within the app.
 
 <!-- play-android -->
 **Android** – install [Unforget from Google Play](https://play.google.com/store/apps/details?id=com.skafuu.unforget) (Android 7 or newer, 64-bit). Without the Play Store: download [`Unforget-1.0.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/Unforget-1.0.0-arm64.apk) on the phone, open it and allow installing from this source – the same app with the same signing key.
@@ -46,7 +46,7 @@ Faces are recognized on the PC or server only; on the phone, content search and 
 **Proxmox – one line** (recommended; in the Proxmox shell as root, Proxmox VE 8 or 9):
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget-Releases/main/proxmox/unforget.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh)"
 ```
 
 - **What it does:** the script creates a Debian 12 container with a data drive at `/srv/nas` and installs the latest release with a verified SHA-256. At the end it shows the address and the setup code. Choose “Standard” to just confirm or “Advanced” to set things yourself.
@@ -58,13 +58,13 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget-Releases
 **Linux server without the Proxmox script** (Debian 12, x64, as root):
 
 ```sh
-wget https://github.com/SkaFUU/Unforget-Releases/releases/download/v1.0.0/unforget-server-linux-x64.tar.gz
+wget https://github.com/SkaFUU/Unforget/releases/download/v1.0.0/unforget-server-linux-x64.tar.gz
 echo "7c6a750c0a322c5556e954f47096d5b605294b5368d43fb392b7927cecb037ea  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # server only – or: sh install.sh --nas-off (Samba helper, switch on in Manage → Shares)
 ```
 
-Then open `http://<server-address>:8080` – guide on the [server page](https://skafuu.github.io/Unforget-Releases/server.html#install).
+Then open `http://<server-address>:8080` – guide on the [server page](https://skafuu.github.io/Unforget/server.html#install).
 
 **Pair:** on the phone open “Backup” and scan the QR code on the PC or server. From then on the phone backs itself up.
 
@@ -85,8 +85,8 @@ All screenshots show test data only.
 
 ## More
 
-- Step by step: [guide](https://skafuu.github.io/Unforget-Releases/guide.html) – PC, phone, server, network drive, updates, when something doesn’t work
-- Questions: [FAQ on the website](https://skafuu.github.io/Unforget-Releases/#faq) · [roadmap](https://skafuu.github.io/Unforget-Releases/#roadmap)
+- Step by step: [guide](https://skafuu.github.io/Unforget/guide.html) – PC, phone, server, network drive, updates, when something doesn’t work
+- Questions: [FAQ on the website](https://skafuu.github.io/Unforget/#faq) · [roadmap](https://skafuu.github.io/Unforget/#roadmap)
 - Problems and feedback: [support@mt-automation.at](mailto:support@mt-automation.at)
 - [Privacy policy](https://www.mt-automation.at/unforget/privacy/) · [Imprint](https://www.mt-automation.at/impressum.html) · [Terms of use](https://www.mt-automation.at/unforget/terms/)
 
