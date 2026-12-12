@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#16213d">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget-Releases/guide.html">
-<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget-Releases/anleitung.html">
+<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget/guide.html">
+<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget/anleitung.html">
 <link rel="stylesheet" href="site.css?v=1.0.0c">
 </head>
 <body>
@@ -73,7 +73,7 @@
     <p class="intro">Der Unforget Server läuft auf Proxmox oder einem Linux-Rechner (Debian 12, x64). Er übernimmt, was sonst der PC macht – für die ganze Familie.</p>
     <div class="g-row">
       <div class="g-txt"><ol class="g-steps">
-        <li><p><b>Container anlegen.</b> In der Proxmox-Shell (Knoten → Shell, als root) diese Zeile ausführen und <b>Standard</b> bestätigen: </p><div class="codebox"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget-Releases/main/proxmox/unforget.sh)"</code></pre><button class="copy" type="button" data-done="Kopiert ✓" hidden>Kopieren</button></div><p> Ohne Proxmox: <a href="server-de.html#install">Linux-Paket installieren</a>.</p></li>
+        <li><p><b>Container anlegen.</b> In der Proxmox-Shell (Knoten → Shell, als root) diese Zeile ausführen und <b>Standard</b> bestätigen: </p><div class="codebox"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh)"</code></pre><button class="copy" type="button" data-done="Kopiert ✓" hidden>Kopieren</button></div><p> Ohne Proxmox: <a href="server-de.html#install">Linux-Paket installieren</a>.</p></li>
         <li><p><b>Adresse und Code notieren.</b> Am Ende zeigt das Script die Adresse <code>http://&lt;Server-Adresse&gt;:8080</code> und den <b>Einrichtungs-Code</b>. Später zeigt ihn <code>journalctl -u unforget | grep Einrichtungs-Code</code> im Container.</p></li>
         <li><p><b>Erster Start im Browser.</b> Die Adresse öffnen, Einrichtungs-Code, deinen Namen und ein Passwort eingeben, <b>Konto anlegen</b>. Das erste Konto ist Verwalter.</p></li>
         <li><p><b>Vorhandene Fotos.</b> Liegen schon Fotos auf dem Server, fügst du den Ordner unter <b>Fotos → Alle Ordner → Ordner hinzufügen</b> hinzu. Freigaben (nächster Abschnitt) liest Unforget von selbst ein.</p></li>
@@ -155,7 +155,7 @@
         <div><h3>Das Handy findet den PC oder Server nicht</h3><p>Sind beide im selben WLAN? Gäste-WLANs und manche Router trennen Geräte voneinander – dann ins normale WLAN wechseln. Ist der PC an und Unforget offen (oder „Mit Windows starten“ an)? Hast du bei der Frage von Windows nicht <b>Zulassen</b> gewählt, erlaube Unforget in der Windows-Firewall. Der Code gilt 15 Minuten – sonst einfach neu <b>Handy verbinden …</b>. Das Handy versucht es jede Minute neu.</p></div>
         <div><h3>Das Netzlaufwerk fragt nach dem Passwort, oder die Rechte stimmen nicht</h3><p>Anmelden mit dem „Anmeldename im Explorer“ (<b>Verwalten → Benutzer</b>) und dem Unforget-Passwort, nicht mit der Windows-Anmeldung. Windows meldet sich pro Server nur mit <b>einem</b> Benutzer an – wer zuerst verbunden war, gilt für alle Freigaben dieses Servers. Zum Wechseln die Laufwerke dieses Servers trennen und Windows ab- und wieder anmelden. Zum Ausprobieren mit einem anderen Benutzer das Handy oder einen zweiten PC nehmen. Geänderte Rechte gelten sofort.</p></div>
         <div><h3>Die Platte ist voll</h3><p>Unter <b>Verwalten → Freigaben</b> steht je Freigabe, wie viel belegt und frei ist. Doppelte Dateien wegräumen und den Papierkorb leeren – erst dann wird Platz frei. Mit dem Proxmox-Script angelegt: das Datenlaufwerk im Proxmox-GUI vergrößern (Container → Ressourcen → Laufwerk → Größe ändern). Am PC: unter <b>Handys</b> mit <b>Ändern …</b> einen Ordner auf einer anderen Platte wählen.</p></div>
-        <div><h3>Das Update hat nicht geklappt</h3><p>Server: Startet die neue Version nicht, läuft Unforget von selbst wieder mit der vorigen – es ist nichts verloren. Bricht das Update vorher ab (Prüfsumme, Download, zu wenig Platz), wurde nichts verändert. Den Grund zeigt <code>journalctl -t unforget-update</code> im Container. Windows: das aktuelle <a href="https://github.com/SkaFUU/Unforget-Releases/releases/latest">Setup</a> laden und drüber installieren („Setup“, nicht „Update“). Handy: die APK noch einmal installieren.</p></div>
+        <div><h3>Das Update hat nicht geklappt</h3><p>Server: Startet die neue Version nicht, läuft Unforget von selbst wieder mit der vorigen – es ist nichts verloren. Bricht das Update vorher ab (Prüfsumme, Download, zu wenig Platz), wurde nichts verändert. Den Grund zeigt <code>journalctl -t unforget-update</code> im Container. Windows: das aktuelle <a href="https://github.com/SkaFUU/Unforget/releases/latest">Setup</a> laden und drüber installieren („Setup“, nicht „Update“). Handy: die APK noch einmal installieren.</p></div>
       </div>
       <p class="note">Hilft das nicht: <b>Einstellungen → Über → Problem melden …</b> – du siehst vorher genau, was mitgeht (ohne Dateinamen, Pfade, Namen und Orte). Oder schreib an <a href="mailto:support@mt-automation.at">support@mt-automation.at</a>.</p></div>
       <figure class="pic"><picture><source type="image/webp" srcset="img/de/g-hilfe-hell.webp?v=1.0.0"><img src="img/de/g-hilfe-hell.jpg?v=1.0.0" alt="Problem melden: was mitgeschickt wird, steht im Fenster" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
@@ -165,7 +165,7 @@
 </main>
 
 <footer><div class="wrap">
-  <a href="anleitung.html">Anleitung</a><a href="datenschutz.html">Datenschutz</a><a href="nutzungsbedingungen.html">Nutzungsbedingungen</a><a href="impressum.html">Impressum</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Österreich
+  <a href="anleitung.html">Anleitung</a><a href="https://www.mt-automation.at/unforget/datenschutz/">Datenschutz</a><a href="https://www.mt-automation.at/unforget/nutzungsbedingungen/">Nutzungsbedingungen</a><a href="https://www.mt-automation.at/impressum.html">Impressum</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Österreich
 </div></footer>
 <script src="site.js?v=1.0.0" defer></script>
 </body>

@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#16213d">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget-Releases/guide.html">
-<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget-Releases/anleitung.html">
+<link rel="alternate" hreflang="en" href="https://skafuu.github.io/Unforget/guide.html">
+<link rel="alternate" hreflang="de" href="https://skafuu.github.io/Unforget/anleitung.html">
 <link rel="stylesheet" href="site.css?v=1.0.0c">
 </head>
 <body>
@@ -73,7 +73,7 @@
     <p class="intro">The Unforget Server runs on Proxmox or a Linux machine (Debian 12, x64). It does what the PC would otherwise do – for the whole family.</p>
     <div class="g-row">
       <div class="g-txt"><ol class="g-steps">
-        <li><p><b>Create the container.</b> In the Proxmox shell (node → Shell, as root) run this line and confirm <b>Standard</b>: </p><div class="codebox"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget-Releases/main/proxmox/unforget.sh)"</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div><p> Without Proxmox: <a href="server.html#install">install the Linux package</a>.</p></li>
+        <li><p><b>Create the container.</b> In the Proxmox shell (node → Shell, as root) run this line and confirm <b>Standard</b>: </p><div class="codebox"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh)"</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div><p> Without Proxmox: <a href="server.html#install">install the Linux package</a>.</p></li>
         <li><p><b>Note address and code.</b> At the end the script shows the address <code>http://&lt;server-address&gt;:8080</code> and the <b>setup code</b>. Later, <code>journalctl -u unforget | grep Einrichtungs-Code</code> in the container shows it.</p></li>
         <li><p><b>First start in the browser.</b> Open the address, enter the setup code, your name and a password, then <b>Create account</b>. The first account is the administrator.</p></li>
         <li><p><b>Existing photos.</b> If there are photos on the server already, add the folder under <b>Photos → All folders → Add folder</b>. Unforget reads shares (next section) by itself.</p></li>
@@ -155,7 +155,7 @@
         <div><h3>The phone can’t find the PC or server</h3><p>Are both on the same Wi‑Fi? Guest networks and some routers keep devices apart – switch to your normal Wi‑Fi. Is the PC on and Unforget open (or “Start with Windows” on)? If you didn’t choose <b>Allow</b> when Windows asked, allow Unforget in the Windows firewall. The code is valid for 15 minutes – otherwise just <b>Connect phone …</b> again. The phone tries again every minute.</p></div>
         <div><h3>The network drive keeps asking for the password, or rights don’t apply</h3><p>Sign in with the “Sign-in name in Explorer” (<b>Manage → Users</b>) and the Unforget password, not with your Windows sign-in. Windows signs in to a server with only <b>one</b> user – whoever connected first applies to all shares of that server. To switch, disconnect that server’s drives and sign out of Windows and back in. To try another user, use the phone or a second PC. Changed rights apply right away.</p></div>
         <div><h3>The disk is full</h3><p>Under <b>Manage → Shares</b> you see per share how much is used and free. Clear duplicate files and empty the trash – only then is space freed. Created with the Proxmox script: enlarge the data drive in the Proxmox GUI (container → Resources → drive → Resize). On the PC: under <b>Phones</b>, use <b>Change …</b> to pick a folder on another disk.</p></div>
-        <div><h3>The update didn’t work</h3><p>Server: if the new version doesn’t start, Unforget goes back to the previous one by itself – nothing is lost. If the update stops earlier (checksum, download, not enough space), nothing was changed. <code>journalctl -t unforget-update</code> in the container shows why. Windows: download the current <a href="https://github.com/SkaFUU/Unforget-Releases/releases/latest">Setup</a> and install it over the old one (“Setup”, not “Update”). Phone: install the APK again.</p></div>
+        <div><h3>The update didn’t work</h3><p>Server: if the new version doesn’t start, Unforget goes back to the previous one by itself – nothing is lost. If the update stops earlier (checksum, download, not enough space), nothing was changed. <code>journalctl -t unforget-update</code> in the container shows why. Windows: download the current <a href="https://github.com/SkaFUU/Unforget/releases/latest">Setup</a> and install it over the old one (“Setup”, not “Update”). Phone: install the APK again.</p></div>
       </div>
       <p class="note">Still stuck? <b>Settings → About → Report a problem …</b> – you see exactly what is included before sending (no file names, paths, names or places). Or write to <a href="mailto:support@mt-automation.at">support@mt-automation.at</a>.</p></div>
       <figure class="pic"><picture><source type="image/webp" srcset="img/en/g-hilfe-hell.webp?v=1.0.0"><img src="img/en/g-hilfe-hell.jpg?v=1.0.0" alt="Report a problem: the window shows what will be sent" width="1280" height="800" loading="lazy" decoding="async"></picture></figure>
@@ -165,7 +165,7 @@
 </main>
 
 <footer><div class="wrap">
-  <a href="guide.html">Guide</a><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a><a href="imprint.html">Imprint</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Austria
+  <a href="guide.html">Guide</a><a href="https://www.mt-automation.at/unforget/privacy/">Privacy policy</a><a href="https://www.mt-automation.at/unforget/terms/">Terms of use</a><a href="https://www.mt-automation.at/impressum.html">Imprint</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Austria
 </div></footer>
 <script src="site.js?v=1.0.0" defer></script>
 </body>
