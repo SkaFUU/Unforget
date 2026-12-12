@@ -1,0 +1,12 @@
+<en-US>
+New in 1.1.0:
+• New QR scanner for "Connect to PC": faster, works without Google services. The camera is only asked for when you scan; the image stays on the phone
+• Fast-scroll bar: tapping at the right edge now opens the photo; drag the handle to scroll quickly
+• Unforget is now free software (AGPL-3.0) – source code on GitHub
+</en-US>
+<de-DE>
+Neu in 1.1.0:
+• Neuer QR-Scanner für „Mit PC verbinden“: schneller, ohne Google-Dienste. Die Kamera wird erst beim Scannen gefragt, das Bild bleibt am Handy
+• Schnellscroll-Leiste: Tippen am rechten Rand öffnet jetzt das Foto; zum schnellen Scrollen den Griff ziehen
+• Unforget ist jetzt freie Software (AGPL-3.0) – Quellcode auf GitHub
+</de-DE>
