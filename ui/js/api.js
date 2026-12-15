@@ -3,7 +3,9 @@
 // Tauri ueber den Befehl „uf“ (Name + Argumente), der Server ueber POST /api/<Befehl>; Ereignisse kommen bei Tauri
 // als Event, im Browser ueber /api/events (Server-Sent Events).
 const Api = (() => {
-  const tauri = window.__TAURI__;
+  // 1.2.1: Tauri spielt __TAURI__ auch in Fenster mit fremder Adresse ein (Server-Fenster der PC-App); dort gilt
+  // nur der Server-Weg. Eigene Seite der App: tauri.localhost (Windows, Android) bzw. tauri:// (andere Systeme).
+  const tauri = (location.hostname === 'tauri.localhost' || location.protocol === 'tauri:') ? window.__TAURI__ : null;
   const server = !tauri;
   // Befehle, die es nur mit Tauri gibt (Fenster, Updater)
   const NATIVE = new Set(['update_check', 'update_install', 'share_files', 'tray_status', 'bg_apply', 'autostart_get', 'autostart_set']);
