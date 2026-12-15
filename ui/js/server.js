@@ -1,6 +1,6 @@
-// 0.4 Windows-App ↔ Server (Konzept 0.4, Abschnitt 4): Einstellungen → Server (Adresse, im Fenster öffnen),
-// oben links „Dieser PC · Server“ und einmal „Bibliothek auf den Server umziehen“ (E6, servermove.rs).
-// Das Server-Fenster ist der Server wie im Browser (Anmeldung dort); diese App rechnet dafür nichts.
+// 0.4 Windows-App ↔ Server (Konzept 0.4, Abschnitt 4): Einstellungen → Server (Adresse), oben „Dieses Gerät |
+// Mein Server“ (1.2.2: im selben Fenster) und einmal „Bibliothek auf den Server umziehen“ (E6, servermove.rs).
+// Die Server-Ansicht ist der Server wie im Browser (Anmeldung dort); diese App rechnet dafür nichts.
 const ServerUI = (() => {
   const { h } = Util;
   const $ = s => document.querySelector(s);
@@ -9,16 +9,62 @@ const ServerUI = (() => {
   const nf = n => (n ?? 0).toLocaleString(I18n.lang === 'en' ? 'en' : 'de-AT');
   const url = () => App.settings.serverUrl || '';
 
-  // ---------- oben links: Dieser PC · Server ----------
+  // ---------- 1.2.2 oben: Dieses Gerät | Mein Server (im selben Fenster) ----------
+  // Die Leiste gehört zur App; darunter liegt entweder diese App oder der Server als eigene Ansicht ohne App-Rechte
+  // (lib.rs server_view). Die Wahl bleibt gespeichert (serverView), beim Start geht es dort weiter.
+  let mode = 'local';
+  let busy = false;
+  const barOk = () => Api.desktop && !Api.server && !App.mobile && !!url();
+
   function paintSwitch() {
-    let sw = $('#srvSw');
-    if (!Api.desktop || App.mobile || !url()) { sw?.remove(); return; }
-    if (!sw) {
-      sw = h('div', { id: 'srvSw', class: 'seg srv-sw', role: 'group', 'aria-label': T('Dieser PC oder Server') },
-        h('button', { class: 'on', 'aria-pressed': 'true', title: T('Diese Bibliothek am PC') }, T('Dieser PC')),
-        h('button', { 'aria-pressed': 'false', title: T('Den Server im eigenen Fenster öffnen'), onclick: () => Api.invoke('server_open', {}).catch(fail) }, T('Server')));
-      $('#nav .brand').after(sw);
+    let bar = $('#srvBar');
+    if (!barOk()) {
+      if (bar) { bar.remove(); $('#srvDown')?.remove(); document.documentElement.classList.remove('srvbar'); Api.invoke('server_view', { show: false }).catch(() => {}); mode = 'local'; }
+      return;
     }
+    if (!bar) {
+      bar = h('div', { id: 'srvBar' },
+        h('div', { class: 'seg', role: 'group', 'aria-label': T('Dieses Gerät oder Mein Server') },
+          h('button', { 'data-m': 'local', title: T('Diese App mit der Bibliothek auf diesem Gerät'), onclick: () => show('local') }, T('Dieses Gerät')),
+          h('button', { 'data-m': 'server', title: T('Den Server im selben Fenster zeigen'), onclick: () => show('server') }, T('Mein Server'))),
+        h('span', { class: 'hint ell srv-host' }));
+      document.body.prepend(bar);
+      document.documentElement.classList.add('srvbar');
+    }
+    bar.querySelector('.srv-host').textContent = mode === 'server' ? url().replace(/^\w+:\/\//, '') : '';
+    bar.querySelectorAll('[data-m]').forEach(b => { const on = b.dataset.m === mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  }
+
+  // nicht erreichbar: Hinweis statt Server, mit Wechsel zu „Dieses Gerät“
+  function down(err) {
+    $('#srvDown')?.remove();
+    document.body.append(h('div', { id: 'srvDown', role: 'alert' }, h('div', { class: 'card srv-down' },
+      h('b', {}, T('Mein Server ist nicht erreichbar.')),
+      // rohe Meldung des Systems („os error 10061“) nur als Tooltip; angezeigt wird ein verständlicher Satz
+      h('div', { class: 'hint', title: err ? String(err) : '' }, url().replace(/^\w+:\/\//, '') + (err ? ' – ' + (/os error|io:|error sending|connect|timed? ?out|dns/i.test(String(err))
+        ? T('Keine Verbindung. Läuft der Server und stimmt die Adresse?') : I18n.msg(String(err))) : '')),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => show('local') }, T('Zu „Dieses Gerät“ wechseln')),
+        h('button', { onclick: () => show('server') }, T('Erneut versuchen'))))));
+  }
+
+  // lokale Rückfrage, während der Server zu sehen ist: zu „Dieses Gerät“ wechseln (nicht gespeichert)
+  function reveal() {
+    if (mode === 'server' && !$('#srvDown')) show('local', false);
+  }
+
+  async function show(m, save = true) {
+    if (busy || !barOk()) return;
+    busy = true;
+    try {
+      mode = m;
+      paintSwitch();
+      $('#srvDown')?.remove();
+      if (save && App.settings.serverView !== m) await SettingsView.set('serverView', m);
+      if (m === 'local') { await Api.invoke('server_view', { show: false }); return; }
+      try { await Api.invoke('server_probe', { url: url() }); } catch (e) { await Api.invoke('server_view', { show: false }).catch(() => {}); return down(e); }
+      if (mode !== 'server') return;
+      await Api.invoke('server_view', { show: true, top: $('#srvBar').getBoundingClientRect().height });
+    } catch (e) { fail(e); } finally { busy = false; }
   }
 
   // ---------- Einstellungen → Server ----------
@@ -42,9 +88,9 @@ const ServerUI = (() => {
       } catch (e) { msg.textContent = I18n.msg(String(e)); }
     };
     box.replaceChildren(
-      h('div', { class: 'hint' }, T('Unforget kann auch auf einem Server im Haus laufen (z. B. am NAS). Hier verbindest du diese App damit: Der Server öffnet sich in einem eigenen Fenster, „Dieser PC“ bleibt unverändert.')),
+      h('div', { class: 'hint' }, T('Unforget kann auch auf einem Server im Haus laufen (z. B. am NAS). Hier verbindest du diese App damit: Oben wechselst du dann zwischen „Dieses Gerät“ und „Mein Server“, die Bibliothek hier bleibt unverändert.')),
       h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Adresse')), h('div', { class: 'row' }, addr, h('button', { onclick: probe }, T('Prüfen')),
-        h('button', { class: 'primary', onclick: async () => { await probe(); if (url()) Api.invoke('server_open', { url: url() }).catch(fail); } }, T('Im Fenster öffnen')))),
+        h('button', { class: 'primary', onclick: async () => { await probe(); if (url()) show('server'); } }, T('Server zeigen')))),
       msg,
       ...(winOk() ? [h('h3', {}, T('Netzlaufwerke')), drivesCard()] : []),
       h('h3', {}, T('Bibliothek auf den Server umziehen')),
@@ -232,7 +278,9 @@ const ServerUI = (() => {
     if (!Api.desktop || Api.server) return;
     Api.listen('move-progress', onProgress);
     paintSwitch();
+    // 1.2.2: dort weiter, wo zuletzt (Server nicht erreichbar → Hinweis mit Wechsel)
+    if (barOk() && App.settings.serverView === 'server') show('server', false);
   }
   addEventListener('DOMContentLoaded', () => setTimeout(init, 500));
-  return { render, paintSwitch };
+  return { render, paintSwitch, reveal };
 })();
