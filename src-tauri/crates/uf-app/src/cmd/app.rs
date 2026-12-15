@@ -94,6 +94,51 @@ pub async fn video_fullscreen(app: AppHandle, on: bool, landscape: bool) -> R<()
     Ok(())
 }
 
+/// 1.2 P13 Fotos drucken am Handy: Android-Druckdienst (MediaPlugin.printPhotos, ein Auftrag, ein Foto je Seite).
+/// ids = Fotos der Bibliothek (Original; nach „Platz schaffen“ vom PC/Server geholt), ext = Nummern aus „Öffnen mit“,
+/// paths = Dateien dieses Handys (Dateien). PC und Browser drucken über die WebView (ui/js/print.js).
+#[uf_cmd::command]
+pub async fn print_photos(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>, ext: Vec<usize>, paths: Vec<String>, title: String) -> R<()> {
+    let _ = (&app, &state, &ids, &ext, &paths, &title);
+    #[cfg(target_os = "android")]
+    {
+        let mut files: Vec<String> = Vec::new();
+        {
+            let c = state.db.conn().map_err(err)?;
+            for &id in &ids {
+                let p = match library::asset_path(&c, id) {
+                    Ok(p) if p.is_file() => p,
+                    _ => match crate::space::fetch(&state.db, &state.data.join("cache"), id) {
+                        Ok(Some(p)) => p,
+                        _ => continue,
+                    },
+                };
+                files.push(p.to_string_lossy().into_owned());
+            }
+        }
+        files.extend(ext.iter().filter_map(|&n| crate::cmd::ext::path_of(n)).map(|p| p.to_string_lossy().into_owned()));
+        files.extend(paths.into_iter().filter(|p| std::path::Path::new(p).is_file()));
+        if files.is_empty() {
+            return Err("Kein Foto zum Drucken gefunden".into());
+        }
+        let h = crate::MEDIA.get().ok_or("Plugin fehlt")?;
+        return h.run_mobile_plugin::<serde_json::Value>("printPhotos", serde_json::json!({ "paths": files, "title": title })).map(|_| ()).map_err(err);
+    }
+    #[allow(unreachable_code)]
+    Err("Drucken geht hier über die Ansicht".into())
+}
+
+/// 1.2 P13: von den gewählten nur die Fotos (Videos und Dokumente druckt Unforget nicht), Reihenfolge bleibt
+#[uf_cmd::command]
+pub async fn print_ids(state: State<'_, AppState>, ids: Vec<i64>) -> R<Vec<i64>> {
+    let c = state.db.conn().map_err(err)?;
+    let mut q = c.prepare_cached("SELECT kind FROM asset WHERE id=?").map_err(err)?;
+    Ok(ids
+        .into_iter()
+        .filter(|&id| q.query_row([id], |r| r.get::<_, String>(0)).map(|k| k != "video" && k != "doc").unwrap_or(false))
+        .collect())
+}
+
 /// Webadressen, die „open_system“ öffnen darf (nur https, keine Pfad-Tricks)
 fn allowed_web(u: &str) -> bool {
     const PREFIX: [&str; 4] = [
