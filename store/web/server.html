@@ -100,10 +100,10 @@ docker compose logs | grep Einrichtungs-Code</code></pre><button class="copy" ty
     <div class="dl">
       <h3>1. Download, verify and install the package (as root in the container)</h3>
       <div class="codebox"><pre><code>wget https://github.com/SkaFUU/Unforget/releases/download/v1.2.1/unforget-server-linux-x64.tar.gz
-echo "d971eb17d72d4e18cd1ce8289a377aa4db032333e9698fc3fbad382dfb93a057  unforget-server-linux-x64.tar.gz" | sha256sum -c
+echo "f63b1f928ff54084731c11e64400bad75bacf0aeffdc05ed30f77d8f30398128  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz &amp;&amp; cd unforget-server-*
 sh install.sh          # server only – or: sh install.sh --nas-off (with the Samba helper, switch on in Manage → Shares)</code></pre><button class="copy" type="button" data-done="Copied ✓" hidden>Copy</button></div>
-      <p class="note">SHA-256 of version 1.2.1: <code>d971eb17d72d4e18cd1ce8289a377aa4db032333e9698fc3fbad382dfb93a057</code></p>
+      <p class="note">SHA-256 of version 1.2.1: <code>f63b1f928ff54084731c11e64400bad75bacf0aeffdc05ed30f77d8f30398128</code></p>
       <p>Check the time zone: <code>timedatectl set-timezone Europe/Vienna</code> – otherwise video capture times are shifted.</p>
     </div>
     <div class="dl">
