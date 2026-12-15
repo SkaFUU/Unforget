@@ -115,7 +115,7 @@ object Device {
   }
 
   // Bilder: ImageDecoder (Android 9+, auch HEIC, AVIF ab 12) beachtet die Drehung; verkleinert schon beim Lesen
-  private fun picture(path: String, size: Int): Bitmap {
+  fun picture(path: String, size: Int): Bitmap {
     val ext = path.substringAfterLast('.', "").lowercase()
     if (size <= 1024 && (ext == "jpg" || ext == "jpeg")) jpegSmall(path, size)?.let { return it }
     if (Build.VERSION.SDK_INT >= 28) {
