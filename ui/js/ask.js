@@ -27,7 +27,8 @@ const Ask = (() => {
       };
       const back = h('div', { class: 'ask-back', onmousedown: e => { if (e.target === back) done(false); } },
         h('div', { class: 'ask ask-fix ' + kind },
-          h('div', { class: 'ask-text' }, text),
+          // reiner Text (oft eine Rust-Meldung, Ask.alert(String(e))): übersetzen, bekannte Fehler mit vollem Hinweis
+          h('div', { class: 'ask-text' }, typeof text === 'string' ? I18n.msg(text) : text),
           h('div', { class: 'ask-btns' },
             cancel ? h('button', { onclick: () => done(false) }, cancel) : null,
             extra.map(x => h('button', { class: x.danger ? 'primary danger' : '', onclick: () => done(x.value) }, x.label)),
