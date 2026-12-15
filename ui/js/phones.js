@@ -125,7 +125,9 @@ const Phones = (() => {
       sub ? h('div', { class: 'hint' }, sub) : null,
       h('div', { class: 'ph-target hint' }, mine ? T('Sicherungsordner') + ': ' : T('Fotos von {0} liegen in', p.name) + ': ',
         d?.target || App.settings.syncTarget ? h('b', Util.tipped({}, d?.target || App.settings.syncTarget), Util.baseName(d?.target || App.settings.syncTarget)) : h('span', { class: 'warn' }, T('noch keiner gewählt')),
-        d?.target ? h('span', {}, ' (' + (App.settings.syncTarget || '') + ')') : null,
+        // 1.2.1: in Klammern der Ordner, in dem das Ziel wirklich liegt (am Server: eigener Bereich des Kontos),
+        // nicht die allgemeine Einstellung syncTarget
+        (up => up ? h('span', {}, ' (' + up + ')') : null)((d?.target || '').replace(/[\\/]+$/, '').replace(/[\\/]?[^\\/]*$/, '')),
         mine ? [' · ', (d?.layout || App.settings.syncLayout || 'date') === 'date' ? T('Unterordner Jahr / Monat') : T('Unterordner wie am Handy')] : null,
         ' · ', h('button', { class: 'link', onclick: target }, T('Ändern …'))),
       // 0.4: Speicher des Handys (meldet es beim Abgleich, mit „Zugriff auf alle Dateien“)
