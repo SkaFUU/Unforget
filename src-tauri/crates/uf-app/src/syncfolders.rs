@@ -1170,6 +1170,56 @@ pub async fn sync_default_target(app: AppHandle, state: State<'_, AppState>) -> 
     Ok(serde_json::json!({ "current": current, "suggest": suggest.to_string_lossy() }))
 }
 
+/// 1.2.1 „Sicherungsziel fehlt“: Ziele, die fehlen (Karte am PC). recheck = jedes neu prüfen („Erneut prüfen“)
+#[uf_cmd::command]
+pub async fn target_lost(app: AppHandle, recheck: Option<bool>) -> R<Value> {
+    let v = crate::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<uf_core::synctarget::Lost>> {
+        let c = app.state::<AppState>().db.conn()?;
+        Ok(if recheck == Some(true) { uf_core::synctarget::recheck(&c)? } else { uf_core::synctarget::list(&c)? })
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    Ok(serde_json::to_value(v).map_err(err)?)
+}
+
+/// „Ordner neu anlegen“ (die Oberfläche fragt vorher mit der Zahl der Dateien, die dann neu kommen)
+#[uf_cmd::command]
+pub async fn target_recreate(app: AppHandle, state: State<'_, AppState>, path: String) -> R<()> {
+    let c = state.db.conn().map_err(err)?;
+    if !uf_core::synctarget::list(&c).map_err(err)?.iter().any(|l| l.path == path) {
+        return Err("Unbekanntes Ziel".into());
+    }
+    uf_core::synctarget::recreate(&c, Path::new(&path)).map_err(err)?;
+    uf_core::uflog!("abgleich", "Sicherungsziel neu angelegt (vom Nutzer bestätigt)");
+    let _ = app.emit("sync-changed", ());
+    Ok(())
+}
+
+/// Ziel wechseln (Sicherungsordner: kind „photos“; Regel: kind „rule“ mit device und rule). Erst mit apply=false
+/// zählen („X von Y schon da, Z kommen neu“), dann mit apply=true umstellen: Einträge auf den neuen Ort, Kennung, Ziel.
+#[uf_cmd::command]
+pub async fn target_move(app: AppHandle, kind: String, device: Option<String>, rule: Option<String>, path: String, apply: bool) -> R<Value> {
+    let path = path.trim().to_string();
+    if !Path::new(&path).is_absolute() {
+        return Err("Bitte einen ganzen Pfad angeben".into());
+    }
+    let app2 = app.clone();
+    let res = crate::async_runtime::spawn_blocking(move || -> anyhow::Result<uf_core::synctarget::Remap> {
+        let c = app2.state::<AppState>().db.conn()?;
+        let (dev, uid) = (device.unwrap_or_default(), rule.unwrap_or_default());
+        let rl = (kind == "rule").then_some((dev.as_str(), uid.as_str()));
+        uf_core::synctarget::move_to(&c, rl, Path::new(&path), apply)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    if apply {
+        let _ = app.emit("sync-changed", ());
+    }
+    Ok(serde_json::to_value(res).map_err(err)?)
+}
+
 /// PC-Start: verwaiste halbe Dateien aufraeumen (im Hintergrund)
 pub fn startup(app: &AppHandle) {
     if !cfg!(desktop) {
