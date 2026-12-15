@@ -1544,7 +1544,7 @@ html .set-sec .field.check > .hint { grid-column:1 / -1; }
    Platz in die nächste Zeile, statt auf ein Wort Breite zusammenzufallen. Nur in Zeilen: in einer Spalte (Karten,
    z. B. „Sichern“) würde die Grundbreite zur Höhe – dort darunter großer Leerraum (0.4 Schluss A2) */
 :is(.row, .note, .fm-note, .li, .ph-line, .pack) > .hint:not(.grow) { flex:1 1 220px; min-width:0; }
-.card:not(.ph-card, .lib-item, .pane, .ob-detail, .nas-share, .srv-prog) > .hint:not(.grow) { flex:1 1 220px; min-width:0; }
+.card:not(.ph-card, .lib-item, .pane, .ob-detail, .nas-share, .srv-prog, .srv-down) > .hint:not(.grow) { flex:1 1 220px; min-width:0; }
 .set-more { margin-top:16px; border:1px solid var(--line); border-radius:var(--r-m); padding:0 16px; background:var(--panel); }
 .set-more summary { margin:0; padding:12px 0; font-size:14px; text-transform:none; letter-spacing:0; color:var(--fg); font-weight:600; cursor:pointer; }
 .set-more[open] summary { border-bottom:1px solid var(--line); margin-bottom:4px; }
@@ -2018,8 +2018,13 @@ html.phone-app #nav [data-view="docs"] { display:none !important; }
 .pf-table th { font-weight:600; color:var(--muted); font-size:.85rem; }
 .pf-table .num { text-align:right; }
 /* 0.4 Windows-App ↔ Server */
-.srv-sw { margin:0 10px 8px; display:flex; }
-.srv-sw button { flex:1; }
+/* 1.2.2 oben: Dieses Gerät | Mein Server; darunter die App oder die Server-Ansicht (lib.rs server_view) */
+#srvBar { height:40px; display:flex; align-items:center; gap:12px; padding:0 12px; background:var(--side); border-bottom:1px solid var(--edge); }
+#srvBar .seg button { min-height:28px; }
+#srvBar .srv-host { flex:1; min-width:0; }
+html.srvbar #app { height:calc(100% - 40px); }
+#srvDown { position:fixed; left:0; right:0; top:40px; bottom:0; z-index:40; display:flex; align-items:center; justify-content:center; background:var(--bg); }
+.srv-down { display:flex; flex-direction:column; gap:10px; padding:20px 24px; max-width:460px; }
 #setServer input[type=text] { flex:1; min-width:180px; }
 .srv-note, .srv-prog { margin:8px 0; padding:10px 12px; display:flex; flex-direction:column; gap:6px; }
 .srv-note { flex-direction:row; align-items:center; gap:12px; }
