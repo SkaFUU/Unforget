@@ -449,7 +449,9 @@ pub fn missing(c: &Connection, hashes: &[String]) -> Result<Vec<String>> {
         }
         return Ok(out);
     };
-    if !reachable(&target) {
+    // 1.2.1: Ziel nicht erreichbar oder verloren (Ordner nach Umzug weg, nur die Freigabe darüber noch da) -> nichts,
+    // sonst käme alles doppelt in einen neu angelegten Ordner
+    if matches!(crate::synctarget::photos(c, &target)?, crate::synctarget::State::Lost | crate::synctarget::State::Away) {
         return Ok(vec![]);
     }
     let mut out = vec![];
@@ -482,8 +484,10 @@ pub struct Check {
 /// Zaehlen nach derselben Regel wie missing(). Ist der Zielordner nicht erreichbar, wird abgebrochen.
 pub fn check_photos(c: &Connection) -> Result<Check> {
     let Some(target) = sync_target(c)? else { bail!("Kein Zielordner fuer Handyfotos eingestellt (Einstellungen → Abgleich)") };
-    if !reachable(&target) {
-        bail!("Zielordner nicht erreichbar – Laufwerk oder NAS verbunden?");
+    match crate::synctarget::photos(c, &target)? {
+        crate::synctarget::State::Away => bail!("Zielordner nicht erreichbar – Laufwerk oder NAS verbunden?"),
+        crate::synctarget::State::Lost => bail!("Sicherungsziel nicht gefunden – Laufwerk verbunden?"),
+        _ => {}
     }
     // Kandidaten: empfangen von eigenen Geraeten (auch getrennten) + Fotos der Bibliothek ohne vorhandenen Datei-Eintrag
     let mut cand: Vec<(String, bool)> = c
@@ -798,6 +802,17 @@ pub fn receive(c: &Connection, device: &str, folder: &str, up: &Up, bytes: &[u8]
             bail!("Kein Schreibrecht im Zielordner");
         }
     }
+    // 1.2.1: verlorenes Ziel nie still neu anlegen; ein neues bekommt beim ersten Foto seine Kennung
+    if let Some(base) = base_of(c, device)? {
+        match crate::synctarget::photos(c, &base)? {
+            crate::synctarget::State::Lost | crate::synctarget::State::Away => bail!("Sicherungsziel nicht gefunden – Laufwerk verbunden?"),
+            crate::synctarget::State::New => {
+                std::fs::create_dir_all(&base)?;
+                crate::synctarget::mark(c, &base);
+            }
+            crate::synctarget::State::Ok => {}
+        }
+    }
     let done = receive_into(&dir, up, bytes)?;
     if let Some(dst) = &done {
         let owner: String = c.query_row("SELECT owner FROM peer WHERE device=?", [device], |r| r.get(0)).optional()?.unwrap_or_else(|| "mine".into());
@@ -1022,6 +1037,10 @@ mod tests {
         c.execute("DELETE FROM file WHERE asset_id=5", []).unwrap();
         // Zielordner geloescht (die uebrigen Datei-Eintraege bleiben, wie beim Einlesen eines leeren Ordners)
         std::fs::remove_dir_all(&ziel).unwrap();
+        // 1.2.1: ganzer Zielordner weg = Ziel verloren -> nichts anfordern, bis der Nutzer ihn bewusst neu anlegt
+        assert!(missing(&c, &all).unwrap().is_empty(), "verloren: nichts neu anfordern");
+        assert!(check_photos(&c).is_err());
+        crate::synctarget::recreate(&c, &ziel).unwrap();
         let ck = check_photos(&c).unwrap();
         assert_eq!((ck.missing, ck.elsewhere, ck.trash, ck.unknown), (3, 1, 1, 0), "{ck:?}");
         assert_eq!(ck.bytes, sent[0].1.total + sent[1].1.total + sent[4].1.total);
