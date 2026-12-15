@@ -190,7 +190,21 @@ const Phones = (() => {
     try { r = await Api.invoke('target_move', { ...args, path, apply: true }); } catch (e) { Ask.alert(T(String(e))); return false; }
     if (args.kind === 'photos') App.settings.syncTarget = path;
     if (r.total) Files.toast(said(r));
+    if (r.old) offerOld(args, r.old);
     return true;
+  }
+  // 1.2.2: alter Ordner enthält nur Kopien (Größe + Inhalt mit dem neuen Ziel verglichen) -> Papierkorb anbieten,
+  // nie von selbst löschen
+  async function offerOld(args, old) {
+    let cp;
+    try { cp = await Api.invoke('target_old', { ...args, old, trash: false }); } catch { return; }
+    if (!cp) return;
+    const mb = Util.fmtBytes(cp.bytes);
+    if (!await Ask.confirm(h('div', {}, h('b', {}, T('Alter Ordner enthält nur Kopien ({0} Dateien, {1}) – in den Papierkorb?', n(cp.files), mb)),
+      h('p', { class: 'hint path' }, old),
+      h('p', { class: 'hint' }, T('Jede Datei liegt mit gleichem Inhalt im neuen Ziel.'))), { ok: T('In den Papierkorb'), cancel: T('Behalten') })) return;
+    try { await Api.invoke('target_old', { ...args, old, trash: true }); Files.toast(T('Alter Ordner liegt im Papierkorb.')); }
+    catch (e) { Ask.alert(T(String(e))); }
   }
   // je fehlendes Ziel eine Karte; Regeln unter einem fehlenden Sicherungsordner stecken in dessen Karte
   function lostCards() {
