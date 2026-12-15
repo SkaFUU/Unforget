@@ -811,6 +811,14 @@ pub fn receive(c: &Connection, device: &str, folder: &str, up: &Up, bytes: &[u8]
 
 /// Ein Stueck in einen Ordner schreiben; beim letzten Stueck Hash pruefen und unter dem Dateinamen ablegen
 /// (gibt es ihn schon, mit Zusatz „ (2)“). Fuer empfangene Sicherungen und fuer Fotos geteilter Alben.
+/// Endung für die halbe Datei („.jpg“), nur Buchstaben/Ziffern, höchstens 8 Zeichen; sonst leer
+fn part_ext(name: &str) -> String {
+    match Path::new(name).extension().and_then(|e| e.to_str()) {
+        Some(e) if !e.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()) => format!(".{}", e.to_ascii_lowercase()),
+        _ => String::new(),
+    }
+}
+
 pub fn receive_into(dir: &Path, up: &Up, bytes: &[u8]) -> Result<Option<PathBuf>> {
     use std::io::{Seek, SeekFrom, Write};
     if up.hash.len() != 32 || !up.hash.chars().all(|ch| ch.is_ascii_hexdigit()) {
@@ -819,7 +827,10 @@ pub fn receive_into(dir: &Path, up: &Up, bytes: &[u8]) -> Result<Option<PathBuf>
     let dir = dir.to_path_buf();
     let tmp_dir = dir.join(".unforget-eingang");
     std::fs::create_dir_all(&tmp_dir)?;
-    let part = tmp_dir.join(format!("{}.part", up.hash));
+    // 1.2 (Abnahme P6): mit der Endung des Fotos – Android ohne „Alle Dateien“ lässt in „Pictures“ nur Bild- und
+    // Videodateien anlegen (nach Endung); „<hash>.part“ scheiterte dort mit EPERM. Der Ordner ist versteckt (Punkt),
+    // die Medienübersicht liest ihn nicht ein.
+    let part = tmp_dir.join(format!("{}.part{}", up.hash, part_ext(&up.name)));
     let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&part)?;
     f.seek(SeekFrom::Start(up.offset))?;
     f.write_all(bytes)?;
@@ -1114,6 +1125,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Ordner, in dem die (einzige) Datei unter root landet – sucht den Eingangsordner
+    fn done_dir(root: &Path) -> PathBuf {
+        for e in walkdir_all(root) {
+            if e.file_name().map(|n| n == ".unforget-eingang").unwrap_or(false) {
+                return e.parent().unwrap().to_path_buf();
+            }
+        }
+        panic!("kein Eingangsordner unter {root:?}");
+    }
+
+    fn walkdir_all(root: &Path) -> Vec<PathBuf> {
+        let mut out = vec![];
+        let mut st = vec![root.to_path_buf()];
+        while let Some(d) = st.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    st.push(p.clone());
+                }
+                out.push(p);
+            }
+        }
+        out
+    }
+
     #[test]
     fn receive_in_pieces() {
         let dir = std::env::temp_dir().join(format!("uf-wire-{}", std::process::id()));
@@ -1137,6 +1173,13 @@ mod tests {
             shared: false,
         };
         assert!(receive(&c, "ph", "Handy Anna", &up(0, 300_000), &data[..300_000]).unwrap().is_none());
+        // 1.2 (P6): die halbe Datei trägt die Endung des Fotos (Android lässt in „Pictures“ nur Bilder anlegen)
+        let inbox = done_dir(&dir.join("ziel")).join(".unforget-eingang");
+        assert!(inbox.join(format!("{hash}.part.jpg")).is_file(), "{inbox:?}");
+        assert_eq!(part_ext("a.HEIC"), ".heic");
+        assert_eq!(part_ext("ohne"), "");
+        assert_eq!(part_ext("x.j/pg"), "");
+        assert_eq!(part_ext("x.verylongext"), "");
         let done = receive(&c, "ph", "Handy Anna", &up(300_000, 400_000), &data[300_000..]).unwrap().unwrap();
         assert_eq!(std::fs::read(&done).unwrap(), data);
         assert!(done.to_string_lossy().contains("Handy Anna"), "{done:?}");
