@@ -69,9 +69,9 @@ pub async fn server_probe(url: String) -> R<Value> {
 pub async fn server_login(state: State<'_, AppState>, url: String, user: String, pass: String) -> R<Value> {
     let url = norm_url(&url)?;
     let c = state.db.conn().map_err(err)?;
-    let (info, share) = crate::async_runtime::spawn_blocking({
+    let (info, share, shares) = crate::async_runtime::spawn_blocking({
         let url = url.clone();
-        move || -> R<(Value, Option<Value>)> {
+        move || -> R<(Value, Option<Value>, Vec<Value>)> {
             let form = format!("user={}&pass={}", enc(&user), enc(&pass));
             let r = agent().post(&format!("{url}/login")).header("Content-Type", "application/x-www-form-urlencoded").send(form).map_err(|e| format!("Server nicht erreichbar ({e})"))?;
             let cookie = r.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).map(|v| v.split(';').next().unwrap_or_default().to_string()).find(|v| !v.is_empty());
@@ -82,15 +82,19 @@ pub async fn server_login(state: State<'_, AppState>, url: String, user: String,
             let mine = api(&s, "nas", &serde_json::json!({ "op": "mine" }))?;
             let share = mine.get("shares").and_then(Value::as_array).into_iter().flatten().map(|x| &x["share"]).find(|sh| sh.get("personal").and_then(Value::as_i64) == Some(me)).cloned();
             s.share = share.as_ref().and_then(|x| x.get("path")).and_then(Value::as_str).unwrap_or_default().to_string();
+            // 1.2.1 Netzlaufwerke (winmap.rs): alle Bereiche mit Recht (Name = SMB-Freigabe, level 1 lesen, 2 schreiben)
+            let shares = mine.get("shares").and_then(Value::as_array).into_iter().flatten()
+                .filter_map(|x| Some(serde_json::json!({ "name": x["share"].get("name")?.as_str()?, "level": x["level"] })))
+                .collect();
             *SESS.lock() = Some(s);
-            Ok((info, share))
+            Ok((info, share, shares))
         }
     })
     .await
     .map_err(err)??;
     db::setting_set(&c, "serverUrl", &Value::from(url)).map_err(err)?;
     db::setting_set(&c, "serverUser", &info["user"]).map_err(err)?;
-    Ok(serde_json::json!({ "user": info["user"], "role": info["role"], "share": share }))
+    Ok(serde_json::json!({ "user": info["user"], "role": info["role"], "share": share, "smb": info["smb"], "shares": shares }))
 }
 
 /// Server im eigenen Fenster öffnen (Windows-App; Anmeldung dort wie im Browser)
