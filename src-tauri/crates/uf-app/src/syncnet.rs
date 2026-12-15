@@ -367,6 +367,10 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
         }
         _ => anyhow::bail!("unbekannte Anfrage"),
     };
+    // 1.2.1: Sicherungsziel verloren/wieder da -> Karte am PC nachführen
+    if uf_core::synctarget::take_changed() {
+        let _ = app.emit("sync-changed", ());
+    }
     w::seal(&key, &format!("{op}-r:{dev}"), &reply)
 }
 
