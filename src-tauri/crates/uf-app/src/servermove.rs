@@ -97,16 +97,16 @@ pub async fn server_login(state: State<'_, AppState>, url: String, user: String,
     Ok(serde_json::json!({ "user": info["user"], "role": info["role"], "share": share, "smb": info["smb"], "shares": shares }))
 }
 
-/// Server im eigenen Fenster öffnen (Windows-App; Anmeldung dort wie im Browser)
+/// 1.2.2: Server im selben Fenster zeigen (`show`) oder ausblenden (Windows-App; Anmeldung dort wie im Browser).
+/// `top` = Höhe der Leiste „Dieses Gerät | Mein Server“, darunter liegt der Server.
 #[uf_cmd::command]
-pub async fn server_open(app: AppHandle, state: State<'_, AppState>, url: Option<String>) -> R<()> {
+pub async fn server_view(app: AppHandle, state: State<'_, AppState>, show: bool, top: Option<f64>) -> R<()> {
+    if !show {
+        return app.host().server_view(None, 0.0);
+    }
     let c = state.db.conn().map_err(err)?;
-    let url = match url {
-        Some(u) => norm_url(&u)?,
-        None => db::setting_get(&c, "serverUrl").map_err(err)?.and_then(|v| v.as_str().map(String::from)).ok_or("Noch kein Server eingetragen.")?,
-    };
-    db::setting_set(&c, "serverUrl", &Value::from(url.clone())).map_err(err)?;
-    app.host().open_window("server", &url)
+    let url = db::setting_get(&c, "serverUrl").map_err(err)?.and_then(|v| v.as_str().map(String::from)).ok_or("Noch kein Server eingetragen.")?;
+    app.host().server_view(Some(&norm_url(&url)?), top.unwrap_or(0.0).max(0.0))
 }
 
 // ---------- Umzug ----------
