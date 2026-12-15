@@ -170,6 +170,8 @@ const ExtView = (() => {
     const kids = [];
     // 0.4.2 „Text“ (wie Lens) bei Bildern
     if (f.kind === 'image') kids.push(h('button', { class: 'xv-tbtn xv-textbtn', title: T('Text aus dem Foto kopieren (T)'), onclick: startText }, Util.icon('i-textscan', 'ic sm'), h('span', {}, T('Text'))));
+    // 1.2 P13 Drucken (auch als Standardprogramm geöffnet); am Handy nur Dateien dieses Handys
+    if (printable(f)) kids.push(h('button', { class: 'xv-tbtn xv-printbtn', title: T('Drucken (Strg+P)'), onclick: () => printCur() }, Util.icon('i-print', 'ic sm'), h('span', {}, T('Drucken'))));
     if (f.kind === 'text' && ops) {
       const ro = !f.writable;
       kids.push(h('button', { class: 'xv-tbtn xv-edit-btn', hidden: !f.txt, disabled: ro, title: ro ? T('Kein Schreibrecht in diesem Ordner – nur ansehen.') : T('Bearbeiten'), onclick: startEdit }, Util.icon('i-pen', 'ic sm'), h('span', {}, T('Bearbeiten'))));
@@ -177,6 +179,13 @@ const ExtView = (() => {
     }
     if (ops) { const more = Util.ibtn('i-more', T('Weitere Aktionen'), e => Util.menu(e.currentTarget, ops.menu(f))); more.classList.add('xv-more'); more.setAttribute('aria-haspopup', 'menu'); kids.push(more); }
     box.replaceChildren(...kids);
+  }
+  // Handy: der Druckdienst braucht eine Datei auf dem Handy (nicht PC/Server, Netzlaufwerk, anderes Handy)
+  const printable = f => f?.kind === 'image' && !(Api.can.printNative && (f.remote || (f.path != null && !f.path.startsWith('/'))));
+  function printCur() {
+    const f = files[i];
+    if (!printable(f)) return;
+    Print.file(url.view(f), f.path != null ? { paths: [f.path] } : { ext: [f.id] }, f.name);
   }
   // ---------- „Text“: Auswahl über dem Bild (textgrab.js); Blättern gesperrt, Doppelklick zoomt ----------
   function imgRect() {
@@ -389,6 +398,7 @@ const ExtView = (() => {
     }
     if (e.target?.matches?.('input:not([type=range]), textarea')) return;
     if (e.key === 'Escape') close();
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { if (printable(files[i])) printCur(); }
     else if (e.key.toLowerCase() === 't' && files[i]?.kind === 'image' && !e.ctrlKey && !e.metaKey) startText();
     // 1.0 A6: Video – Leertaste/K, ←/→, J/L steuern das Video (Blättern über die Knöpfe oder Wischen)
     else if (vctl?.video.isConnected && !(e.key === ' ' && e.target?.closest?.('button')) && vctl.key(e)) { e.stopPropagation(); return; }
