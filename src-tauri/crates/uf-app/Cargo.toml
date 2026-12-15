@@ -26,6 +26,10 @@ smb2 = "0.43"
 base64 = "0.22"
 blake3 = "1"
 
+# 1.2.1 Netzlaufwerke einrichten (winmap.rs): Laufwerke verbinden, Anmeldung speichern, Beschriftung im Explorer
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_Storage_FileSystem"] }
+
 # PC/Server: Bibliotheksordner ueberwachen (neue Dateien sofort in der Galerie, watch.rs); am Handy meldet Android
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
