@@ -77,7 +77,7 @@ const Nas = (() => {
       const [d, st] = await Promise.all([call({ op: 'list' }), call({ op: 'samba' })]);
       data = d;
       // offerRoots() ist null, wenn kein Ordner frei ist – replaceChildren(null) schriebe „null“ (M03)
-      box.replaceChildren(sambaCard(st), ...shareCards(), offerRoots() || '');
+      box.replaceChildren(sambaCard(st), ...shareCards(), offerRoots() || '', orphanCard() || '');
     } catch (e) { box.replaceChildren(h('div', { class: 'warn' }, I18n.msg(String(e)))); }
   }
 
@@ -136,7 +136,7 @@ const Nas = (() => {
     return data.shares.map(s => {
       const sp = data.space.find(x => x.id === s.id) || {};
       const owner = s.personal != null ? data.accounts.find(a => a.id === s.personal) : null;
-      const flags = [s.show ? T('in Fotos und Dokumenten') : T('reine Dateiablage'), s.trash ? T('Papierkorb (30 Tage)') : T('ohne Papierkorb'), s.net ? T('im Netzwerk sichtbar') : T('im Netzwerk versteckt')];
+      const flags = [s.show ? T('in Fotos und Dokumenten') : T('reine Dateiablage'), s.trash ? T('Papierkorb (30 Tage)') : T('ohne Papierkorb'), s.net ? T('im Netzwerk sichtbar') : T('im Netzwerk versteckt'), s.snapshots ? T('Vorgängerversionen') : null].filter(Boolean);
       return h('div', { class: 'card nas-share' },
         h('div', { class: 'row' }, Util.icon('i-disk'), h('div', { class: 'grow' }, h('b', {}, s.name), owner ? h('span', { class: 'chip' }, T('eigene Freigabe von {0}', owner.user)) : null,
           h('div', { class: 'hint' }, s.path, sp.exists === false ? ' · ' + T('Ordner fehlt') : ''),
@@ -178,6 +178,31 @@ const Nas = (() => {
         Util.moreBtn ? Util.moreBtn(() => [{ ic: 'i-trash', label: T('Aus der Bibliothek entfernen'), fn: () => unrootPath(r), danger: true }]) : null)))));
   }
 
+  // 1.2: verwaiste Ordner – unter /srv bzw. dem Datenlaufwerk, aber keine Freigabe mehr (entfernte Freigabe, gelöschter
+  // Benutzer). Wieder freigeben oder nach Bestätigung (Name und Größe) samt Inhalt löschen; nichts passiert von selbst
+  function orphanCard() {
+    const list = data.orphans || [];
+    if (!list.length) return null;
+    return h('div', { class: 'card warnc' }, Util.icon('i-warn'), h('div', { class: 'grow' }, h('b', {}, T('Ordner ohne Freigabe')),
+      h('div', { class: 'hint' }, T('Diese Ordner liegen auf dem Server, gehören aber zu keiner Freigabe mehr (z. B. nach dem Entfernen einer Freigabe oder eines Benutzers). Sie belegen weiter Platz.')),
+      h('div', { class: 'nas-offer' }, list.map(o => h('div', { class: 'row' },
+        h('span', { class: 'grow ell', title: o.path }, o.path, h('span', { class: 'hint' }, ' · ' + (o.size != null ? Util.fmtBytes(o.size) : T('Größe wird berechnet …')))),
+        h('button', { onclick: () => editShare(null, { path: o.path, name: o.path.split('/').filter(Boolean).pop() || '', show: true }) }, T('Wieder freigeben …')),
+        h('button', { class: 'danger', onclick: () => removeOrphan(o) }, Util.icon('i-trash'), h('span', {}, T('Löschen …'))))))));
+  }
+
+  async function removeOrphan(o) {
+    const name = o.path.split('/').filter(Boolean).pop() || o.path;
+    const size = o.size != null ? Util.fmtBytes(o.size) : T('unbekannt (wird noch berechnet)');
+    if (!await Ask.confirm(h('div', {}, h('b', {}, T('Ordner „{0}“ endgültig löschen?', name)),
+      h('p', {}, T('{0} – belegt {1}.', o.path, size)),
+      h('p', {}, T('Alle Dateien darin werden gelöscht, ohne Papierkorb. Das lässt sich nicht rückgängig machen.'))),
+    { ok: T('Endgültig löschen'), danger: true })) return;
+    Files.toast(T('Ordner „{0}“ wird gelöscht …', name));
+    try { await call({ op: 'rmtree', path: o.path }); Files.toast(T('Ordner „{0}“ ist gelöscht.', name)); } catch (e) { fail(e); }
+    shares();
+  }
+
   // 0.4.2: Laufwerk eines Pfads als Text – „Datenlaufwerk · 1,5 TB frei“ bzw. „Systemplatte · 31 GB frei“
   const driveText = d => !d ? '' : d.free != null
     ? T(d.data ? 'Datenlaufwerk · {0} frei' : 'Systemplatte · {0} frei', Util.fmtBytes(d.free))
@@ -190,7 +215,7 @@ const Nas = (() => {
     return c ? `${data?.base || data?.suggest?.mount || '/srv'}/${c}` : '';
   };
   // Speicherort mit freiem Platz; gelbe Warnung, wenn er auf der Systemplatte läge, obwohl ein Datenlaufwerk da ist
-  function locWatch(path) {
+  function locWatch(path, onWhere) {
     const base = data?.suggest?.mount || null;
     const loc = h('div', { class: 'hint nas-loc' });
     const sysWarn = h('div', { class: 'warn nas-syswarn', role: 'alert', hidden: true });
@@ -202,6 +227,7 @@ const Nas = (() => {
         if (!p || (data?.srvOnly && !underSrv(p))) { loc.textContent = ''; sysWarn.hidden = true; return; }
         const r = await call({ op: 'where', path: p }).catch(() => null);
         if (my !== whereSeq || !r) return;
+        onWhere?.(r);
         loc.textContent = T('Speicherort: {0} – {1}', p, driveText(r.drive));
         const onSys = base && !r.drive.data;
         sysWarn.hidden = !onSys;
@@ -230,7 +256,19 @@ const Nas = (() => {
     const base = data?.suggest?.mount || null;
     const name = text('name', T('Name'), s?.name ?? preset.name ?? '', { max: 40, hint: T('So heißt die Freigabe im Windows-Explorer.') });
     const path = pathField('path', T('Ordner'), s?.path ?? preset.path ?? '', data?.srvOnly ? (base ? T('Vorschlag: auf dem Datenlaufwerk {0}. Fehlt der Ordner, legt Unforget ihn an.', base) : T('Unter /srv, z. B. /srv/Familie. Fehlt der Ordner, legt Unforget ihn an.')) : T('Fehlt der Ordner, legt Unforget ihn an.'));
-    const { loc, sysWarn, where } = locWatch(path);
+    // 1.2: „Vorgängerversionen“ (Samba shadow_copy2 über ZFS-Snapshots von sanoid) – nur am Linux-Server, nur wenn
+    // unter dem Ordner Snapshots liegen; ein schon eingeschaltetes Häkchen bleibt abwählbar
+    const snap = data?.srvOnly ? check('snapshots', T('Vorgängerversionen'), !!s?.snapshots, ' ') : null;
+    const snapHint = snap?.el.querySelector('.hint');
+    const { loc, sysWarn, where } = locWatch(path, r => {
+      if (!snap) return;
+      const has = (r.snapshots ?? 0) > 0;
+      snap.input.disabled = !has && !snap.input.checked;
+      snap.el.classList.toggle('disabled', snap.input.disabled);
+      snapHint.textContent = has ? T('{0} Snapshots gefunden. Im Windows-Explorer: Rechtsklick → Eigenschaften → Vorgängerversionen.', r.snapshots)
+        : T('Keine Snapshots gefunden – dafür muss der Ordner auf einem ZFS-Dataset mit sanoid liegen (Server-Anleitung).');
+    });
+    if (snap && !snap.input.checked) snap.input.disabled = true; // bis „where“ antwortet
     if (!s && !preset.path) name.input.addEventListener('input', () => { if (!path.input.dataset.touched) { path.input.value = autoPath(name.value()); where(); } });
     path.input.addEventListener('input', () => { path.input.dataset.touched = '1'; where(); });
     where();
@@ -240,12 +278,13 @@ const Nas = (() => {
       check('show', T('In Fotos und Dokumenten zeigen'), s ? s.show : preset.show ?? true, T('Aus = reine Dateiablage: nur unter „Dateien“ und im Explorer, Unforget liest sie nicht ein.')),
       check('trash', T('Papierkorb'), s ? s.trash : true, T('Gelöschtes kommt in den Ordner .unforget-papierkorb und wird nach 30 Tagen geleert.')),
       check('net', T('Im Netzwerk sichtbar'), s ? s.net : true, T('Aus = erscheint nicht unter „Netzwerk“; erreichbar nur, wer den Namen kennt ({0}).', '\\\\' + location.hostname + '\\' + (s?.name || T('Name')))),
+      snap,
       // mit Datenlaufwerk: „Erweitert“ (nur der Ordner) am Ende, aufklappbar
       base ? pathBox : null,
       s ? null : note(h('div', { class: 'hint' }, T('Danach legst du fest, wer lesen oder schreiben darf. Am Anfang darfst nur du.')))].filter(Boolean);
     let saved = null;
     const v = await form(s ? T('Freigabe ändern') : T('Neue Freigabe'), fields, T('Speichern'), async () => {
-      const v = { name: name.value(), path: path.value(), show: fields.find(f => f.key === 'show').value(), trash: fields.find(f => f.key === 'trash').value(), net: fields.find(f => f.key === 'net').value() };
+      const v = { name: name.value(), path: path.value(), show: fields.find(f => f.key === 'show').value(), trash: fields.find(f => f.key === 'trash').value(), net: fields.find(f => f.key === 'net').value(), ...(snap ? { snapshots: snap.value() } : {}) };
       srvCheck(v.path);
       // aktuellen Stand holen (falls noch nicht da) – Warnung Systemplatte bestätigen lassen
       await confirmDrive(v.path);
@@ -344,8 +383,8 @@ const Nas = (() => {
   // Explorer; ohne, sobald sich die Person einmal im Browser anmeldet. Rechte, eigene Freigabe, Handys, Sitzungen bleiben.
   async function renameUser(a) {
     const name = text('user', T('Neuer Name'), a.user, { max: 60, auto: 'off', hint: T('Damit meldet sich die Person an – im Browser, in der Windows-App und im Explorer. Der bisherige Name gilt danach nicht mehr.') });
-    const pass = text('pass', a.id === App.me ? T('Dein Passwort (für den Windows-Explorer)') : T('Passwort von {0} (für den Windows-Explorer)', a.user), '', { type: 'password', auto: 'off', required: false,
-      hint: T('Freiwillig. Damit gilt der neue Name sofort im Explorer. Leer lassen: Er gilt dort, sobald sich die Person einmal im Browser anmeldet.') });
+    const pass = text('pass', T('Passwort dieses Kontos (freiwillig)'), '', { type: 'password', auto: 'off', required: false,
+      hint: T('Mit Passwort gilt der neue Name sofort auch im Explorer. Ohne gilt er dort erst, wenn sich die Person einmal im Browser anmeldet – oder du setzt ihr ein neues Passwort.') });
     let res = null;
     const v = await form(T('{0} umbenennen', a.user), [name, pass, note(h('div', { class: 'hint' }, T('Rechte, eigene Freigabe, Handys und Anmeldungen bleiben erhalten.')))], T('Umbenennen'), async v => {
       if (v.user === a.user) throw T('Bitte einen anderen Namen eingeben.');
