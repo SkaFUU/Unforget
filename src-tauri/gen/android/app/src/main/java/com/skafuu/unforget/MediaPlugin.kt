@@ -123,6 +123,22 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  // 1.2 P13 Fotos drucken: Android-Druckdienst, alle Fotos als ein Auftrag (PhotoPrint.kt)
+  @Command
+  fun printPhotos(invoke: Invoke) {
+    val a = invoke.parseArgs(ShareArgs::class.java)
+    activity.runOnUiThread {
+      try {
+        val pm = activity.getSystemService(android.content.Context.PRINT_SERVICE) as android.print.PrintManager
+        val name = a.title.ifBlank { "Unforget" }
+        pm.print(name, PhotoPrint(activity, a.paths.toList(), "$name.pdf"), null)
+        invoke.resolve()
+      } catch (e: Throwable) {
+        invoke.reject(e.message ?: e.toString())
+      }
+    }
+  }
+
   // „Zugriff auf alle Dateien“ (Android 11+): noetig fuer PDFs/Office und zum Aendern fremder Fotos
   @Command
   fun allFiles(invoke: Invoke) {
