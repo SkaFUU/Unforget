@@ -44,6 +44,7 @@ pub mod share;
 pub mod storage;
 pub mod sync;
 pub mod syncrules;
+pub mod synctarget;
 pub mod syncwire;
 pub mod docexport;
 pub mod textfile;
