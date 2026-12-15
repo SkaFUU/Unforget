@@ -45,8 +45,12 @@ fn root_dev(mounts: &[Mount]) -> Option<&str> {
 
 /// Datenlaufwerk = Einhängepunkt unter /srv auf einem ANDEREN Gerät als „/“. Der abgeschottete Dienst sieht /srv
 /// selbst als Bind-Mount (systemd ReadWritePaths) – das ist dieselbe Systemplatte und zählt nicht.
+/// 1.2: nichts Verstecktes – ZFS hängt einen Snapshot beim ersten Zugriff selbst ein (/srv/nas/.zfs/snapshot/<snap>,
+/// Abnahme P2: stand sonst als Datenlaufwerk mit seinen Ordnern unter „Ordner ohne Freigabe“)
 pub fn is_data(mounts: &[Mount], m: &Mount) -> bool {
-    (m.path == "/srv" || m.path.starts_with("/srv/")) && Some(m.dev.as_str()) != root_dev(mounts)
+    (m.path == "/srv" || m.path.starts_with("/srv/"))
+        && !m.path.split('/').any(|c| c.starts_with('.'))
+        && Some(m.dev.as_str()) != root_dev(mounts)
 }
 
 /// Datenlaufwerke (Pfade)
@@ -63,6 +67,32 @@ fn mounts() -> Vec<Mount> {
 
 fn space(p: &str) -> (Option<u64>, Option<u64>) {
     uf_core::platform::disk_space(std::path::Path::new(p)).map(|(f, t)| (Some(f), Some(t))).unwrap_or((None, None))
+}
+
+/// 1.2 Vorgängerversionen: Snapshot-Name von sanoid (autosnap_2026-12-15_10:00:01_hourly) – nur die passen zu den
+/// shadow:-Zeilen in samba_conf
+pub fn is_autosnap(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("autosnap_") else { return false };
+    let (Some(ts), Some(kind)) = (rest.get(..19), rest.get(19..)) else { return false };
+    let shape = ts.chars().enumerate().all(|(i, c)| match i {
+        4 | 7 => c == '-',
+        10 => c == '_',
+        13 | 16 => c == ':',
+        _ => c.is_ascii_digit(),
+    });
+    shape && ["_frequently", "_hourly", "_daily", "_weekly", "_monthly", "_yearly"].contains(&kind)
+}
+
+/// Snapshots von sanoid für einen Ordner: Einhängepunkt (Dataset) und Anzahl in <Einhängepunkt>/.zfs/snapshot.
+/// 0 = keine (kein ZFS, kein sanoid oder nicht sichtbar) – dann bietet die Oberfläche die Option nicht an.
+pub fn snapshots(path: &str) -> (String, usize) {
+    let all = mounts();
+    let m = mount_of(&all, path).map(|m| m.path.clone()).unwrap_or_else(|| "/".into());
+    (m.clone(), snap_count(&std::path::Path::new(&m).join(".zfs/snapshot")))
+}
+
+pub fn snap_count(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map(|rd| rd.flatten().filter(|e| is_autosnap(&e.file_name().to_string_lossy())).count()).unwrap_or(0)
 }
 
 /// Laufwerk eines Pfads (darf es noch nicht geben)
@@ -98,6 +128,39 @@ pub fn share_path(name: &str) -> String {
     format!("{}/{}", share_base(), name)
 }
 
+/// 1.2 verwaiste Ordner: erste Ebene unter den Wurzeln (/srv und jedes Datenlaufwerk), die keine Freigabe bzw. kein
+/// Bibliotheksordner sind, keine enthalten und in keiner liegen (keep); keine Verknüpfung, nicht versteckt, kein
+/// Einhängepunkt, nicht lost+found. Nur lesen.
+pub fn orphan_dirs(roots: &[String], mounts: &[String], keep: &[String]) -> Vec<String> {
+    let keep: Vec<String> = keep.iter().map(|k| k.replace('\\', "/").trim_end_matches('/').to_string()).collect();
+    let mut out = vec![];
+    for r in roots {
+        let Ok(rd) = std::fs::read_dir(r) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "lost+found" || !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let p = format!("{}/{name}", r.trim_end_matches('/'));
+            let used = keep.iter().any(|k| *k == p || k.starts_with(&format!("{p}/")) || p.starts_with(&format!("{k}/")));
+            if !used && !mounts.iter().any(|m| m.trim_end_matches('/') == p) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Wurzeln für orphan_dirs und Einhängepunkte (Linux-Server)
+pub fn orphan_roots() -> (Vec<String>, Vec<String>) {
+    let all = mounts();
+    let mut roots = vec!["/srv".to_string()];
+    roots.extend(data_mounts(&all));
+    (roots, all.into_iter().map(|m| m.path).collect())
+}
+
 /// Ordner leer? (Unforgets versteckte Einträge und ein leerer Papierkorb zählen nicht, emptydir.rs) – None = gibt es nicht
 pub fn dir_empty(p: &std::path::Path) -> Option<bool> {
     crate::emptydir::is_empty(p)
@@ -112,6 +175,28 @@ pub fn remove_if_empty(p: &std::path::Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1.2: nur sanoid-Snapshots zählen (simuliertes .zfs/snapshot, kein echtes ZFS nötig)
+    #[test]
+    fn autosnap_names() {
+        assert!(is_autosnap("autosnap_2026-12-15_10:00:01_hourly"));
+        assert!(is_autosnap("autosnap_2026-01-01_00:00:00_monthly"));
+        for bad in ["autosnap_2026-12-15_10:00:01", "autosnap_2026-12-15_10:00:01_minutely", "manual_2026-12-15_10:00:01_hourly", "autosnap_2026-12-15T10:00:01_daily", "autosnap_", "x"] {
+            assert!(!is_autosnap(bad), "{bad}");
+        }
+        let d = std::env::temp_dir().join(format!("uf-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let sd = d.join(".zfs/snapshot");
+        assert_eq!(snap_count(&sd), 0, "fehlt: keine");
+        // „:“ im Namen geht unter Windows nicht – Ordner nur unter Linux anlegen
+        #[cfg(unix)]
+        for n in ["autosnap_2026-12-15_10:00:01_hourly", "autosnap_2026-12-15_00:00:01_daily", "vor-update"] {
+            std::fs::create_dir_all(sd.join(n)).unwrap();
+        }
+        #[cfg(unix)]
+        assert_eq!(snap_count(&sd), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn mounts_and_drives() {
@@ -129,6 +214,9 @@ mod tests {
         assert_eq!(at("/srv/nasx/a"), "/", "nur ganze Pfadteile");
         assert_eq!(data_mounts(&m), vec!["/srv/mit leer", "/srv/nas"]);
         assert_eq!(data_mounts(&parse_mountinfo("1 1 0:1 / / rw - ext4 x rw\n")), Vec::<String>::new());
+        // 1.2 (Abnahme P2): von ZFS eingehängter Snapshot ist kein Datenlaufwerk
+        let snap = parse_mountinfo(&format!("{mi}104 101 0:59 / /srv/nas/.zfs/snapshot/autosnap_2026-12-15_09:55:11_hourly ro - zfs zpool/subvol-190-disk-0@autosnap_2026-12-15_09:55:11_hourly ro\n"));
+        assert_eq!(data_mounts(&snap), vec!["/srv/mit leer", "/srv/nas"]);
         // im abgeschotteten Dienst (ReadWritePaths=/srv): /srv ist ein Bind-Mount derselben Systemplatte (0:55) –
         // gemessen auf einem Test-Container, 0.4.2-Kandidat zeigte dort „Datenlaufwerk“ für /srv/server
         let svc = parse_mountinfo("100 90 0:55 / / ro,relatime - zfs rpool/x rw\n\
@@ -139,6 +227,22 @@ mod tests {
         assert!(!is_data(&svc, srv), "Bind-Mount der Systemplatte ist kein Datenlaufwerk");
         assert!(is_data(&svc, mount_of(&svc, "/srv/nas/public").unwrap()));
         assert_eq!(data_mounts(&svc), vec!["/srv/nas"]);
+    }
+
+    /// 1.2: verwaist = erste Ebene, nicht benutzt, nicht versteckt, kein Einhängepunkt
+    #[test]
+    fn orphans_found() {
+        let d = std::env::temp_dir().join(format!("uf-orph-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let r = d.to_string_lossy().replace('\\', "/");
+        for x in ["alt-anna/2024", "Familie", "fotos/2024", ".unforget-papierkorb", "lost+found", "nas", "Bilder"] {
+            std::fs::create_dir_all(d.join(x)).unwrap();
+        }
+        std::fs::write(d.join("datei.txt"), "x").unwrap();
+        let keep = vec![format!("{r}/Familie"), format!("{r}/fotos/2024"), format!("{r}\\Bilder\\")];
+        let found = orphan_dirs(&[r.clone()], &[format!("{r}/nas")], &keep);
+        assert_eq!(found, vec![format!("{r}/alt-anna")]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
