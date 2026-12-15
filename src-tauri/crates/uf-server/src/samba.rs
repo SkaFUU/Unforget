@@ -39,12 +39,16 @@ pub fn helper() -> Option<String> {
     (cfg!(unix) && !OFF.load(Ordering::Relaxed) && std::path::Path::new(&s).exists()).then_some(s)
 }
 
-#[cfg(unix)]
 fn call(args: &[&str], input: Option<&str>) -> Result<String, String> {
+    call_t(args, input, 60)
+}
+
+#[cfg(unix)]
+fn call_t(args: &[&str], input: Option<&str>, secs: u64) -> Result<String, String> {
     use std::io::{BufRead, Write};
     let s = helper().ok_or("Samba ist auf diesem Server nicht eingerichtet (Dienst unforget-nas fehlt).")?;
     let mut st = std::os::unix::net::UnixStream::connect(&s).map_err(|e| format!("Samba-Helfer: {e}"))?;
-    st.set_read_timeout(Some(std::time::Duration::from_secs(60))).ok();
+    st.set_read_timeout(Some(std::time::Duration::from_secs(secs))).ok();
     let (cmd, rest) = args.split_first().ok_or("kein Befehl")?;
     let req = serde_json::json!({ "cmd": cmd, "args": rest, "input": input.unwrap_or(""), "owner": me() });
     writeln!(st, "{req}").map_err(|e| e.to_string())?;
@@ -59,7 +63,7 @@ fn call(args: &[&str], input: Option<&str>) -> Result<String, String> {
 }
 
 #[cfg(not(unix))]
-fn call(_args: &[&str], _input: Option<&str>) -> Result<String, String> {
+fn call_t(_args: &[&str], _input: Option<&str>, _secs: u64) -> Result<String, String> {
     Err("Samba gibt es nur auf dem Linux-Server.".into())
 }
 
@@ -81,7 +85,7 @@ pub fn plan(c: &Connection, auth: &Auth) -> Result<Plan, String> {
         } else {
             uf_core::trash::DIR
         };
-        out.shares.push(Share { name: s.name, path: s.path, users, trash: s.trash, net: s.net, trash_dir: trash_dir.into() });
+        out.shares.push(Share { name: s.name, path: s.path, users, trash: s.trash, net: s.net, trash_dir: trash_dir.into(), snapshots: s.snapshots });
     }
     Ok(out)
 }
@@ -122,6 +126,48 @@ pub fn delete_user(smb: &str) -> Result<(), String> {
     call(&["user-delete", smb], None).map(|_| ())
 }
 
+/// 1.2: Linux-Systemnamen (Benutzer und Gruppen üblicher Debian/Ubuntu-Systeme und Dienste). Ein Konto mit so einem
+/// Explorer-Namen legt Unforget nicht an – auch ohne Helfer (gleiches Verhalten überall). Mit Helfer zählt dazu,
+/// was es auf dem Server wirklich gibt (getent).
+const SYSTEM_NAMES: &[&str] = &[
+    "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "gnats", "nobody",
+    "nogroup", "messagebus", "syslog", "_apt", "sshd", "tss", "uuidd", "tcpdump", "avahi", "postfix", "ntp", "chrony", "polkitd", "dnsmasq", "adm", "tty",
+    "disk", "kmem", "dialout", "fax", "voice", "cdrom", "floppy", "tape", "sudo", "audio", "dip", "src", "shadow", "utmp", "video", "sasl", "plugdev",
+    "staff", "users", "input", "sgx", "kvm", "render", "netdev", "ssh", "crontab", "lxd", "docker", "wheel", "operator", "ftp", "mysql", "postgres",
+    "redis", "nginx", "apache", "http", "sambashare", "unforget", "admin", "guest", "debian", "ubuntu", "pi",
+];
+
+fn system_name(smb: &str) -> bool {
+    SYSTEM_NAMES.contains(&smb) || smb.starts_with("systemd-")
+}
+
+/// 1.2: Ist der Explorer-Name auf diesem Server frei? Sonst Fehler mit Hinweis (kein halbes Konto mehr wie bei
+/// „backup“: Unforget-Konto da, Samba-Benutzer abgelehnt). „unforget“ = Benutzer, den Unforget angelegt hat – gilt
+/// als frei (Konto nach Neuinstallation wieder anlegen). Ein älterer Helfer ohne name-check: nur die feste Liste.
+pub fn name_free(smb: &str) -> Result<(), String> {
+    match name_taken(smb) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!("„{smb}“ ist auf diesem Server ein Systemname – bitte einen anderen Namen wählen.")),
+        Err(e) => Err(e),
+    }
+}
+
+/// Ok(true) = Systemname bzw. fremder Linux-Benutzer/-Gruppe; Err = Helfer nicht erreichbar
+pub fn name_taken(smb: &str) -> Result<bool, String> {
+    if system_name(smb) {
+        return Ok(true);
+    }
+    // Tests: nie fragen (ein anderer Test spielt kurz einen Helfer und zählt dessen Anfragen)
+    if helper().is_none() || cfg!(test) {
+        return Ok(false);
+    }
+    match call(&["name-check", smb], None) {
+        Ok(s) => Ok(s == "fremd"),
+        Err(e) if e == "unbekannter Befehl" => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Freigabe-Ordner anlegen (gehoert dem Dienst); ohne Helfer selbst (Windows beim Entwickeln)
 pub fn mkdir(path: &str) -> Result<(), String> {
     if helper().is_none() {
@@ -143,6 +189,22 @@ pub fn rmdir_empty(path: &str) -> Result<bool, String> {
         return crate::emptydir::remove_if_empty(std::path::Path::new(path)).map_err(|e| format!("{path}: {e}"));
     }
     call(&["rmdir", path], None).map(|s| s == "entfernt")
+}
+
+/// 1.2 verwaisten Ordner SAMT Inhalt löschen (nach Bestätigung). keep = benutzte Pfade (Freigaben, Bibliotheksordner).
+/// Über den Helfer (root, prüft selbst noch einmal und kennt die Freigaben aus unforget.conf); ohne Helfer hier mit
+/// derselben Prüfung (Docker). Großer Ordner: bis 30 min.
+pub fn rmtree(path: &str, keep: &[String]) -> Result<(), String> {
+    let path = path.trim().trim_end_matches('/');
+    if helper().is_none() {
+        let mi = if cfg!(test) { String::new() } else { std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default() };
+        crate::emptydir::tree_removable(path, &mi, keep)?;
+        if std::fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))? != std::path::Path::new(path) {
+            return Err(format!("{path}: Verknüpfung – bleibt"));
+        }
+        return std::fs::remove_dir_all(path).map_err(|e| format!("{path}: {e}"));
+    }
+    call_t(&["rmtree", path], Some(&serde_json::to_string(keep).map_err(|e| e.to_string())?), 1800).map(|_| ())
 }
 
 /// 0.4.1 Samba-Schalter (Verwalten → Freigaben): ein = erst die aktuellen Freigaben schreiben, dann smbd/nmbd/wsdd
