@@ -59,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/pro
 
 ```sh
 wget https://github.com/SkaFUU/Unforget/releases/download/v1.2.1/unforget-server-linux-x64.tar.gz
-echo "079f30108df4b6b7f8200ac54e91b2a362c6a037ec8c2f70b00fbabbc95ce440  unforget-server-linux-x64.tar.gz" | sha256sum -c
+echo "d971eb17d72d4e18cd1ce8289a377aa4db032333e9698fc3fbad382dfb93a057  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # server only – or: sh install.sh --nas-off (Samba helper, switch on in Manage → Shares)
 ```
