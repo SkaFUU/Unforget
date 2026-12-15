@@ -268,6 +268,11 @@ eingehängten Ordner genügt, die Regel „unter `/srv`“ gilt genauso.
    (klein geschrieben, ohne Leer- und Sonderzeichen – steht in Unforget unter Benutzer) und dem Passwort.
 6. **Eingehängte Laufwerke/Datasets:** siehe [Freigaben nur unter /srv](#freigaben-nur-unter-srv) (Proxmox-Beispiel,
    UID-Zuordnung, Prüfen).
+   **Vorgängerversionen (ab 1.2):** Liegt die Freigabe auf einem ZFS-Dataset mit Snapshots von sanoid
+   (`autosnap_…`), zeigt der Explorer sie unter Rechtsklick → Eigenschaften → Vorgängerversionen. Einschalten je
+   Freigabe unter „Vorgängerversionen“; Unforget zeigt dort, wie viele Snapshots es findet. Hinweis zur Uhrzeit:
+   sanoid benennt Snapshots in Ortszeit, der Explorer zeigt sie dann um +1 h (Winter) bzw. +2 h (Sommer) verschoben.
+   Wer genaue Zeiten will, lässt sanoid mit `TZ=UTC` laufen (am Host, nicht Teil von Unforget).
 7. **Nur eine Instanz verwaltet Samba.** `/etc/samba/unforget.conf` gibt es nur einmal. Die erste Unforget-Instanz,
    die eine Freigabe oder einen Benutzer speichert, wird Besitzer (`/etc/samba/unforget.owner`, ihr Datenordner); jede
    weitere wird mit einer Meldung abgewiesen, statt die Freigaben der ersten zu löschen. Weitere Instanzen (z. B. zum
