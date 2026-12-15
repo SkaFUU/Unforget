@@ -310,7 +310,9 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
             // Einrichtung am PC noch offen bzw. „Alle übrigen Foto-Ordner“ abgewählt: keine Fotos (Fotos geteilter
             // Alben fragt „Jemand anderes“ hier nicht an, die laufen nicht über diese Sperre)
             let blocked = crate::syncfolders::photos_blocked(&c, &dev);
-            serde_json::to_vec(&w::Missing { missing: if blocked { vec![] } else { w::missing(&c, &h.hashes)? } })?
+            let missing = if blocked { vec![] } else { w::missing(&c, &h.hashes)? };
+            // 1.2.2: Ziel verloren -> das Handy pausiert und sagt es (statt bei jedem Abgleich Fehler zu sammeln)
+            serde_json::to_vec(&w::Missing { missing, lost: w::target_lost(&c, &dev) })?
         }
         // 0.4 „Platz schaffen“ am Handy: welche dieser Fotos liegen hier nachweislich (Prüfsumme an der Datei) – nur
         // die darf das Handy entfernen. Nur eigene Geräte. Ein älterer PC kennt die Anfrage nicht (das Handy sagt es).
@@ -757,6 +759,17 @@ fn run(app: &AppHandle) -> anyhow::Result<Report> {
         crate::transfer::end(app, &c, crate::transfer::open_now(), Some("nowifi"), tx_post);
         rep.waiting = Some("nowifi".into());
         return Ok(rep);
+    }
+    // 1.2.2: Sicherungsziel am PC/Server nicht gefunden (Laufwerk ab, Ordner nach Umzug weg) -> Dateien pausieren,
+    // statt bei jedem Abgleich Fehler zu sammeln. Ein älterer PC kennt das Feld nicht (dann wie bisher).
+    if pc.owner != "other" {
+        let probe = post(&host, "have", &me, &key, &serde_json::to_vec(&w::Have { hashes: vec![] })?, 30).ok().and_then(|r| serde_json::from_slice::<w::Missing>(&r).ok());
+        if probe.is_some_and(|m| m.lost) {
+            uf_core::uflog!("abgleich", "Sicherungsziel am PC/Server nicht gefunden – Dateien pausiert");
+            crate::transfer::end(app, &c, crate::transfer::open_now(), Some("target"), tx_post);
+            rep.waiting = Some("target".into());
+            return Ok(rep);
+        }
     }
     let res = (|| -> anyhow::Result<(u64, Option<&'static str>)> {
         let (mut open, mut reason) = (0u64, None);
@@ -1282,7 +1295,9 @@ fn phone_loop(app: &AppHandle) {
                         let reading = crate::transfer::last().map(|t| t.indexing.is_some()).unwrap_or(false);
                         // am PC wird gerade gewählt, was gesichert wird: bald wieder fragen
                         let setup = rep["folders"].as_str() == Some("setup");
-                        if (left > 0 && !waiting) || reading { 5 } else if setup { 10 } else { 15 * 60 }
+                        // 1.2.2: Sicherungsziel am PC/Server fehlt: jede Minute nachfragen (geht weiter, sobald es wieder da ist)
+                        let target = rep["waiting"].as_str() == Some("target");
+                        if (left > 0 && !waiting) || reading { 5 } else if setup { 10 } else if target { 60 } else { 15 * 60 }
                     }
                 };
             }
