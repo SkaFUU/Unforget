@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'web');
-const V = '1.1.0';
-const SHA = '541c5ef773112713883b87f41252959199d5ddc30a9d034bbc96376b924036cb';
+const V = '1.2.0';
+const SHA = '36f4cc46bab15c7fc733afa850c2d969ccf95b190685595b175b6a7e2cf8a59e';
 const REL = `https://github.com/SkaFUU/Unforget/releases/download/v${V}`;
 const SITE = 'https://skafuu.github.io/Unforget/';
 const DL = { win: `${REL}/Unforget-Setup-${V}.exe`, apk: `${REL}/Unforget-${V}-arm64.apk`, srv: `${REL}/unforget-server-linux-x64.tar.gz` };
