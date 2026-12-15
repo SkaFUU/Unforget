@@ -16,9 +16,11 @@ import path from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 
 const REPO = 'SkaFUU/Unforget';
-// A8: Download-Adressen in latest.json weiter mit dem alten Namen – GitHub leitet sie nach dem Umbenennen weiter, und
-// installierte 1.0-Server (unforget-update.sh) lassen nur Pakete unter diesem Anfang zu. Neue Scripts kennen beide.
-const DL_REPO = 'SkaFUU/Unforget-Releases';
+// 1.2: Download-Adressen mit dem neuen Namen. Nur der alte Schlüssel linux-x86_64-server behält den alten Anfang –
+// installierte 1.0-/1.1-Server (unforget-update.sh) lassen nur Pakete unter diesem zu; GitHub leitet ihn weiter.
+// Neue Scripts lesen zuerst linux-x86_64-server-2 (neuer Anfang) und fallen auf den alten Schlüssel zurück.
+const DL_REPO = 'SkaFUU/Unforget';
+const DL_REPO_OLD = 'SkaFUU/Unforget-Releases';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const args = process.argv.slice(2), dry = args.includes('--dry');
 const notes = args.filter(a => !a.startsWith('--')).join(' ').trim();
@@ -109,7 +111,9 @@ if (fs.existsSync(srvPack)) {
   // 0.4.3: Server-Update über die Oberfläche – unforget-update holt Adresse und SHA-256 aus diesem Eintrag
   const sha = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(srvPack)).digest('hex');
   // signature leer: der Tauri-Updater der Windows-App liest jeden Eintrag als { url, signature } (prüft nur seinen eigenen)
-  latest.platforms['linux-x86_64-server'] = { url: `https://github.com/${DL_REPO}/releases/download/v${version}/unforget-server-linux-x64.tar.gz`, signature: '', sha256: sha };
+  const srvUrl = repo => `https://github.com/${repo}/releases/download/v${version}/unforget-server-linux-x64.tar.gz`;
+  latest.platforms['linux-x86_64-server'] = { url: srvUrl(DL_REPO_OLD), signature: '', sha256: sha };
+  latest.platforms['linux-x86_64-server-2'] = { url: srvUrl(DL_REPO), signature: '', sha256: sha };
   console.log(`  Server-Paket: ${path.basename(srvPack)} (sha256 ${sha.slice(0, 12)}…)`);
 }
 else console.log(`  Hinweis: kein Server-Paket (${path.relative(root, srvPack)}) – Release ohne Linux-Download`);
