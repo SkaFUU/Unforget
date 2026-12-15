@@ -9,6 +9,9 @@
 //   user-set <name>             Samba-Passwort setzen (input); legt den Linux-Benutzer ohne Anmeldung an
 //   user-enable|user-disable <name>
 //   user-delete <name>          Samba-Benutzer weg; den Linux-Benutzer nur, wenn Unforget ihn angelegt hat
+//   name-check <name>           1.2: frei | unforget | fremd (getent passwd/group; nur lesen)
+//   rmtree <pfad>               1.2: verwaisten Ordner SAMT Inhalt löschen (input: JSON-Liste benutzter Pfade);
+//                               nur erste Ebene unter /srv bzw. einem Datenlaufwerk, nie Einhängepunkt/Freigabe
 //   mkdir <pfad>                Freigabe-Ordner anlegen (gehoert unforget, 2775)
 //   samba-on | samba-off        0.4.1: smbd/nmbd/wsdd einschalten (enable --now) bzw. ausschalten (disable --now);
 //                               unforget.conf, Konten und Freigaben bleiben
@@ -248,6 +251,20 @@ fn handle(cmd: &str, args: &[String], input: &str) -> Result<String, String> {
             run("smbpasswd", &["-e", &name], None)?;
             Ok("ok".into())
         }
+        // 1.2: Name frei? (nur lesen, kein Besitz nötig) frei | unforget (Benutzer von Unforget) | fremd (System-
+        // oder anderer Benutzer bzw. Gruppe dieses Namens – dann legt Unforget kein Konto damit an)
+        "name-check" => {
+            let name = user_arg(args.first())?;
+            let (exists, ours) = linux_user(&name);
+            let group = run("getent", &["group", &name], None).is_ok();
+            Ok(match (exists, ours, group) {
+                (true, false, _) => "fremd",
+                (true, true, _) => "unforget",
+                (false, _, true) => "fremd",
+                _ => "frei",
+            }
+            .into())
+        }
         "user-enable" | "user-disable" => {
             let name = user_arg(args.first())?;
             run("smbpasswd", &[if cmd == "user-enable" { "-e" } else { "-d" }, &name], None).map(|_| "ok".into())
@@ -285,8 +302,30 @@ fn handle(cmd: &str, args: &[String], input: &str) -> Result<String, String> {
             let gone = emptydir::remove_if_empty(std::path::Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
             Ok(if gone { "entfernt" } else { "bleibt" }.into())
         }
+        // 1.2 verwaister Ordner samt Inhalt (nach Bestätigung in Verwalten → Freigaben). Prüfung wie emptydir::
+        // tree_removable; als „benutzt“ zählen die Pfade, die der Server schickt (input: JSON-Liste, Freigaben und
+        // Bibliotheksordner) UND die Freigaben in unforget.conf – der Server kann die Liste nur strenger machen.
+        "rmtree" => {
+            let p = args.first().cloned().unwrap_or_default();
+            let p = p.trim_end_matches('/');
+            let mut keep: Vec<String> = if input.trim().is_empty() { vec![] } else { serde_json::from_str(input).map_err(|e| format!("Liste: {e}"))? };
+            keep.extend(conf_paths(&std::fs::read_to_string(samba_conf::CONF).unwrap_or_default()));
+            emptydir::tree_removable(p, &std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), &keep)?;
+            match std::fs::canonicalize(p) {
+                Ok(r) if r == std::path::Path::new(p) => {}
+                Ok(_) => return Err(format!("{p}: Verknüpfung – bleibt")),
+                Err(_) => return Ok("fehlt".into()),
+            }
+            std::fs::remove_dir_all(p).map_err(|e| format!("{p}: {e}"))?;
+            Ok("entfernt".into())
+        }
         _ => Err("unbekannter Befehl".into()),
     }
+}
+
+/// Pfade der Freigaben in unforget.conf („path = …“)
+fn conf_paths(conf: &str) -> Vec<String> {
+    conf.lines().filter_map(|l| l.trim().strip_prefix("path")).filter_map(|r| r.trim_start().strip_prefix('=')).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect()
 }
 
 // ---------------------------------------------------------------- 0.4.3 Update (eigener Socket)
@@ -362,7 +401,7 @@ fn main() {
     // von Hand (als root)
     let cmd = args.first().cloned().unwrap_or_default();
     let mut input = String::new();
-    if cmd == "apply" || cmd == "user-set" {
+    if cmd == "apply" || cmd == "user-set" || cmd == "rmtree" {
         let _ = std::io::stdin().take(4 * 1024 * 1024).read_to_string(&mut input);
     }
     // Update gehört nur zum eigenen Socket (und von Hand gibt es dafür unforget-update)
@@ -373,7 +412,7 @@ fn main() {
     match handle(&cmd, &args[1.min(args.len())..], &input) {
         Ok(s) => println!("{}", s.trim()),
         Err(e) => {
-            eprintln!("{e}\nunforget-nas: status | samba-on | samba-off | release | apply < plan.json | user-set <name> < passwort | user-enable <name> | user-disable <name> | user-delete <name> | mkdir <pfad> | rmdir <pfad>");
+            eprintln!("{e}\nunforget-nas: status | samba-on | samba-off | release | apply < plan.json | user-set <name> < passwort | user-enable <name> | user-disable <name> | user-delete <name> | name-check <name> | mkdir <pfad> | rmdir <pfad> | rmtree <pfad> < liste.json");
             std::process::exit(1)
         }
     }
@@ -408,6 +447,15 @@ mod tests {
         ] {
             assert!(update_request(bad).is_err(), "muss abgelehnt werden: {bad}");
         }
+    }
+
+    /// 1.2 rmtree: Freigaben aus unforget.conf zählen immer als benutzt
+    #[test]
+    fn rmtree_reads_conf_paths() {
+        let conf = "[global]\n[Anna]\n   path = /srv/nas/Anna\n   valid users = anna\n[Familie Fotos]\n   path = /srv/nas/Familie Fotos\n   pathx = nein\n";
+        assert_eq!(conf_paths(conf), vec!["/srv/nas/Anna", "/srv/nas/Familie Fotos"]);
+        assert!(handle("rmtree", &["/srv".into()], "[]").is_err());
+        assert!(handle("rmtree", &["/srv/nas/x".into()], "kein json").is_err());
     }
 
     /// Der Samba-Socket kennt kein update
