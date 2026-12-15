@@ -1220,6 +1220,31 @@ pub async fn target_move(app: AppHandle, kind: String, device: Option<String>, r
     Ok(serde_json::to_value(res).map_err(err)?)
 }
 
+/// 1.2.2 nach „Ziel ändern“: enthält der alte Ordner nur Kopien (Größe + ganze Datei verglichen) von Dateien im jetzigen
+/// Ziel? trash=false: nur prüfen (null = nein); trash=true: nach Rückfrage in den Papierkorb (vorher neu geprüft).
+#[uf_cmd::command]
+pub async fn target_old(app: AppHandle, kind: String, device: Option<String>, rule: Option<String>, old: String, trash: bool) -> R<Value> {
+    let res = crate::async_runtime::spawn_blocking(move || -> anyhow::Result<Option<uf_core::synctarget::Copies>> {
+        let c = app.state::<AppState>().db.conn()?;
+        let new = if kind == "rule" {
+            let (dev, uid) = (device.unwrap_or_default(), rule.unwrap_or_default());
+            uf_core::syncrules::rule(&c, &dev, &uid)?.map(|r| std::path::PathBuf::from(r.pc))
+        } else {
+            uf_core::syncwire::sync_target(&c)?
+        };
+        let Some(new) = new else { return Ok(None) };
+        let old = Path::new(old.trim());
+        if !old.is_absolute() {
+            return Ok(None);
+        }
+        Ok(if trash { Some(uf_core::synctarget::trash_old(&c, old, &new)?) } else { uf_core::synctarget::old_copies(old, &new)? })
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    Ok(serde_json::to_value(res).map_err(err)?)
+}
+
 /// PC-Start: verwaiste halbe Dateien aufraeumen (im Hintergrund)
 pub fn startup(app: &AppHandle) {
     if !cfg!(desktop) {
