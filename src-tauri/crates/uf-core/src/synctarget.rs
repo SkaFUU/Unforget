@@ -233,6 +233,9 @@ pub struct Remap {
     pub here: usize,
     pub fresh: usize,
     pub moved: usize,
+    /// 1.2.2: bisheriges Ziel (nur bei apply; die Oberfläche prüft danach mit old_copies, ob es nur Kopien enthält)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub old: String,
 }
 
 /// Ziel wechselt von old nach new: was unter old ankam, im neuen Ordner suchen – erst an derselben Stelle (Ordner
@@ -361,8 +364,9 @@ pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bo
         }
         return Ok(Default::default());
     };
-    let res = remap(c, &old, new, apply)?;
+    let mut res = remap(c, &old, new, apply)?;
     if apply {
+        res.old = old.to_string_lossy().into();
         adopt(c, Some(&old), new)?;
         match rl {
             Some(r) => {
@@ -378,6 +382,106 @@ pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bo
     Ok(res)
 }
 
+/// 1.2.2: Der alte Ordner nach „Ziel ändern“ enthält nur Kopien – so viele Dateien, so viele Bytes
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+pub struct Copies {
+    pub path: String,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// BLAKE3 über die ganze Datei (für „nur Kopien“ reicht der schnelle Hash über Anfang und Ende nicht)
+fn full_hash(p: &Path) -> std::io::Result<blake3::Hash> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p)?;
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(h.finalize());
+        }
+        h.update(&buf[..n]);
+    }
+}
+
+/// 1.2.2: Liegt jede Datei des alten Ordners (außer der Kennung) im neuen Ziel – gleiche Größe, gleicher Inhalt
+/// (ganze Datei verglichen), Ort darin egal? Dann Some (Anzahl, Größe) – die Oberfläche bietet den Papierkorb an,
+/// gelöscht wird nie von selbst. None: alter Ordner fehlt, liegt im neuen (oder umgekehrt), enthält eine Verknüpfung,
+/// ist nicht ganz lesbar oder eine Datei fehlt im neuen Ziel.
+pub fn old_copies(old: &Path, new: &Path) -> Result<Option<Copies>> {
+    let (o, n) = (norm(old), norm(new));
+    if !old.is_dir() || !new.is_dir() || o == n || under(&o, &n).is_some() || under(&n, &o).is_some() {
+        return Ok(None);
+    }
+    // alle Dateien im alten Ordner; eine Verknüpfung oder ein unlesbarer Eintrag -> nicht anbieten
+    let mut files = vec![];
+    for e in walkdir::WalkDir::new(old).follow_links(false).min_depth(1) {
+        let Ok(e) = e else { return Ok(None) };
+        let ft = e.file_type();
+        if ft.is_symlink() {
+            return Ok(None);
+        }
+        if ft.is_file() && !(e.depth() == 1 && e.file_name() == MARK) {
+            let Ok(m) = e.metadata() else { return Ok(None) };
+            files.push((e.into_path(), m.len()));
+        }
+    }
+    // neues Ziel nach Größe
+    let mut by_size: std::collections::HashMap<u64, Vec<PathBuf>> = Default::default();
+    for e in walkdir::WalkDir::new(new).follow_links(false).into_iter().flatten() {
+        if e.file_type().is_file() {
+            if let Ok(m) = e.metadata() {
+                by_size.entry(m.len()).or_default().push(e.into_path());
+            }
+        }
+    }
+    let mut quick: std::collections::HashMap<PathBuf, String> = Default::default();
+    let mut qh = |p: &Path| -> Option<String> {
+        if let Some(h) = quick.get(p) {
+            return Some(h.clone());
+        }
+        let h = crate::hash::quick_hash(p).ok()?.0;
+        quick.insert(p.to_path_buf(), h.clone());
+        Some(h)
+    };
+    let mut bytes = 0u64;
+    for (p, size) in &files {
+        let Some(cands) = by_size.get(size) else { return Ok(None) };
+        let Some(q) = qh(p) else { return Ok(None) };
+        let mine = std::cell::OnceCell::new();
+        let found = cands.iter().any(|x| {
+            qh(x).as_deref() == Some(q.as_str())
+                && match (mine.get_or_init(|| full_hash(p).ok()), full_hash(x).ok()) {
+                    (Some(a), Some(b)) => *a == b,
+                    _ => false,
+                }
+        });
+        if !found {
+            return Ok(None);
+        }
+        bytes += size;
+    }
+    Ok(Some(Copies { path: old.to_string_lossy().into(), files: files.len(), bytes }))
+}
+
+/// 1.2.2: alten Ordner (nur Kopien, eben neu geprüft) in den Papierkorb – erst der von Windows, sonst der von Unforget
+/// (Freigabe bzw. Ort, mit Rechteprüfung). Nur nach Rückfrage in der Oberfläche.
+pub fn trash_old(c: &Connection, old: &Path, new: &Path) -> Result<Copies> {
+    let Some(cp) = old_copies(old, new)? else { anyhow::bail!("Der alte Ordner enthält nicht nur Kopien – er bleibt.") };
+    if crate::fsops::has_recycle_bin(old) {
+        crate::platform::recycle(old)?;
+    } else {
+        let out = crate::fileman::trash(c, &[old.to_string_lossy().into()])?;
+        if out.done == 0 {
+            crate::uflog!("abgleich", "Alter Sicherungsordner: Papierkorb ging nicht ({})", out.failed.join(", "));
+            anyhow::bail!("Papierkorb ging nicht – der alte Ordner bleibt.");
+        }
+    }
+    crate::uflog!("abgleich", "Alter Sicherungsordner in den Papierkorb ({} Dateien, nur Kopien)", cp.files);
+    Ok(cp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +494,43 @@ mod tests {
         let (hash, size) = crate::hash::quick_hash(&src).unwrap();
         let up = Up { hash: hash.clone(), name: format!("IMG_{i}.jpg"), rel_dir: "DCIM/Camera".into(), taken: 1_700_000_000_000, mtime: 0, total: size, offset: 0, shared: false };
         (hash, up, data)
+    }
+
+    /// 1.2.2: alter Ordner nur Kopien? Ort im neuen Ziel egal, Kennung zählt nicht; eine fehlende oder nur in der
+    /// Mitte andere Datei (schneller Hash gleich) -> nein; ineinander liegende Ordner -> nein
+    #[test]
+    fn old_folder_only_copies() {
+        let dir = std::env::temp_dir().join(format!("uf-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("alt"), dir.join("neu"));
+        std::fs::create_dir_all(old.join("DCIM").join("Camera")).unwrap();
+        std::fs::create_dir_all(new.join("woanders")).unwrap();
+        let big: Vec<u8> = (0..900_000u32).map(|k| (k % 251) as u8).collect();
+        std::fs::write(old.join("a.jpg"), b"foto a").unwrap();
+        std::fs::write(old.join("DCIM").join("Camera").join("b.mp4"), &big).unwrap();
+        std::fs::write(old.join(MARK), b"Unforget\nalt\n").unwrap();
+        std::fs::write(new.join("woanders").join("a-kopie.jpg"), b"foto a").unwrap();
+        std::fs::write(new.join("b.mp4"), &big).unwrap();
+        let cp = old_copies(&old, &new).unwrap().expect("nur Kopien");
+        assert_eq!((cp.files, cp.bytes), (2, 6 + big.len() as u64));
+        // ineinander: nie anbieten
+        assert!(old_copies(&old, &old.join("DCIM")).unwrap().is_none());
+        assert!(old_copies(&new.join("woanders"), &new).unwrap().is_none());
+        // in der Mitte anders (Anfang und Ende gleich -> schneller Hash gleich): keine Kopie
+        let mut other = big.clone();
+        other[450_000] ^= 1;
+        std::fs::write(new.join("b.mp4"), &other).unwrap();
+        assert_eq!(crate::hash::quick_hash(&new.join("b.mp4")).unwrap().0, crate::hash::quick_hash(&old.join("DCIM/Camera/b.mp4")).unwrap().0);
+        assert!(old_copies(&old, &new).unwrap().is_none(), "Mitte anders");
+        std::fs::write(new.join("b.mp4"), &big).unwrap();
+        // eine Datei nur im alten Ordner: nein
+        std::fs::write(old.join("c.txt"), b"nur hier").unwrap();
+        assert!(old_copies(&old, &new).unwrap().is_none());
+        std::fs::remove_file(old.join("c.txt")).unwrap();
+        assert!(old_copies(&old, &new).unwrap().is_some());
+        // alter Ordner weg: nichts
+        assert!(old_copies(&dir.join("gibts-nicht"), &new).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// neu / ok / verloren / alter Ordner ohne Kennung / missing bei „verloren“ / Wechsel mit Prüfsummen-Abgleich
