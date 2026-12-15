@@ -403,8 +403,8 @@ const FileMan = (() => {
     go(path);
   }
   // Speicherort als Karte: Symbol, Name, Art; dünner Balken in voller Breite, Legende zweispaltig darunter,
-  // „Platz schaffen“ in eigener Zeile darunter. shareBar = gleiches Laufwerk wie der Ort davor (Balken nur einmal)
-  function placeRow(pl, { shareBar = false } = {}) {
+  // „Platz schaffen“ in eigener Zeile darunter. noBar = Balken steht schon über der Gruppe (Laufwerk, 1.2 P12)
+  function placeRow(pl, { noBar = false } = {}) {
     const u = usage.get(pl.path) || pl.storage || (pl.total != null ? { total: pl.total, free: pl.free } : null);
     const sub = pl.kind === 'net' ? `${pl.net.host} · ${pl.net.share}` : pl.kind === 'phone' ? (pl.off ? T('nicht verbunden – Unforget am Handy öffnen') : T('Handy · verbunden')) : (KIND[pl.kind]?.() || '');
     const big = pl.kind === 'device' || pl.kind === 'phone';
@@ -416,24 +416,37 @@ const FileMan = (() => {
           h('span', { class: 'fm-pic' }, Util.icon(placeIcon(pl))),
           h('span', { class: 'fm-ptxt' },
             h('b', { class: 'ell' }, placeName(pl)),
-            h('span', { class: 'hint ell' }, sub, pl.level < 2 ? ' · ' + T('nur lesen') : '', pl.off && pl.kind !== 'phone' ? ' · ' + T('nicht erreichbar') : '',
-              shareBar && u ? ' · ' + T('gleiches Laufwerk wie oben') : ''))),
+            // Handy nicht verbunden: der Hinweis darf umbrechen (360 px schnitt ihn ab)
+            h('span', { class: pl.off && pl.kind === 'phone' ? 'hint' : 'hint ell' }, sub, pl.level < 2 ? ' · ' + T('nur lesen') : '', pl.off && pl.kind !== 'phone' ? ' · ' + T('nicht erreichbar') : ''))),
         pl.kind === 'net' ? Util.moreBtn(() => [
           { ic: 'i-pen', label: T('Bearbeiten …'), fn: () => netForm(pl.net) },
           { ic: 'i-trash', label: T('Entfernen'), danger: true, fn: () => netRemove(pl.net) },
         ], T('Netzlaufwerk {0}', pl.name)) : ''),
-      shareBar ? '' : usageBar(u, { rest: big ? 'rest' : 'restPc', legend: big && !!(usage.get(pl.path) || pl.storage) }),
+      noBar ? '' : usageBar(u, { rest: big ? 'rest' : 'restPc', legend: big && !!(usage.get(pl.path) || pl.storage) }),
       space);
   }
-  // Orte auf demselben Laufwerk (gleicher Gesamt- und freier Platz) zeigen den Balken nur einmal (C4)
+  // Freigaben/Ordner nach Laufwerk (gleicher Gesamt- und freier Platz) gruppiert: der Balken steht einmal als
+  // eigene Zeile über den Karten, nicht in der ersten Karte (1.2 P12 – sah aus wie der Platz dieser Freigabe).
+  // Handys und Netzlaufwerke behalten ihren Balken in der Karte.
+  const ownBar = pl => pl.kind === 'device' || pl.kind === 'phone' || pl.kind === 'net';
   const placeRows = list => {
-    let last = null;
-    return list.map(pl => {
+    const groups = new Map(), out = [];
+    for (const pl of list) {
+      if (ownBar(pl)) { out.push(pl); continue; }
       const u = usage.get(pl.path) || pl.storage || pl;
-      const key = u?.total ? `${u.total}|${u.free}` : null;
-      const same = key && key === last && pl.kind !== 'device' && pl.kind !== 'phone';
-      last = key;
-      return placeRow(pl, { shareBar: same });
+      const key = u?.total ? `${u.total}|${u.free}` : '';
+      if (!groups.has(key)) { const g = { key, u: key ? { total: u.total, free: u.free } : null, list: [] }; groups.set(key, g); out.push(g); }
+      groups.get(key).list.push(pl);
+    }
+    const drives = [...groups.values()].filter(g => g.key).length;
+    let n = 0;
+    return out.flatMap(x => {
+      if (!x.list) return [placeRow(x)];
+      const rows = x.list.map(pl => placeRow(pl, { noBar: true }));
+      if (!x.key) return rows;
+      n++;
+      const label = drives > 1 ? T('Laufwerk {0}', n) : T('Speicher');
+      return [h('div', { class: 'fm-drive' }, h('b', {}, label), usageBar(x.u, { rest: 'restPc', legend: false })), ...rows];
     });
   };
   function paintPlaces(body) {
