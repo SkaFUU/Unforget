@@ -25,8 +25,9 @@ pub const SOCKET: &str = "/run/unforget-update.sock";
 const STATE: &str = "/var/lib/unforget-update/state.json";
 const CONF: &str = "/etc/unforget/update.conf";
 const FEED: &str = "https://github.com/SkaFUU/Unforget/releases/latest/download/latest.json";
-/// Eintrag des Server-Pakets in latest.json (url, sha256)
-pub const PLATFORM: &str = "linux-x86_64-server";
+/// Eintrag des Server-Pakets in latest.json (url, sha256). 1.2: zuerst „-2“ (Adresse im neuen Repo), sonst der
+/// alte Schlüssel (alte Adresse, für installierte 1.0/1.1)
+pub const PLATFORMS: [&str; 2] = ["linux-x86_64-server-2", "linux-x86_64-server"];
 /// Länge des nächtlichen Fensters
 const WINDOW_MIN: u32 = 120;
 
@@ -137,7 +138,7 @@ pub struct Latest {
 pub fn parse_latest(text: &str) -> Result<Latest, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("latest.json: {e}"))?;
     let version = v.get("version").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or("latest.json: version fehlt")?;
-    let p = v.get("platforms").and_then(|p| p.get(PLATFORM));
+    let p = PLATFORMS.iter().find_map(|k| v.get("platforms").and_then(|p| p.get(*k)));
     let server = p.is_some_and(|p| p.get("url").and_then(Value::as_str).is_some() && p.get("sha256").and_then(Value::as_str).is_some_and(|s| s.len() == 64));
     Ok(Latest {
         version: version.trim().trim_start_matches('v').into(),
@@ -420,6 +421,9 @@ mod tests {
         let new = format!(r#"{{"version":"v0.4.3","notes":"n","platforms":{{"linux-x86_64-server":{{"url":"https://github.com/x.tar.gz","sha256":"{sha}"}}}}}}"#);
         let l = parse_latest(&new).unwrap();
         assert_eq!((l.version.as_str(), l.server), ("0.4.3", true));
+        // 1.2: nur der neue Schlüssel reicht auch
+        let two = format!(r#"{{"version":"1.2.0","platforms":{{"linux-x86_64-server-2":{{"url":"https://github.com/y.tar.gz","sha256":"{sha}"}}}}}}"#);
+        assert!(parse_latest(&two).unwrap().server);
         assert!(parse_latest("{}").is_err());
         assert!(parse_latest("kein json").is_err());
     }
