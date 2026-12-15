@@ -346,6 +346,17 @@ pub struct Have {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Missing {
     pub missing: Vec<String>,
+    /// 1.2.2: ein Sicherungsziel dieses Handys (Fotos oder eine seiner Regeln) ist am PC/Server nicht zu finden – das
+    /// Handy pausiert die Dateien und sagt es (freiwilliges Feld, ein älteres Handy bzw. ein älterer PC übergeht es)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+}
+
+/// 1.2.2: Ist ein Sicherungsziel dieses Handys gerade verloren (Liste syncTargetLost: Fotos, oder eine seiner Regeln)?
+/// Neu geprüft (Laufwerk wieder da -> Hinweis weg): das pausierte Handy fragt sonst nichts an, was ihn löschen würde.
+/// Kostet nur etwas, wenn die Liste nicht leer ist.
+pub fn target_lost(c: &Connection, device: &str) -> bool {
+    crate::synctarget::recheck(c).unwrap_or_default().iter().any(|l| l.kind == "photos" || (l.kind == "rule" && l.device == device))
 }
 
 /// Online-Ortsnamen (geocache) zwischen eigenen Geraeten (ab 0.1.12, Anfrage „geo“): das Handy schickt seine,
@@ -1040,7 +1051,13 @@ mod tests {
         // 1.2.1: ganzer Zielordner weg = Ziel verloren -> nichts anfordern, bis der Nutzer ihn bewusst neu anlegt
         assert!(missing(&c, &all).unwrap().is_empty(), "verloren: nichts neu anfordern");
         assert!(check_photos(&c).is_err());
+        // 1.2.2: das Handy erfährt es („have“ -> lost) und pausiert; ein älteres Handy/ein älterer PC übergeht das Feld
+        assert!(target_lost(&c, "phB"), "verloren: Handy pausiert");
+        let j = serde_json::to_string(&Missing { missing: vec![], lost: false }).unwrap();
+        assert_eq!(j, r#"{"missing":[]}"#);
+        assert!(!serde_json::from_str::<Missing>(&j).unwrap().lost);
         crate::synctarget::recreate(&c, &ziel).unwrap();
+        assert!(!target_lost(&c, "phB"), "wieder da: Handy macht weiter");
         let ck = check_photos(&c).unwrap();
         assert_eq!((ck.missing, ck.elsewhere, ck.trash, ck.unknown), (3, 1, 1, 0), "{ck:?}");
         assert_eq!(ck.bytes, sent[0].1.total + sent[1].1.total + sent[4].1.total);
