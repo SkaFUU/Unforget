@@ -7,6 +7,7 @@ pub mod filenet;
 pub mod fview;
 pub mod servermove;
 pub mod netdrive;
+pub mod winmap;
 pub mod phonefs;
 pub mod space;
 pub mod host;
@@ -568,6 +569,9 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "job_estimate" => syncfolders::job_estimate::call(app, args),
         "pc_dirs" => syncfolders::pc_dirs::call(app, args),
         "sync_default_target" => syncfolders::sync_default_target::call(app, args),
+        "target_lost" => syncfolders::target_lost::call(app, args),
+        "target_recreate" => syncfolders::target_recreate::call(app, args),
+        "target_move" => syncfolders::target_move::call(app, args),
         "phone_list" => live::phone_list::call(app, args),
         "phone_ask_access" => live::phone_ask_access::call(app, args),
         "bg_state" => bg::bg_state::call(app, args),
@@ -774,6 +778,9 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "server_probe" => servermove::server_probe::call(app, args),
         "server_login" => servermove::server_login::call(app, args),
         "server_open" => servermove::server_open::call(app, args),
+        "wmap_state" => winmap::wmap_state::call(app, args),
+        "wmap_connect" => winmap::wmap_connect::call(app, args),
+        "wmap_disconnect" => winmap::wmap_disconnect::call(app, args),
         "move_plan" => servermove::move_plan::call(app, args),
         "move_start" => servermove::move_start::call(app, args),
         "move_status" => servermove::move_status::call(app, args),
@@ -810,6 +817,9 @@ pub const COMMANDS: &[&str] = &[
     "job_estimate",
     "pc_dirs",
     "sync_default_target",
+    "target_lost",
+    "target_recreate",
+    "target_move",
     "phone_list",
     "phone_ask_access",
     "bg_state",
@@ -999,6 +1009,9 @@ pub const COMMANDS: &[&str] = &[
     "server_probe",
     "server_login",
     "server_open",
+    "wmap_state",
+    "wmap_connect",
+    "wmap_disconnect",
     "move_plan",
     "move_start",
     "move_status",
