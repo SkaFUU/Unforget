@@ -958,7 +958,8 @@ pub fn clean_parts(c: &Connection) -> Result<usize> {
         let Ok(rd) = std::fs::read_dir(&inbox) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".part") {
+            // 1.2: halbe Fotos heißen „<hash>.part.jpg“ (Endung für Android, syncwire::receive_into)
+            if !name.ends_with(".part") && !name.contains(".part.") {
                 continue;
             }
             let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d > week).unwrap_or(false);
