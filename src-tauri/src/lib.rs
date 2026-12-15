@@ -62,31 +62,61 @@ impl uf_app::Host for TauriHost {
         use tauri_plugin_notification::NotificationExt;
         let _ = self.0.notification().builder().title(title).body(body).show();
     }
-    /// 0.4: Server in eigenem Fenster. Fremde Adresse = kein Zugriff auf die App (die Rechte in capabilities/ gelten
-    /// nur fuer das Hauptfenster „main“). Gibt es das Fenster schon: zur Adresse wechseln und nach vorn holen.
+    /// 1.2.2: Server im Hauptfenster – eigene Ansicht „srv“ unter der Leiste oben (bis 1.2.1: eigenes Fenster).
+    /// Fremde Adresse und eigenes Label = kein Zugriff auf die App (capabilities/default.json gilt nur für die
+    /// Ansicht „main“, und nur für die eigene Seite). Ausblenden behält die Seite samt Anmeldung.
     #[cfg(desktop)]
-    fn open_window(&self, label: &str, url: &str) -> Result<(), String> {
+    fn server_view(&self, url: Option<&str>, top: f64) -> Result<(), String> {
+        let e = |x: tauri::Error| x.to_string();
+        let Some(url) = url else {
+            if let Some(v) = self.0.get_webview(SRV) {
+                v.hide().map_err(e)?;
+            }
+            if let Some(m) = self.0.get_webview("main") {
+                let _ = m.set_focus();
+            }
+            return Ok(());
+        };
         let u: tauri::Url = url.parse().map_err(|_| "Adresse ungültig".to_string())?;
         if !matches!(u.scheme(), "http" | "https") {
             return Err("Adresse ungültig".into());
         }
-        // Testinstanz (UNFORGET_TEST_NOFOCUS): im Hintergrund öffnen, nichts nach vorn holen
-        let quiet = std::env::var("UNFORGET_TEST_NOFOCUS").is_ok();
-        if let Some(w) = self.0.get_webview_window(label) {
-            if w.url().map(|x| x.origin() != u.origin()).unwrap_or(true) {
-                w.navigate(u).map_err(|e| e.to_string())?;
+        let win = self.0.get_window("main").ok_or("Kein Fenster")?;
+        SRV_TOP.store(top.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let (pos, size) = srv_bounds(&win);
+        let v = match self.0.get_webview(SRV) {
+            Some(v) => {
+                if v.url().map(|x| x.origin() != u.origin()).unwrap_or(true) {
+                    v.navigate(u).map_err(e)?;
+                }
+                v.set_position(pos).map_err(e)?;
+                v.set_size(size).map_err(e)?;
+                v.show().map_err(e)?;
+                v
             }
-            if !quiet {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-            return Ok(());
+            None => win.add_child(tauri::webview::WebviewBuilder::new(SRV, tauri::WebviewUrl::External(u)), pos, size).map_err(e)?,
+        };
+        // Testinstanz (UNFORGET_TEST_NOFOCUS): nichts nach vorn holen
+        if std::env::var("UNFORGET_TEST_NOFOCUS").is_err() {
+            let _ = v.set_focus();
         }
-        let title = format!("Unforget – Server {}", u.host_str().unwrap_or_default());
-        tauri::WebviewWindowBuilder::new(&self.0, label, tauri::WebviewUrl::External(u)).title(title).inner_size(1300.0, 860.0).min_inner_size(420.0, 500.0).focused(!quiet).visible(!quiet).build().map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+/// 1.2.2 Server im Hauptfenster: Label der Ansicht und Höhe der Leiste darüber (logische Pixel, als f64-Bits)
+#[cfg(desktop)]
+const SRV: &str = "srv";
+#[cfg(desktop)]
+static SRV_TOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Lage der Server-Ansicht: ganze Breite, unter der Leiste bis unten
+#[cfg(desktop)]
+fn srv_bounds(win: &tauri::Window) -> (tauri::LogicalPosition<f64>, tauri::LogicalSize<f64>) {
+    let top = f64::from_bits(SRV_TOP.load(std::sync::atomic::Ordering::Relaxed));
+    let sf = win.scale_factor().unwrap_or(1.0);
+    let s = win.inner_size().map(|s| s.to_logical::<f64>(sf)).unwrap_or(tauri::LogicalSize::new(1300.0, 860.0));
+    (tauri::LogicalPosition::new(0.0, top), tauri::LogicalSize::new(s.width, (s.height - top).max(0.0)))
 }
 
 fn ufapp(app: &tauri::AppHandle) -> uf_app::AppHandle {
@@ -358,6 +388,15 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && tray::on_close(window) {
                     api.prevent_close();
+                }
+            }
+            // 1.2.2: Server-Ansicht wächst mit dem Fenster
+            #[cfg(desktop)]
+            if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }) && window.label() == "main" {
+                if let Some(v) = window.app_handle().get_webview(SRV) {
+                    let (pos, size) = srv_bounds(window);
+                    let _ = v.set_position(pos);
+                    let _ = v.set_size(size);
                 }
             }
             let _ = (window, event);
