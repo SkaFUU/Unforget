@@ -503,6 +503,7 @@ const Timeline = (() => {
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'a') { e.preventDefault(); selectAll(); }
       else if ((e.ctrlKey || e.metaKey) && k === 'c' && sel.size && Api.can.clipboard) { e.preventDefault(); Files.clipboard(selected()); }
+      else if ((e.ctrlKey || e.metaKey) && k === 'p' && sel.size) { e.preventDefault(); Print.ids(selected()); }
       else if (e.key === 'Escape' && sel.size) clearSel();
       else if (e.key === 'Delete' && sel.size) del();
     });
