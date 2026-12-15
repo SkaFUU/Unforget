@@ -106,6 +106,9 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     Docs.relabel();
     Tools.relabel();
     Onboard.relabel();
+    // Übertragungsstand (Statuszeile links unten, Leiste am Handy) neu schreiben – zusammengesetzte Texte
+    // erkennt translateDom nicht
+    Transfer.load();
     // Sprache auch fuer Meldungen aus Rust (z. B. „Unforget ist bereit“)
     Api.invoke('settings_set', { key: 'lang', value: I18n.lang }).catch(() => {});
   }
