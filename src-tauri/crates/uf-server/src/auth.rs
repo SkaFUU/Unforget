@@ -376,6 +376,9 @@ impl Auth {
                 return Err("Aus diesem Namen entsteht kein gültiger Anmeldename für den Windows-Explorer – bitte mit einem Buchstaben beginnen.".into());
             }
             let smb = Self::unique_smb(accs, &u, Some(id));
+            if accs.iter().any(|a| a.id == id && a.smb != smb) {
+                crate::samba::name_free(&smb)?;
+            }
             let a = accs.iter_mut().find(|a| a.id == id).ok_or("Benutzer nicht gefunden.")?;
             let old = (a.user.clone(), a.smb.clone());
             a.user = u;
@@ -385,6 +388,31 @@ impl Auth {
             }
             Ok((old.0, old.1, smb))
         })
+    }
+
+    /// 1.2 Aufräumen beim Start: Konten ohne Samba-Passwort, deren Explorer-Name ein Systemname ist (aus 1.1, z. B.
+    /// „backup“ – Samba lehnte den Benutzer ab, das Konto blieb halb), bekommen einen freien Namen „<name>-uf“. Nichts
+    /// wird gelöscht; das Samba-Passwort setzt die nächste Anmeldung (samba::after_login). Liefert (alt, neu).
+    pub fn repair_smb(&self, taken: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+        let mut out = vec![];
+        let r = self.change(|accs, _| {
+            for i in 0..accs.len() {
+                if accs[i].smb_ok || !taken(&accs[i].smb) {
+                    continue;
+                }
+                let base = format!("{}-uf", accs[i].smb);
+                let (mut s, mut n) = (base.clone(), 2);
+                while accs.iter().any(|a| a.smb == s) || taken(&s) {
+                    s = format!("{base}{n}");
+                    n += 1;
+                }
+                out.push((accs[i].smb.clone(), s.clone()));
+                accs[i].smb = s;
+            }
+            // nichts zu tun: nicht speichern
+            if out.is_empty() { Err(String::new()) } else { Ok(()) }
+        });
+        if r.is_err() { vec![] } else { out }
     }
 
     /// Passwort eines Kontos prüfen (mit Sperre bei zu vielen Versuchen), z. B. fürs Samba-Konto beim Umbenennen
@@ -439,6 +467,8 @@ impl Auth {
             let id = *next;
             *next += 1;
             let smb = Self::unique_smb(accs, &u, None);
+            // 1.2: Systemname (backup, mail …) ablehnen, bevor das Konto entsteht
+            crate::samba::name_free(&smb)?;
             accs.push(Account { id, user: u, hash, role, smb, disabled: false, created: uf_core::db::now_ms(), smb_ok: false });
             Ok(id)
         })
@@ -589,6 +619,47 @@ mod tests {
         // eigenes Konto (Verwalter) geht auch; gleicher Name in anderer Schreibweise nur für sich selbst
         assert!(a.rename(1, "verwalter").is_ok());
         assert_eq!(a.get(ben).unwrap().smb, "ben", "andere unberührt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1.2: Systemnamen (backup, mail …) werden abgelehnt, bevor ein Konto entsteht; halbe Konten aus 1.1 bekommen
+    /// beim Start einen freien Explorer-Namen – keins wird gelöscht
+    #[test]
+    fn system_names_rejected_and_repaired() {
+        let dir = tmp("sys");
+        let a = Auth::load(&dir);
+        let code = a.setup_code.lock().clone().unwrap();
+        a.setup("1.1.1.1", &code, "Verwalter", "verwalter-pw-1").unwrap();
+        for n in ["backup", "Backup", "mail", "www-data", "systemd-network", "users"] {
+            let e = a.create(n, "passwort-12", Role::Member).unwrap_err();
+            assert!(e.contains("Systemname"), "{n}: {e}");
+        }
+        assert_eq!(a.list().len(), 1, "kein halbes Konto");
+        // alte Ausweichnamen bleiben (admin → admin-uf); normale Namen gehen
+        assert_eq!(a.get(a.create("Admin", "passwort-12", Role::Member).unwrap()).unwrap().smb, "admin-uf");
+        let anna = a.create("Anna", "passwort-12", Role::Member).unwrap();
+        assert!(a.rename(anna, "Backup").unwrap_err().contains("Systemname"));
+        assert_eq!(a.get(anna).unwrap().user, "Anna", "unverändert");
+
+        // 1.1-Stand nachstellen: Konto „backup“ ohne Samba-Passwort, eins mit gesetztem Passwort bleibt
+        a.change(|accs, _| {
+            accs.iter_mut().find(|x| x.id == anna).unwrap().smb = "backup".into();
+            Ok(())
+        })
+        .unwrap();
+        let taken = |s: &str| crate::samba::name_taken(s).unwrap();
+        assert_eq!(a.repair_smb(taken), vec![("backup".to_string(), "backup-uf".to_string())]);
+        assert_eq!(Auth::load(&dir).get(anna).unwrap().smb, "backup-uf", "gespeichert");
+        assert!(a.repair_smb(taken).is_empty(), "zweiter Start: nichts mehr");
+        a.change(|accs, _| {
+            let x = accs.iter_mut().find(|x| x.id == anna).unwrap();
+            x.smb = "mail".into();
+            x.smb_ok = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(a.repair_smb(taken).is_empty(), "funktionierendes Samba-Konto bleibt, wie es ist");
+        assert_eq!(a.list().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
