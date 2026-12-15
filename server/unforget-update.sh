@@ -17,7 +17,9 @@
 set -eu
 REPO=SkaFUU/Unforget
 ASSET=unforget-server-linux-x64.tar.gz
+# 1.2: zuerst der Eintrag mit der Adresse im neuen Repo, sonst der alte (Releases bis 1.1)
 PLATFORM=linux-x86_64-server
+PLATFORM2=linux-x86_64-server-2
 CONF=/etc/unforget/update.conf
 SD=/var/lib/unforget-update
 STATE=$SD/state.json
@@ -117,8 +119,8 @@ command -v jq >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1 && DEBIAN_
 if [ -z "$FILE" ]; then
   J=$(curl -fsSL --max-time 60 "$FEED") || fail download "latest.json nicht erreichbar ($FEED)." "latest.json not reachable ($FEED)."
   NEW=$(printf '%s' "$J" | jq -r '.version // empty' | sed 's/^v//')
-  URL=$(printf '%s' "$J" | jq -r --arg p "$PLATFORM" '.platforms[$p].url // empty')
-  SHA=$(printf '%s' "$J" | jq -r --arg p "$PLATFORM" '.platforms[$p].sha256 // empty')
+  URL=$(printf '%s' "$J" | jq -r --arg p "$PLATFORM" --arg q "$PLATFORM2" '(.platforms[$q] // .platforms[$p]).url // empty')
+  SHA=$(printf '%s' "$J" | jq -r --arg p "$PLATFORM" --arg q "$PLATFORM2" '(.platforms[$q] // .platforms[$p]).sha256 // empty')
   [ -n "$NEW" ] || fail download "latest.json ohne Version." "latest.json without a version."
   if [ -z "$URL" ] && [ "$FEED" = "https://github.com/$REPO/releases/latest/download/latest.json" ]; then
     # Releases bis 0.4.2: Server-Paket nicht in latest.json – Adresse und Prüfsumme aus dem Release
