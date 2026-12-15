@@ -92,7 +92,7 @@ const SettingsView = (() => {
     const models = h('p', { class: 'hint' }, T('Eingebaute Modelle: YuNet und SFace (Gesichter), SigLIP 2 von Google (Inhaltssuche), PP-OCRv5 von PaddlePaddle (Texterkennung). Die Symbole der Oberfläche sind eigene Zeichnungen.'));
     const sel = h('select', { onchange: e => { pre.textContent = list[+e.target.value][1]; pre.scrollTop = 0; } },
       list.map(([n], i) => h('option', { value: i }, label(n))));
-    await Ask.alert(h('div', { class: 'lic' }, h('b', {}, T('Lizenzen')), models, sel, pre), { kind: 'wide' });
+    await Ask.alert(h('div', { class: 'lic' }, h('b', {}, T('Lizenzen')), models, sel, pre), { kind: 'wide lic-dlg' });
   }
 
   // ---------- Speicherort und Sicherung ----------
