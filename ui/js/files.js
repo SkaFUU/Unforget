@@ -200,6 +200,7 @@ const Files = (() => {
       photo ? item(T('Nach links drehen'), () => rotate(ids, false), T('Nur die Ausrichtung in der Datei wird geändert – ohne Qualitätsverlust')) : null,
       photo ? item(T('Nach rechts drehen'), () => rotate(ids, true)) : null,
       photo ? item(T('Datum ändern …'), () => editDate(ids), T('Nur in Unforget, die Dateien bleiben unverändert')) : null,
+      photo ? item(T('Drucken …'), () => Print.ids(ids), one ? null : T('Ein Foto je Seite; Videos werden übersprungen')) : null,
       one || doc || App.mobile ? null : item(T('Exportieren …'), () => Tools.exportIds(ids, T('{0} ausgewählte Fotos', n(ids.length))), T('Als Kopien in einen Ordner, auf Wunsch verkleinert')),
       h('hr'),
       one && pc ? item(T('Im Ordner zeigen'), () => reveal(ids[0])) : null,
