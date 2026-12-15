@@ -2061,6 +2061,39 @@ const I18n = (() => {
     'Öffnen mit …': 'Open with …',
     'Keine App zum Öffnen dieser Datei': 'No app to open this file',
     '{}: Port schon belegt. Laeuft noch ein anderer Unforget-Server (oder ein anderes Programm) auf diesem Rechner? {}': '{}: port already in use. Is another Unforget server (or another program) still running on this machine? {}',
+    'Ordner ohne Freigabe': 'Folders without a share',
+    'Diese Ordner liegen auf dem Server, gehören aber zu keiner Freigabe mehr (z. B. nach dem Entfernen einer Freigabe oder eines Benutzers). Sie belegen weiter Platz.': 'These folders are on the server but no longer belong to a share (e.g. after removing a share or a user). They still take up space.',
+    'Wieder freigeben …': 'Share again …',
+    'unbekannt (wird noch berechnet)': 'unknown (still being calculated)',
+    'Ordner „{0}“ endgültig löschen?': 'Delete folder “{0}” permanently?',
+    '{0} – belegt {1}.': '{0} – uses {1}.',
+    'Alle Dateien darin werden gelöscht, ohne Papierkorb. Das lässt sich nicht rückgängig machen.': 'All files in it will be deleted, without a recycle bin. This cannot be undone.',
+    'Ordner „{0}“ wird gelöscht …': 'Deleting folder “{0}” …',
+    'Ordner „{0}“ ist gelöscht.': 'Folder “{0}” has been deleted.',
+    '{0} ältere geteilte Fotos ({1}) sind keinem Gerät zugeordnet und bleiben liegen.': '{0} older shared photos ({1}) aren\'t assigned to a device and stay where they are.',
+    'Vorgängerversionen': 'Previous versions',
+    '{0} Snapshots gefunden. Im Windows-Explorer: Rechtsklick → Eigenschaften → Vorgängerversionen.': '{0} snapshots found. In Windows Explorer: right-click → Properties → Previous Versions.',
+    'Keine Snapshots gefunden – dafür muss der Ordner auf einem ZFS-Dataset mit sanoid liegen (Server-Anleitung).': 'No snapshots found – the folder has to be on a ZFS dataset with sanoid (see the server guide).',
+    'Passwort dieses Kontos (freiwillig)': 'Password of this account (optional)',
+    'Mit Passwort gilt der neue Name sofort auch im Explorer. Ohne gilt er dort erst, wenn sich die Person einmal im Browser anmeldet – oder du setzt ihr ein neues Passwort.': 'With the password, the new name works in Explorer right away. Without it, it only works there once the person signs in to the browser – or once you set a new password for them.',
+    '1 älteres geteiltes Foto ({0}) ist keinem Gerät zugeordnet und bleibt liegen.': '1 older shared photo ({0}) isn\'t assigned to a device and stays where it is.',
+    'Speicher': 'Storage',
+    'Laufwerk {0}': 'Drive {0}',
+    '{0} Fotos drucken?': 'Print {0} photos?',
+    'Drucken': 'Print',
+    'Drucken …': 'Print …',
+    'Strg+P': 'Ctrl+P',
+    'Drucken (Strg+P)': 'Print (Ctrl+P)',
+    'Videos und Dokumente lassen sich nicht drucken.': 'Videos and documents can\'t be printed.',
+    '{0} Videos oder Dokumente werden nicht gedruckt.': '{0} videos or documents won\'t be printed.',
+    'Drucken geht gerade nicht ({0}).': 'Printing isn\'t possible right now ({0}).',
+    '{0} Fotos werden vorbereitet …': 'Preparing {0} photos …',
+    'Die Fotos ließen sich nicht laden.': 'The photos couldn\'t be loaded.',
+    '{0} Fotos ließen sich nicht laden und fehlen im Ausdruck.': '{0} photos couldn\'t be loaded and are missing from the printout.',
+    'Ein Foto je Seite; Videos werden übersprungen': 'One photo per page; videos are skipped',
+    'Kein Foto zum Drucken gefunden': 'No photo found to print',
+    'Drucken geht hier über die Ansicht': 'Printing works through the view here',
+    'Ein Video oder Dokument wird nicht gedruckt.': 'One video or document won\'t be printed.',
   };
 
   const KEY = 'unforget.lang';
@@ -2085,7 +2118,9 @@ const I18n = (() => {
     'Das Passwort braucht mindestens 6 Zeichen.': 'The password needs at least 6 characters.', 'Das darf nur ein Verwalter.': 'Only an administrator can do this.',
     'Du kannst dich nicht selbst löschen.': 'You cannot delete yourself.', 'Den Linux-Benutzer {} gibt es schon (nicht von Unforget)': 'The Linux user {} already exists (not created by Unforget)',
     'Den Namen gibt es hier schon.': 'That name already exists here.', 'Den Namen gibt es schon.': 'That name already exists.', 'Dieser Name ist für Unforget reserviert.': 'This name is reserved for Unforget.',
-    'Dieser Name ist reserviert.': 'This name is reserved.', 'Dieses Zeichen ist in Namen nicht erlaubt.': 'This character is not allowed in names.',
+    'Dieser Name ist reserviert.': 'This name is reserved.', '„{}“ ist auf diesem Server ein Systemname – bitte einen anderen Namen wählen.': '“{}” is a system name on this server – please choose a different name.',
+    'Dieser Ordner ist nicht (mehr) verwaist – bleibt.': 'This folder is not (or no longer) orphaned – it stays.', '{}: nur Ordner direkt unter /srv bzw. einem Datenlaufwerk': '{}: only folders directly under /srv or a data drive',
+    '{}: versteckter Ordner – bleibt': '{}: hidden folder – it stays', '{}: wird noch benutzt ({}) – bleibt': '{}: still in use ({}) – it stays', 'Dieses Zeichen ist in Namen nicht erlaubt.': 'This character is not allowed in names.',
     'Ein Ordner lässt sich nicht in sich selbst kopieren.': 'A folder cannot be copied into itself.', 'Einen Speicherort selbst löschen geht nicht.': 'A location itself cannot be deleted.',
     'Einen Speicherort selbst umbenennen geht hier nicht.': 'A location itself cannot be renamed here.', 'Einen Speicherort selbst verschieben geht nicht.': 'A location itself cannot be moved.',
     'Es muss mindestens einen aktiven Verwalter geben.': 'There must be at least one active administrator.', 'Freigabe doppelt: {}': 'Duplicate share: {}', 'Freigabe nicht gefunden.': 'Share not found.',
@@ -2182,9 +2217,14 @@ const I18n = (() => {
   // Muster mit Platzhaltern einmal als RegExp: Werte werden der Reihe nach wieder eingesetzt (selbst ggf. uebersetzt)
   const PATTERNS = Object.entries(RUST).filter(([k]) => k.includes('{}')).map(([k, en]) =>
     [new RegExp('^' + k.split('{}').map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)') + '$'), en]);
+  // 1.2: Rust-Meldungen, zu denen die Oberflaeche (beide Sprachen) den vollen Hinweis zeigt – was jetzt zu tun ist
+  const HINT = { 'Handy nicht verbunden': 'Das Handy ist gerade nicht verbunden – Unforget dort öffnen, dann erscheinen seine Dateien.' };
+  // auch hinter einem Vorsatz („Fehler: Handy nicht verbunden“) – der Hinweis ersetzt dann die ganze Meldung
+  const hint = s => { const t = String(s ?? '').trim(); return HINT[t] ?? HINT[t.slice(t.lastIndexOf(': ') + 2)]; };
   // Rust-Meldung uebersetzen: ganz, nach Muster oder „Vorsatz: Rest“ Stueck fuer Stueck; Unbekanntes bleibt
   function msg(s) {
     s = String(s ?? '');
+    if (hint(s)) return lookup(hint(s));
     if (lang !== 'en' || !s) return s;
     const t = s.trim();
     if (t in EN) return EN[t];
@@ -2199,6 +2239,7 @@ const I18n = (() => {
 
   // T(): Texte der Oberflaeche; ohne Treffer auch Rust-Meldungen (T(fehler) an vielen Stellen)
   function T(s, ...args) {
+    if (typeof s === 'string' && hint(s)) s = hint(s);
     let r = lookup(s, !(s in RUST));
     if (lang === 'en' && r === s && typeof s === 'string' && !(s in EN)) r = msg(s);
     if (!args.length) return r;
