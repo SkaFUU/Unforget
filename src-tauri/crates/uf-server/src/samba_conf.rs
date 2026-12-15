@@ -47,6 +47,9 @@ pub struct Share {
     pub net: bool,
     /// Name des Papierkorb-Ordners (.unforget-papierkorb bzw. .unforget-trash)
     pub trash_dir: String,
+    /// 1.2: Vorgängerversionen (shadow_copy2 auf ZFS-Snapshots von sanoid); fehlt bei Plänen älterer Versionen
+    #[serde(default)]
+    pub snapshots: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -117,14 +120,26 @@ pub fn render(plan: &Plan) -> Result<String, String> {
             o.push_str(&format!("   write list = {}\n", write.join(" ")));
         }
         o.push_str(&format!(
-            "   guest ok = no\n   browseable = {}\n   force user = {SERVICE_USER}\n   force group = {SERVICE_USER}\n   create mask = 0664\n   directory mask = 2775\n",
+            "   guest ok = no\n   browseable = {}\n   access based share enum = yes\n   force user = {SERVICE_USER}\n   force group = {SERVICE_USER}\n   create mask = 0664\n   directory mask = 2775\n",
             if s.net { "yes" } else { "no" }
         ));
         // halbe Uploads und Hilfsdateien von Unforget nicht zeigen
         o.push_str("   hide files = /*.uf-part/.unforget-*/\n");
+        // 1.2: Vorgängerversionen – Windows „Vorgängerversionen“ zeigt die ZFS-Snapshots von sanoid
+        // (autosnap_2026-12-15_10:00:01_hourly). snapdir relativ: Samba sucht ihn am Einhängepunkt des Datasets, die
+        // Freigabe darf ein Unterordner sein. localtime = no, obwohl sanoid Ortszeit in den Namen schreibt: mit yes listet
+        // Samba 4.17 die Snapshots, findet beim Öffnen aber den Namen zur @GMT-Zeit nicht (shadow_copy2_update_snaplist
+        // failed, Abnahme P9, im Testcontainer nachgestellt). Folge: Windows zeigt die Zeit um den Zeitzonen-Abstand verschoben.
+        let vfs: Vec<&str> = [(s.snapshots, "shadow_copy2"), (s.trash, "recycle")].iter().filter(|x| x.0).map(|x| x.1).collect();
+        if !vfs.is_empty() {
+            o.push_str(&format!("   vfs objects = {}\n", vfs.join(" ")));
+        }
+        if s.snapshots {
+            o.push_str("   shadow:snapdir = .zfs/snapshot\n   shadow:snapprefix = ^autosnap\n   shadow:delimiter = _\n   shadow:format = _%Y-%m-%d_%H:%M:%S\n   shadow:localtime = no\n   shadow:sort = desc\n");
+        }
         if s.trash {
             o.push_str(&format!(
-                "   vfs objects = recycle\n   recycle:repository = {}\n   recycle:keeptree = yes\n   recycle:versions = yes\n   recycle:touch = yes\n   recycle:exclude_dir = {}\n   recycle:directory_mode = 2775\n",
+                "   recycle:repository = {}\n   recycle:keeptree = yes\n   recycle:versions = yes\n   recycle:touch = yes\n   recycle:exclude_dir = {}\n   recycle:directory_mode = 2775\n",
                 s.trash_dir, s.trash_dir
             ));
         }
@@ -349,7 +364,7 @@ mod tests {
     fn plan() -> Plan {
         Plan {
             shares: vec![
-                Share { name: "Anna".into(), path: "/srv/nas/Anna".into(), users: vec![User { smb: "anna".into(), level: 2 }], trash: true, net: true, trash_dir: ".unforget-papierkorb".into() },
+                Share { name: "Anna".into(), path: "/srv/nas/Anna".into(), users: vec![User { smb: "anna".into(), level: 2 }], trash: true, net: true, trash_dir: ".unforget-papierkorb".into(), snapshots: true },
                 Share {
                     name: "Familie Fotos".into(),
                     path: "/srv/nas/Familie".into(),
@@ -357,8 +372,9 @@ mod tests {
                     trash: false,
                     net: false,
                     trash_dir: ".unforget-papierkorb".into(),
+                    snapshots: false,
                 },
-                Share { name: "Leer".into(), path: "/srv/nas/Leer".into(), users: vec![], trash: true, net: true, trash_dir: ".unforget-trash".into() },
+                Share { name: "Leer".into(), path: "/srv/nas/Leer".into(), users: vec![], trash: true, net: true, trash_dir: ".unforget-trash".into(), snapshots: false },
             ],
         }
     }
@@ -373,8 +389,20 @@ mod tests {
         assert!(s.contains("browseable = no"));
         assert!(s.contains("[Leer]\n   path = /srv/nas/Leer\n   available = no\n"));
         assert!(s.contains("recycle:repository = .unforget-trash"));
-        assert_eq!(s.matches("vfs objects = recycle").count(), 2, "Familie ohne Papierkorb");
+        // Anna: Vorgängerversionen + Papierkorb in einer Zeile; Leer nur Papierkorb; Familie nichts
+        assert_eq!(s.matches("vfs objects = shadow_copy2 recycle\n").count(), 1);
+        assert_eq!(s.matches("vfs objects = recycle\n").count(), 1, "Familie ohne Papierkorb");
+        assert_eq!(s.matches("vfs objects").count(), 2);
+        assert_eq!(s.matches("shadow:snapdir = .zfs/snapshot\n").count(), 1);
+        assert!(s.contains("shadow:snapprefix = ^autosnap\n   shadow:delimiter = _\n   shadow:format = _%Y-%m-%d_%H:%M:%S\n   shadow:localtime = no\n   shadow:sort = desc\n"));
+        let anna = &s[s.find("[Anna]").unwrap()..s.find("[Familie Fotos]").unwrap()];
+        assert!(anna.contains("shadow:sort") && anna.contains("recycle:repository"));
+        // Plan einer älteren Version (ohne snapshots): aus
+        let old: Share = serde_json::from_str(r#"{"name":"A","path":"/srv/a","users":[],"trash":true,"net":true,"trash_dir":".unforget-trash"}"#).unwrap();
+        assert!(!old.snapshots);
         assert_eq!(s.matches("force user = unforget").count(), 3);
+        // 1.2: unter \\server sieht jeder nur die Freigaben, auf die er Rechte hat
+        assert_eq!(s.matches("access based share enum = yes").count(), 3);
     }
 
     #[test]
