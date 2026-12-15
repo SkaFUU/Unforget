@@ -206,11 +206,15 @@ const Backup = (() => {
     const pc = pcPeer();
     if (!await Ask.confirm(T('Verbindung zu „{0}“ trennen? Dort bleibt alles erhalten.', pc.name), { ok: T('Trennen'), danger: true })) return;
     let drop = false;
-    const sh = await Api.invoke('sync_shared_info').catch(() => null);
+    // 1.2: nur Fotos dieses Geräts (nach Kennung); vor 1.2 empfangene sind keinem zugeordnet und bleiben liegen
+    const sh = await Api.invoke('sync_shared_info', { device: pc.device }).catch(() => null);
+    const legacy = sh?.legacy ? h('p', { class: 'hint' }, sh.legacy === 1
+      ? T('1 älteres geteiltes Foto ({0}) ist keinem Gerät zugeordnet und bleibt liegen.', Util.fmtBytes(sh.legacyBytes))
+      : T('{0} ältere geteilte Fotos ({1}) sind keinem Gerät zugeordnet und bleiben liegen.', sh.legacy, Util.fmtBytes(sh.legacyBytes))) : null;
     if (sh?.files) {
       const what = pc.owner === 'other' ? T('Fotos von {0}', pc.name) : T('Von „{0}“ geteilte Fotos', pc.name);
       const a = await Ask.confirm(h('div', {}, h('b', {}, T('{0} ({1}, {2} Fotos) behalten oder löschen?', what, Util.baseName(sh.path), sh.files)), h('p', { class: 'hint path' }, sh.path),
-        h('p', { class: 'hint' }, T('Löschen legt sie in den Papierkorb von Unforget.'))), { ok: T('Behalten'), extra: [{ label: T('In den Papierkorb'), value: 'drop', danger: true }] });
+        h('p', { class: 'hint' }, T('Löschen legt sie in den Papierkorb von Unforget.')), legacy), { ok: T('Behalten'), extra: [{ label: T('In den Papierkorb'), value: 'drop', danger: true }] });
       if (!a) return;
       drop = a === 'drop';
     }
@@ -320,7 +324,13 @@ const Backup = (() => {
   });
   // zurück aus der Einstellung von Android: Hinweis neu prüfen
   document.addEventListener('visibilitychange', () => { if (!document.hidden && App.view === 'backup') render(); });
-  Api.listen('sync-changed', () => render());
+  // 1.2: die Art des Ziels (PC/Server) kommt erst mit dem ersten Abgleich – nachlesen, sonst stünde bis zum
+  // Neustart der App „PC umbenennen …“, obwohl ein Server gekoppelt ist
+  Api.listen('sync-changed', async () => {
+    const k = (await Api.invoke('settings_get').catch(() => null))?.syncPcKind;
+    if (k) App.settings.syncPcKind = k;
+    render();
+  });
   Api.listen('sync-folders', () => render());
   document.addEventListener('transfer-changed', () => { if (App.view === 'backup' && st) draw(); });
   return { render, connect: () => join(scanned) };
