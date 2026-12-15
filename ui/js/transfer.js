@@ -43,6 +43,13 @@ const Transfer = (() => {
     if (st === 'waiting' && tx.reason === 'nowifi') {
       return { wait: true, pct, text: T('Wartet aufs WLAN (Nur im WLAN), noch {0} offen', nf(tx.open + open)) };
     }
+    // 1.2.2: Sicherungsziel am PC/Server nicht gefunden – Dateien pausiert, bis es wieder da ist
+    if (st === 'waiting' && tx.reason === 'target') {
+      const srv = o.phone && App.settings?.syncPcKind === 'server';
+      return { warn: true, pct, text: !o.phone ? T('Pausiert – Sicherungsziel nicht gefunden (Laufwerk verbunden?)')
+        : srv ? T('Pausiert – Sicherungsziel am Server nicht gefunden. Geht weiter, sobald es wieder da ist.')
+          : T('Pausiert – Sicherungsziel am PC nicht gefunden (Laufwerk verbunden?). Geht weiter, sobald es wieder da ist.') };
+    }
     if (st === 'interrupted' || st === 'waiting') {
       return { warn: true, pct, text: T('Unterbrochen ({0}) – geht beim nächsten Abgleich weiter, noch {1} offen', why(st === 'waiting' ? 'charging' : tx.reason), nf(tx.open + open)) };
     }
