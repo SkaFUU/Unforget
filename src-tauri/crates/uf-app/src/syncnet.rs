@@ -589,7 +589,18 @@ fn fetch_shared(c: &Connection, me: &str, key: &[u8], host: &str, from: &str) ->
             let r = post(host, "get", me, key, &serde_json::to_vec(&w::Get { hash: hash.clone(), offset: off })?, 120)?;
             let (up, bytes) = w::unpack_up(&r)?;
             let len = bytes.len() as u64;
-            if w::receive_into(&dir, &up, bytes)?.is_some() {
+            // 1.2 (Abnahme P6): ein Foto, das hier nicht abgelegt werden kann (Rechte, Prüfung), hält nicht den ganzen
+            // Abgleich an – auslassen, im Protokoll vermerken, beim nächsten Abgleich neu versuchen
+            let got = match w::receive_into(&dir, &up, bytes) {
+                Ok(g) => g,
+                Err(e) => {
+                    uf_core::uflog!("abgleich", "Geteiltes Foto ausgelassen: {e}");
+                    break;
+                }
+            };
+            if let Some(p) = got {
+                // 1.2: Herkunft nach Kennung merken – Trennen nimmt nur die Fotos dieses Geräts mit
+                uf_core::unpair::shared_note(c, from, &hash, &p)?;
                 n += 1;
                 break;
             }
@@ -1149,13 +1160,19 @@ pub async fn sync_check(state: State<'_, AppState>) -> R<Value> {
 #[uf_cmd::command]
 pub async fn sync_remove(app: AppHandle, state: State<'_, AppState>, device: String, drop_shared: Option<bool>) -> R<()> {
     let mut c = state.db.conn().map_err(err)?;
-    // Handy: vom PC geteilte Fotos (Pictures/Unforget/Geteilt) auf Wunsch in den Papierkorb von Unforget
+    // Handy: von diesem PC geteilte Fotos (Pictures/Unforget/Geteilt) auf Wunsch in den Papierkorb von Unforget –
+    // 1.2: nur die nach Kennung zugeordneten, nie die anderer Geräte oder vor 1.2 empfangene
     if drop_shared == Some(true) {
-        let dir = shared_base(&c).map_err(err)?.to_string_lossy().to_string();
-        if let Some(ids) = library::ids_in_dirs(&c, &[dir]).map_err(err)? {
-            let ids: Vec<i64> = ids.into_iter().collect();
+        let dir = shared_base(&c).map_err(err)?;
+        let sp = uf_core::unpair::shared_split(&c, &dir, &device).map_err(err)?;
+        let ids = uf_core::unpair::ids_of_files(&c, &sp.paths).map_err(err)?;
+        if !ids.is_empty() {
             uf_core::trash::delete(&mut c, &ids).map_err(err)?;
+            // leer gewordene Albumordner weg („Geteilt“ selbst bleibt)
+            let files: Vec<std::path::PathBuf> = sp.paths.iter().map(std::path::PathBuf::from).collect();
+            uf_core::fsops::remove_empty_dirs(&files, &[dir.clone()]);
         }
+        uf_core::unpair::shared_forget(&c, &device).map_err(err)?;
         let _ = app.emit("library-changed", ());
     }
     w::remove_peer(&c, &device).map_err(err)?;
@@ -1163,13 +1180,14 @@ pub async fn sync_remove(app: AppHandle, state: State<'_, AppState>, device: Str
     Ok(())
 }
 
-/// Handy: wie viele vom PC geteilte Fotos liegen hier (Abfrage beim Trennen)
+/// Handy: wie viele von diesem PC geteilte Fotos liegen hier (Abfrage beim Trennen); legacy = vor 1.2 empfangen,
+/// keinem Gerät zugeordnet – bleiben beim Trennen liegen
 #[uf_cmd::command]
-pub async fn sync_shared_info(state: State<'_, AppState>) -> R<Value> {
+pub async fn sync_shared_info(state: State<'_, AppState>, device: Option<String>) -> R<Value> {
     let c = state.db.conn().map_err(err)?;
     let dir = shared_base(&c).map_err(err)?;
-    let (files, bytes) = uf_core::unpair::shared_files(&dir);
-    Ok(serde_json::json!({ "path": dir.to_string_lossy().replace("/storage/emulated/0/", ""), "files": files, "bytes": bytes }))
+    let sp = uf_core::unpair::shared_split(&c, &dir, device.as_deref().unwrap_or("")).map_err(err)?;
+    Ok(serde_json::json!({ "path": dir.to_string_lossy().replace("/storage/emulated/0/", ""), "files": sp.files, "bytes": sp.bytes, "legacy": sp.legacy, "legacyBytes": sp.legacy_bytes }))
 }
 
 /// PC: was beim Trennen eines Handys betroffen waere
