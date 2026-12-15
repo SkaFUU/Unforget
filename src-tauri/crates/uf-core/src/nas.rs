@@ -38,6 +38,9 @@ pub struct Share {
     pub net: bool,
     /// eigene Freigabe dieses Kontos (Ziel seiner Handys)
     pub personal: Option<i64>,
+    /// 1.2: Vorgängerversionen (Samba shadow_copy2 auf ZFS-Snapshots), nur Server
+    #[serde(default)]
+    pub snapshots: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -79,17 +82,18 @@ fn row_share(r: &rusqlite::Row) -> rusqlite::Result<Share> {
         trash: r.get::<_, i64>(4)? != 0,
         net: r.get::<_, i64>(5)? != 0,
         personal: r.get(6)?,
+        snapshots: r.get::<_, i64>(7)? != 0,
     })
 }
 
 pub fn shares(c: &Connection) -> Result<Vec<Share>> {
-    let mut s = c.prepare("SELECT id, name, path, show, trash, net, personal FROM nas_share ORDER BY name COLLATE NOCASE")?;
+    let mut s = c.prepare("SELECT id, name, path, show, trash, net, personal, snapshots FROM nas_share ORDER BY name COLLATE NOCASE")?;
     let v = s.query_map([], row_share)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(v)
 }
 
 pub fn share(c: &Connection, id: i64) -> Result<Option<Share>> {
-    Ok(c.query_row("SELECT id, name, path, show, trash, net, personal FROM nas_share WHERE id=?", [id], row_share).optional()?)
+    Ok(c.query_row("SELECT id, name, path, show, trash, net, personal, snapshots FROM nas_share WHERE id=?", [id], row_share).optional()?)
 }
 
 pub fn rights(c: &Connection) -> Result<Vec<Right>> {
@@ -138,6 +142,13 @@ pub fn save_share(c: &Connection, id: Option<i64>, name: &str, path: &str, show:
     };
     bump();
     Ok(id)
+}
+
+/// 1.2: Vorgängerversionen an/aus (eigene Funktion: save_share bleibt wie bisher)
+pub fn set_snapshots(c: &Connection, id: i64, on: bool) -> Result<()> {
+    c.execute("UPDATE nas_share SET snapshots=?2 WHERE id=?1", params![id, on as i64])?;
+    bump();
+    Ok(())
 }
 
 /// Freigabe entfernen – nur aus Unforget und Samba; der Ordner und seine Dateien bleiben
@@ -206,7 +217,7 @@ pub fn phones_of(c: &Connection, account: i64) -> Result<Vec<String>> {
 
 /// Eigene Freigabe des Kontos (Ziel seiner Handys)
 pub fn personal_share(c: &Connection, account: i64) -> Result<Option<Share>> {
-    Ok(c.query_row("SELECT id, name, path, show, trash, net, personal FROM nas_share WHERE personal=? ORDER BY id LIMIT 1", [account], row_share).optional()?)
+    Ok(c.query_row("SELECT id, name, path, show, trash, net, personal, snapshots FROM nas_share WHERE personal=? ORDER BY id LIMIT 1", [account], row_share).optional()?)
 }
 
 // ---------- persoenliche Favoriten (Mitglieder; Verwalter nutzen die gemeinsame Tabelle fav wie bisher) ----------
@@ -491,6 +502,12 @@ mod tests {
         let sf = save_share(&c, None, "Familie", &p("Familie"), true, true, true, None).unwrap();
         let sx = save_share(&c, None, "Ablage", &p("Ablage"), false, true, true, None).unwrap();
         let sp = save_share(&c, None, "Anna privat", &p("Familie/Anna-privat"), true, true, true, None).unwrap();
+        // 1.2: Vorgängerversionen anfangs aus, eigene Einstellung, Speichern der Freigabe ändert sie nicht
+        assert!(!share(&c, sf).unwrap().unwrap().snapshots);
+        set_snapshots(&c, sf, true).unwrap();
+        save_share(&c, Some(sf), "Familie", &p("Familie"), true, true, true, None).unwrap();
+        assert!(share(&c, sf).unwrap().unwrap().snapshots);
+        set_snapshots(&c, sf, false).unwrap();
         assert!(save_share(&c, None, "Doppelt", &p("Anna"), true, true, true, None).is_err(), "gleicher Ordner");
         assert!(save_share(&c, None, "anna", &p("x"), true, true, true, None).is_err(), "gleicher Name");
         assert!(save_share(&c, None, "../x", &p("y"), true, true, true, None).is_err());
