@@ -37,6 +37,8 @@ const ServerUI = (() => {
         await SettingsView.set('serverUrl', r.url);
         msg.textContent = T('Unforget-Server gefunden.');
         paintSwitch();
+        // 1.2.1: erste Adresse → Abschnitt „Netzlaufwerke“ gleich zeigen (nicht erst beim nächsten Öffnen)
+        if (winOk() && !$('#srvDrives')) msg.after(h('h3', {}, T('Netzlaufwerke')), drivesCard());
       } catch (e) { msg.textContent = I18n.msg(String(e)); }
     };
     box.replaceChildren(
@@ -44,6 +46,7 @@ const ServerUI = (() => {
       h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Adresse')), h('div', { class: 'row' }, addr, h('button', { onclick: probe }, T('Prüfen')),
         h('button', { class: 'primary', onclick: async () => { await probe(); if (url()) Api.invoke('server_open', { url: url() }).catch(fail); } }, T('Im Fenster öffnen')))),
       msg,
+      ...(winOk() ? [h('h3', {}, T('Netzlaufwerke')), drivesCard()] : []),
       h('h3', {}, T('Bibliothek auf den Server umziehen')),
       moveCard(plan));
   }
@@ -99,6 +102,7 @@ const ServerUI = (() => {
     if (!ok1) return;
     let who;
     try { who = await Api.invoke('server_login', { url: url(), user: user.value, pass: pass.value }); } catch (e) { return fail(e); }
+    notePending(who.shares);
     if (!who.share) return Ask.alert(T('Du hast am Server keine eigene Freigabe – bitte den Verwalter fragen.'));
     // 2. Ordner wählen (Fortsetzen: dieselben wie zuvor)
     let plan;
@@ -120,6 +124,108 @@ const ServerUI = (() => {
     try { await Api.invoke('move_start', { roots }); } catch (e) { return fail(e); }
     const sb = document.getElementById('setServer');
     if (sb) render(sb);
+  }
+
+  // ---------- 1.2.1 Netzlaufwerke einrichten (winmap.rs) ----------
+  // Bereiche des eigenen Kontos als Laufwerke im Explorer. Das Passwort lebt nur in diesem Dialog und in der
+  // Windows-Anmeldeinformationsverwaltung (Rust), nie in den Einstellungen.
+  const winOk = () => Api.desktop && !Api.server && /Windows/i.test(navigator.userAgent) && !!url();
+  const hostOf = u => { const r = (u || '').replace(/^\w+:\/\//, '').split('/')[0]; return r.startsWith('[') ? r.slice(1, r.indexOf(']')) : r.split(':')[0]; };
+  let pending = 0; // Bereiche, die nach der letzten Anmeldung noch nicht verbunden waren (Hinweis-Karte)
+
+  function drivesCard() {
+    const box = h('div', { id: 'srvDrives' },
+      h('div', { class: 'hint' }, T('Alle Bereiche, auf die dein Konto Rechte hat, als Laufwerke im Explorer – dauerhaft, mit dem Namen des Bereichs.')),
+      pending ? h('div', { class: 'card warnc srv-note' }, h('div', { class: 'grow' }, h('b', {}, pending === 1 ? T('Ein Bereich ist noch nicht als Laufwerk verbunden.') : T('{0} Bereiche sind noch nicht als Laufwerk verbunden.', pending))),
+        h('button', { class: 'primary', onclick: () => drives() }, T('Einrichten …'))) : null,
+      h('div', { class: 'row' }, h('button', { onclick: () => drives() }, T('Netzlaufwerke einrichten …'))));
+    return box;
+  }
+  const repaintCard = () => { const old = $('#srvDrives'); if (old) old.replaceWith(drivesCard()); };
+
+  // nach jeder Anmeldung (auch beim Umzug): fehlen noch Laufwerke? → Hinweis-Karte
+  async function notePending(shares) {
+    if (!winOk() || !shares) return;
+    try {
+      const st = await Api.invoke('wmap_state', { host: hostOf(url()), shares: shares.map(s => s.name) });
+      pending = st.suggest.length;
+    } catch { pending = 0; }
+    repaintCard();
+  }
+
+  function codeMsg(code, letter, share, host) {
+    switch (code) {
+      case 85: case 1202: return T('Buchstabe {0}: ist schon belegt.', letter);
+      case 1219: return T('Windows ist mit diesem Server schon unter einem anderen Namen verbunden. Bitte zuerst die anderen Laufwerke auf diesen Server trennen.');
+      case 86: case 1326: return T('Name oder Passwort falsch.');
+      case 67: return T('Bereich „{0}“ ist im Windows-Netz nicht erreichbar – ist am Server „Im Windows-Netz anbieten“ an?', share);
+      case 53: return T('Der Server {0} ist im Windows-Netz nicht erreichbar.', host);
+      case 2401: return T('Auf dem Laufwerk sind noch Dateien offen. Bitte schließen und erneut versuchen.');
+      default: return T('Windows-Fehler {0}', code);
+    }
+  }
+
+  async function drives() {
+    // 1. Adresse (änderbar: z. B. feste statt DHCP-Adresse) und Anmeldung
+    const host = h('input', { type: 'text', value: hostOf(url()), spellcheck: false, 'aria-label': T('Adresse des Servers im Windows-Netz') });
+    const user = h('input', { type: 'text', value: App.settings.serverUser || '', autocomplete: 'username' });
+    const pass = h('input', { type: 'password', autocomplete: 'current-password' });
+    const ok1 = await Ask.confirm(h('div', { class: 'srv-wiz' }, h('b', {}, T('Netzlaufwerke einrichten')),
+      h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Server')), host),
+      h('div', { class: 'hint' }, T('Die Laufwerke zeigen auf diese Adresse. Hat der Server eine feste Adresse, nimm diese.')),
+      h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Name')), user), h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Passwort')), pass),
+      h('div', { class: 'hint' }, T('Das Passwort speichert Windows (Anmeldeinformationsverwaltung), nicht Unforget.'))), { ok: T('Anmelden') });
+    if (!ok1) return;
+    const H = host.value.trim();
+    let pw = pass.value; pass.value = '';
+    let who;
+    try { who = await Api.invoke('server_login', { url: url(), user: user.value, pass: pw }); } catch (e) { pw = ''; return fail(e); }
+    const shares = who.shares || [];
+    if (!shares.length) { pw = ''; return Ask.alert(T('Dein Konto hat am Server keine Bereiche.')); }
+
+    // 2. Liste: verbunden / neu (Haken + Buchstabe) / veraltet; „Trennen“ wirkt sofort und zeichnet neu
+    const list = h('div', { class: 'list wmap' });
+    let rows = [];
+    const paint = async () => {
+      let st;
+      try { st = await Api.invoke('wmap_state', { host: H, shares: shares.map(s => s.name) }); } catch (e) { list.replaceChildren(h('div', { class: 'hint' }, I18n.msg(String(e)))); return; }
+      const sug = Object.fromEntries(st.suggest);
+      const cut = d => h('button', { onclick: async () => {
+        let code; try { code = await Api.invoke('wmap_disconnect', { letter: d.letter }); } catch (e) { return fail(e); }
+        if (code) Ask.alert(codeMsg(code, d.letter, d.share, d.host)); else paint();
+      } }, T('Trennen'));
+      const right = l => l >= 2 ? T('lesen und schreiben') : T('nur lesen');
+      rows = [];
+      const items = shares.map(s => {
+        const d = st.drives.find(x => x.same && x.share.toLowerCase() === s.name.toLowerCase());
+        if (d) return h('div', { class: 'field check' }, h('span', { class: 'fl ell' }, h('b', {}, s.name), ' ', h('span', { class: 'hint' }, right(s.level))),
+          h('span', { class: 'hint' }, d.host.toLowerCase() === H.toLowerCase() ? T('verbunden als {0}:', d.letter) : T('verbunden als {0}: (über {1})', d.letter, d.host)), cut(d));
+        const c = h('input', { type: 'checkbox', checked: !!sug[s.name] });
+        const sel = h('select', { 'aria-label': T('Laufwerksbuchstabe für {0}', s.name) }, st.free.map(l => h('option', { value: l, selected: l === sug[s.name] }, l + ':')));
+        rows.push({ s, c, sel });
+        return h('label', { class: 'field check' }, c, h('span', { class: 'fl ell' }, h('b', {}, s.name), ' ', h('span', { class: 'hint' }, right(s.level))), sel);
+      });
+      const stale = st.drives.filter(d => d.same && !d.known).map(d => h('div', { class: 'field check' },
+        h('span', { class: 'fl ell' }, h('b', {}, d.letter + ': '), d.remote), h('span', { class: 'hint' }, T('veraltet – den Bereich gibt es nicht mehr')), cut(d)));
+      list.replaceChildren(...items, ...(stale.length ? [h('div', { class: 'hint' }, T('Veraltete Laufwerke auf diesen Server:')), ...stale] : []));
+    };
+    await paint();
+    const ok2 = await Ask.confirm(h('div', { class: 'srv-wiz' }, h('b', {}, T('Bereiche als Laufwerke verbinden')),
+      h('p', { class: 'hint' }, '\\\\' + H), list), { ok: T('Verbinden'), kind: 'wide' });
+    const pick = rows.filter(r => r.c.checked).map(r => ({ share: r.s.name, letter: r.sel.value }));
+    if (!ok2 || !pick.length) { pw = ''; return notePending(shares); }
+    const dup = pick.map(p => p.letter).find((l, i, a) => a.indexOf(l) !== i);
+    if (dup) { pw = ''; return Ask.alert(T('Buchstabe {0}: ist doppelt gewählt.', dup)); }
+
+    // 3. verbinden und Ergebnis zeigen
+    let res;
+    try { res = await Api.invoke('wmap_connect', { host: H, user: who.smb || user.value, pass: pw, items: pick }); } catch (e) { pw = ''; return fail(e); }
+    pw = '';
+    const bad = res.filter(r => r.code);
+    const good = res.length - bad.length;
+    Ask.alert(h('div', {}, h('b', {}, good === 1 ? T('Ein Laufwerk verbunden.') : good ? T('{0} Laufwerke verbunden.', good) : T('Nichts verbunden.')),
+      bad.map(r => h('p', {}, r.share + ': ' + codeMsg(r.code, r.letter, r.share, H)))));
+    notePending(shares);
   }
 
   function init() {
