@@ -28,6 +28,7 @@ const Phones = (() => {
   let st = null;       // sync_state
   let dev = null;      // gewähltes Handy (Gerätekennung)
   let d = null;        // folders_view dieses Handys
+  let lost = [];       // 1.2.1: target_lost – Sicherungsziele, die fehlen
   let mode = Util.pref.get('sfMode', 'simple');
   let tab = 'rules';
   // Erweitert: links Handy-Pfad (relativ zum Speicher, '' = oben), rechts PC-Ordner
@@ -52,9 +53,11 @@ const Phones = (() => {
     if (dev && ps.find(p => p.device === dev)?.owner === 'mine') {
       try { nd = await Api.invoke('folders_view', { device: dev }); } catch (e) { Api.log('handys', String(e)); nd = d; }
     }
-    st = nst; d = nd;
+    // 1.2.1: Sicherungsziele, die fehlen (Karte oben)
+    const nl = await Api.invoke('target_lost').catch(() => []);
+    st = nst; d = nd; lost = nl || [];
     if (mode === 'advanced' && d && !ex.pcList) await pcGo(d.target || null, false);
-    const sig = JSON.stringify([st, d, dev, mode]);
+    const sig = JSON.stringify([st, d, dev, mode, lost]);
     if (!force && sig === shown) return;
     shown = sig;
     draw();
@@ -164,8 +167,60 @@ const Phones = (() => {
       h('div', { class: 'field' }, h('span', {}, T('Fotos ohne eigene Zeile ablegen nach')), seg),
       h('p', { class: 'hint' }, T('Schon Gesichertes bleibt, wo es ist. Der neue Ordner gilt ab dem nächsten Abgleich.'))), { ok: T('Übernehmen') });
     if (!ok) return;
-    if (inp.value.trim() !== cur) await SettingsView.set('syncTarget', inp.value.trim());
+    const nv = inp.value.trim();
+    // 1.2.1: neuer Ordner – erst abgleichen, was dort schon liegt (nichts doppelt holen)
+    if (nv !== cur) { if (nv && cur) { if (!await moveTo({ kind: 'photos' }, nv)) return; } else await SettingsView.set('syncTarget', nv); }
     if (layNow !== lay) await SettingsView.set('syncLayout', layNow);
+    reload();
+  }
+
+  // ---------- 1.2.1: Sicherungsziel fehlt ----------
+  // Ziel wechseln: erst zählen, was im neuen Ordner schon liegt; kommt etwas neu, vorher fragen; dann umstellen
+  async function moveTo(args, path) {
+    const said = (r) => r.fresh === 1 ? T('{0} von {1} schon da, 1 kommt neu', n(r.here), n(r.total))
+      : T('{0} von {1} schon da, {2} kommen neu', n(r.here), n(r.total), n(r.fresh));
+    Files.toast(T('Prüfe den Ordner …'));
+    let r;
+    try { r = await Api.invoke('target_move', { ...args, path, apply: false }); } catch (e) { Ask.alert(T(String(e))); return false; }
+    if (r.total && r.fresh && !await Ask.confirm(h('div', {}, h('b', {}, said(r)),
+      h('p', { class: 'hint' }, T('Was im neuen Ordner fehlt, holt Unforget beim nächsten Abgleich noch einmal vom Handy – soweit es dort noch liegt.')),
+      h('p', { class: 'hint path' }, path)), { ok: T('Übernehmen') })) return false;
+    try { r = await Api.invoke('target_move', { ...args, path, apply: true }); } catch (e) { Ask.alert(T(String(e))); return false; }
+    if (args.kind === 'photos') App.settings.syncTarget = path;
+    if (r.total) Files.toast(said(r));
+    return true;
+  }
+  // je fehlendes Ziel eine Karte; Regeln unter einem fehlenden Sicherungsordner stecken in dessen Karte
+  function lostCards() {
+    const inside = (a, b) => { const x = low(a).replace(/[\\/]+$/, ''), y = low(b); return y === x || y.startsWith(x + '\\') || y.startsWith(x + '/'); };
+    const ph = lost.filter(l => l.kind === 'photos');
+    const xs = [...ph, ...lost.filter(l => l.kind === 'rule' && l.device === dev && !ph.some(p => inside(p.path, l.path)))];
+    return xs.map(l => h('div', { class: 'note lost', role: 'alert' }, Util.icon('i-warn'),
+      h('div', { class: 'grow' },
+        h('b', {}, T('Sicherungsziel nicht gefunden: {0} – Laufwerk verbunden?', l.path)),
+        h('div', { class: 'sub' }, l.kind === 'rule' ? T('Ordner „{0}“', l.name) + ' · ' : '',
+          T('Bis dahin holt Unforget nichts und legt nichts neu an – so kommt nichts doppelt.'), ' ',
+          h('button', { class: 'link', onclick: () => recreate(l) }, T('Ordner neu anlegen …')))),
+      h('button', { class: 'txt', onclick: () => change(l) }, T('Ziel ändern …')),
+      h('button', { class: 'txt', onclick: recheck }, T('Erneut prüfen'))));
+  }
+  async function recheck() {
+    const before = lost.length;
+    lost = await Api.invoke('target_lost', { recheck: true }).catch(() => lost);
+    Files.toast(lost.length < before ? T('Sicherungsziel wieder gefunden.') : T('Noch nicht gefunden.'));
+    reload();
+  }
+  async function change(l) {
+    const x = await Api.pickFolder();
+    if (x && await moveTo(l.kind === 'rule' ? { kind: 'rule', device: l.device, rule: l.rule } : { kind: 'photos' }, x)) reload();
+  }
+  // bewusst schwer erreichbar und nur mit Rückfrage samt Zahl der Dateien, die dann noch einmal kommen
+  async function recreate(l) {
+    const ok = await Ask.confirm(h('div', {}, h('b', {}, T('Ordner „{0}“ neu anlegen?', Util.baseName(l.path))),
+      h('p', { class: 'hint' }, T('Dann holt Unforget {0} Dateien noch einmal vom Handy, soweit sie dort noch liegen. Liegen sie nur an einem anderen Ort (z. B. nach einem Umzug am NAS), besser „Ziel ändern …“ wählen – sonst gibt es sie doppelt.', n(l.files))),
+      h('p', { class: 'hint path' }, l.path)), { ok: T('{0} Dateien neu holen', n(l.files)), danger: true });
+    if (!ok) return;
+    await Api.invoke('target_recreate', { path: l.path }).catch(e => Ask.alert(T(String(e))));
     reload();
   }
 
@@ -178,6 +233,11 @@ const Phones = (() => {
     let files = 0, bytes = 0;
     for (const x of d.tree) { const q = low(x.path); if (q === p || q.startsWith(p + '/')) { files += x.files; bytes += x.bytes; } }
     return { files, bytes };
+  }
+  // Regel-Ziel ändern (Liste und Ordnerzeile): wie „Ziel ändern“ auf der roten Karte – zählen, fragen, umschreiben
+  async function ruleTarget(r) {
+    const dir = await Api.pickFolder();
+    if (dir && await moveTo({ kind: 'rule', device: dev, rule: r.uid }, dir)) reload();
   }
   async function saveRule(args) {
     try { await Api.invoke('rule_save', { device: dev, ...args }); } catch (e) { Ask.alert(T(String(e))); }
@@ -251,7 +311,7 @@ const Phones = (() => {
     const ruled = xs.filter(x => x.r && (x.r.on || mode === 'once'));
     const tgt = mode === 'off' ? h('span', { class: 'hint' }, '–')
       : ruled.length ? ruled.map(x => h('div', Util.tipped({}, x.r.pc), targetText(x.r.pc), ' ',
-        h('button', { class: 'link', onclick: async () => { const dir = await Api.pickFolder(); if (dir) saveRule({ uid: x.r.uid, phone: x.r.phone, pc: dir, name: x.r.name, on: x.r.on }); } }, T('Ändern'))))
+        h('button', { class: 'link', onclick: () => ruleTarget(x.r) }, T('Ändern'))))
         : h('span', { class: 'hint' }, auto ? T('alte Fotosicherung') : '');
     return h('div', { class: 'li sf-li' + (blocked ? ' off' : '') },
       h('div', { class: 'sf-name' }, h('b', {}, name), isNew ? h('span', { class: 'tag new' }, T('neu am Handy')) : null,
@@ -488,7 +548,7 @@ const Phones = (() => {
           h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'sub' }, rel(r.phone) + ' → ' + r.pc),
             r.conflict ? h('div', { class: 'hint warn' }, T('wird schon über „{0}“ gesichert', r.conflict)) : !r.on && d.photosOn ? h('div', { class: 'hint' }, T('aus – auch nicht über „Alle übrigen Foto-Ordner“')) : null),
           h('button', { class: 'txt', onclick: () => { App.show('files'); FileMan.go(`@ph:${dev}:${r.phone}`); } }, T('Im Explorer zeigen')),
-          h('button', { class: 'txt', onclick: async () => { const dir = await Api.pickFolder(); if (dir) saveRule({ uid: r.uid, phone: r.phone, pc: dir, name: r.name, on: r.on }); } }, T('Ziel ändern …')),
+          h('button', { class: 'txt', onclick: () => ruleTarget(r) }, T('Ziel ändern …')),
           Util.ibtn('i-close', T('Regel entfernen'), () => removeRule(r), 'plain'))),
         h('div', { class: 'li' + (d.photosOn ? '' : ' off') },
           h('input', { type: 'checkbox', checked: !!d.photosOn, 'aria-label': T('Alle übrigen Foto-Ordner'), onchange: async e => { await Api.invoke('photos_set', { device: dev, on: e.target.checked }).catch(er => Ask.alert(T(String(er)))); reload(); } }),
@@ -679,6 +739,7 @@ const Phones = (() => {
     const kids = [head()];
     const body = h('div', { class: 'scroll ph-body' });
     if (st?.error) body.append(h('div', { class: 'note warn' }, Util.icon('i-warn'), h('div', { class: 'grow' }, I18n.msg(st.error))));
+    body.append(...lostCards());
     if (!p) {
       body.append(Util.blank('i-phone', T('Noch kein Handy verbunden'),
         T('Neue Handyfotos kommen von selbst hierher – im eigenen WLAN, verschlüsselt, ohne Internet.'),
