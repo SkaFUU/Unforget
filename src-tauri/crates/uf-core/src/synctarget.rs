@@ -1,0 +1,557 @@
+//! 1.2.1 „Sicherungsziel fehlt“: Ist der Sicherungsordner (oder das Ziel einer Regel) nicht mehr da, legt Unforget ihn
+//! nicht still neu an und holt nicht alles noch einmal vom Handy. Bisher reichte ein vorhandener Ordner darüber
+//! (Freigabe da, Unterordner nach einem Umzug weg) – dann kam alles doppelt.
+//!
+//! Zustand eines Ziels:
+//! - neu:      Ordner fehlt, es kam noch nie etwas dorthin -> wird beim ersten Empfang angelegt (wie bisher)
+//! - ok:       Ordner da und mit Kennung `.unforget-ziel` (oder ohne Kennung, aber mit wenigstens einer bekannten Datei –
+//!             dann wird die Kennung einmal geschrieben)
+//! - verloren: es kam schon etwas dorthin, aber der Ordner fehlt, ist nicht erreichbar oder enthält weder Kennung noch
+//!             eine bekannte Datei -> nichts anfordern, nichts anlegen, Hinweis am PC (Einstellung syncTargetLost)
+//! - weg:      nicht erreichbar und noch nie benutzt -> nichts (wie bisher)
+use crate::db;
+use anyhow::Result;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Kennung im Zielordner (versteckt, Inhalt: Kennung dieses PCs/Servers)
+pub const MARK: &str = ".unforget-ziel";
+const KEY: &str = "syncTargetLost";
+/// so viele bekannte Dateien (die neuesten) werden höchstens angesehen, um einen Ordner ohne Kennung zu erkennen
+const SAMPLE: usize = 300;
+
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    New,
+    Ok,
+    Lost,
+    Away,
+}
+
+/// Ein Ziel, das fehlt (Liste in der Einstellung syncTargetLost, für die Karte am PC)
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Lost {
+    pub path: String,
+    /// photos | rule
+    pub kind: String,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub rule: String,
+    #[serde(default)]
+    pub name: String,
+    /// so viele Dateien kamen schon dorthin – sie kämen bei „Ordner neu anlegen“ noch einmal
+    #[serde(default)]
+    pub files: usize,
+}
+
+fn norm(p: &Path) -> String {
+    crate::library::norm_path(&p.to_string_lossy())
+}
+
+/// base + rel (mit „/“) als Pfad mit den Trennzeichen des Systems
+fn join_rel(base: &Path, rel: &str) -> PathBuf {
+    let mut p = base.to_path_buf();
+    p.extend(rel.split(['/', '\\']).filter(|x| !x.is_empty()));
+    p
+}
+
+fn under(base: &str, p: &str) -> Option<String> {
+    let n = crate::library::norm_path(p);
+    if n == base {
+        return Some(String::new());
+    }
+    n.strip_prefix(base).and_then(|r| r.strip_prefix('/')).map(|_| {
+        // Rest im Original (Groß/klein wie gespeichert): ohne so viele Pfadteile, wie base hat
+        let orig = p.replace('\\', "/");
+        orig.split('/').skip(base.split('/').count()).collect::<Vec<_>>().join("/")
+    })
+}
+
+/// Zustand eines Ziels. known: Dateien, die schon dorthin kamen (neueste zuerst); wird nur gelesen, wenn die Kennung fehlt.
+pub fn state(c: &Connection, target: &Path, known: impl FnOnce() -> Result<Vec<PathBuf>>) -> Result<(State, usize)> {
+    if target.join(MARK).is_file() {
+        return Ok((State::Ok, 0));
+    }
+    let known = known()?;
+    if !target.is_dir() {
+        let st = if !known.is_empty() {
+            State::Lost
+        } else if crate::syncwire::reachable(target) {
+            State::New
+        } else {
+            State::Away
+        };
+        return Ok((st, known.len()));
+    }
+    if known.is_empty() || known.iter().take(SAMPLE).any(|p| p.is_file()) {
+        mark(c, target);
+        return Ok((State::Ok, known.len()));
+    }
+    Ok((State::Lost, known.len()))
+}
+
+/// Kennung schreiben (Fehler zählen nicht – dann wird beim nächsten Mal wieder an den Dateien erkannt)
+pub fn mark(c: &Connection, target: &Path) {
+    let p = target.join(MARK);
+    if p.is_file() {
+        return;
+    }
+    let id = crate::changes::device(c).unwrap_or_default();
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.attributes(0x2); // FILE_ATTRIBUTE_HIDDEN
+    }
+    if let Ok(mut f) = o.open(&p) {
+        use std::io::Write;
+        let _ = f.write_all(format!("Unforget\n{id}\n").as_bytes());
+    }
+}
+
+/// Dateien, die als Handyfotos unter base ankamen (neueste zuerst)
+pub fn photo_known(c: &Connection, base: &Path) -> Result<Vec<PathBuf>> {
+    let b = norm(base);
+    let mut s = c.prepare_cached("SELECT path FROM received ORDER BY at DESC")?;
+    let v = s.query_map([], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()).filter(|p| under(&b, p).is_some()).map(PathBuf::from).collect();
+    Ok(v)
+}
+
+/// Dateien, die über eine Regel unter base ankamen (neueste zuerst; Fotos, die schon anderswo lagen, zählen nicht)
+pub fn rule_known(c: &Connection, device: &str, owner: &str, base: &Path) -> Result<Vec<PathBuf>> {
+    let b = norm(base);
+    let mut s = c.prepare_cached("SELECT pc_path FROM sync_file WHERE device=? AND owner=? ORDER BY at DESC")?;
+    let v = s.query_map(params![device, owner], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()).filter(|p| under(&b, p).is_some()).map(PathBuf::from).collect();
+    Ok(v)
+}
+
+/// Sicherungsordner der Fotos prüfen und den Hinweis führen
+pub fn photos(c: &Connection, base: &Path) -> Result<State> {
+    let (st, n) = state(c, base, || photo_known(c, base))?;
+    note(c, st, Lost { path: base.to_string_lossy().into(), kind: "photos".into(), device: String::new(), rule: String::new(), name: String::new(), files: n })?;
+    Ok(st)
+}
+
+/// Ziel einer Regel prüfen und den Hinweis führen
+pub fn rule(c: &Connection, device: &str, uid: &str, base: &Path) -> Result<State> {
+    let owner = format!("rule:{uid}");
+    let (st, n) = state(c, base, || rule_known(c, device, &owner, base))?;
+    let name = if st == State::Lost { crate::syncrules::rule(c, device, uid)?.map(|r| r.name).unwrap_or_default() } else { String::new() };
+    note(c, st, Lost { path: base.to_string_lossy().into(), kind: "rule".into(), device: device.into(), rule: uid.into(), name, files: n })?;
+    Ok(st)
+}
+
+fn note(c: &Connection, st: State, l: Lost) -> Result<()> {
+    match st {
+        State::Lost => put(c, l),
+        State::Ok | State::New => clear(c, Path::new(&l.path)),
+        State::Away => Ok(()),
+    }
+}
+
+pub fn list(c: &Connection) -> Result<Vec<Lost>> {
+    Ok(db::setting_get(c, KEY)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+}
+
+fn save(c: &Connection, v: &[Lost]) -> Result<()> {
+    db::setting_set(c, KEY, &serde_json::to_value(v)?)?;
+    CHANGED.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+fn put(c: &Connection, l: Lost) -> Result<()> {
+    let mut v = list(c)?;
+    let same = |x: &Lost| x.kind == l.kind && x.device == l.device && x.rule == l.rule;
+    if v.iter().any(|x| same(x) && *x == l) {
+        return Ok(());
+    }
+    if v.iter().all(|x| !same(x)) {
+        crate::uflog!("abgleich", "Sicherungsziel nicht gefunden ({}, {} Dateien bekannt) – es wird nichts angefordert", l.kind, l.files);
+    }
+    v.retain(|x| !same(x));
+    v.push(l);
+    save(c, &v)
+}
+
+/// Hinweis zu diesem Ordner entfernen
+pub fn clear(c: &Connection, path: &Path) -> Result<()> {
+    let mut v = list(c)?;
+    let n = norm(path);
+    let before = v.len();
+    v.retain(|x| norm(Path::new(&x.path)) != n);
+    if v.len() != before {
+        save(c, &v)?;
+    }
+    Ok(())
+}
+
+/// Hat sich die Liste seit dem letzten Aufruf geändert? (Anzeige am PC nachführen)
+pub fn take_changed() -> bool {
+    CHANGED.swap(false, Ordering::Relaxed)
+}
+
+/// „Ordner neu anlegen“ (nach Rückfrage am PC): Ordner samt Kennung anlegen, Hinweis weg. Danach kommt alles, was
+/// noch am Handy liegt, beim nächsten Abgleich neu.
+pub fn recreate(c: &Connection, path: &Path) -> Result<()> {
+    std::fs::create_dir_all(path)?;
+    mark(c, path);
+    clear(c, path)
+}
+
+/// „Erneut prüfen“: jeden Hinweis neu bewerten (Laufwerk wieder verbunden -> verschwindet)
+pub fn recheck(c: &Connection) -> Result<Vec<Lost>> {
+    for l in list(c)? {
+        let p = PathBuf::from(&l.path);
+        if l.kind == "rule" {
+            // Regel entfernt oder Ziel geändert: alter Hinweis gilt nicht mehr
+            match crate::syncrules::rule(c, &l.device, &l.rule)? {
+                Some(r) if norm(Path::new(&r.pc)) == norm(&p) => {
+                    rule(c, &l.device, &l.rule, &p)?;
+                }
+                _ => clear(c, &p)?,
+            }
+        } else if crate::syncwire::sync_target(c)?.is_some_and(|t| norm(&t) == norm(&p)) {
+            photos(c, &p)?;
+        } else {
+            clear(c, &p)?;
+        }
+    }
+    list(c)
+}
+
+/// Ergebnis des Abgleichs beim Wechsel des Ziels: total schon gesichert, davon here am neuen Ort (oder sonst in der
+/// Bibliothek), fresh kämen neu (soweit noch am Handy); moved = Einträge, die auf den neuen Ort zeigen
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+pub struct Remap {
+    pub total: usize,
+    pub here: usize,
+    pub fresh: usize,
+    pub moved: usize,
+}
+
+/// Ziel wechselt von old nach new: was unter old ankam, im neuen Ordner suchen – erst an derselben Stelle (Ordner
+/// verschoben/kopiert), sonst über die Prüfsumme (Fotos) irgendwo darin. apply = Einträge umschreiben; sonst nur zählen.
+pub fn remap(c: &Connection, old: &Path, new: &Path, apply: bool) -> Result<Remap> {
+    let ob = norm(old);
+    let mut out = Remap::default();
+    if ob == norm(new) {
+        return Ok(out);
+    }
+    // Fotos (received): Zeile, Hash, Rest unter old
+    let rec: Vec<(i64, String, String)> = c
+        .prepare("SELECT rowid, hash, path FROM received")?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+        .filter_map(|r| r.ok())
+        .filter_map(|(id, h, p)| under(&ob, &p).map(|rest| (id, h, rest)))
+        .collect();
+    // Regeln (sync_file): Zeile, Größe, Prüfsumme, Rest unter old
+    let rul: Vec<(i64, i64, String, String)> = c
+        .prepare("SELECT rowid, size, hash, pc_path FROM sync_file WHERE owner LIKE 'rule:%'")?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+        .filter_map(|r| r.ok())
+        .filter_map(|(id, s, h, p)| under(&ob, &p).map(|rest| (id, s, h, rest)))
+        .collect();
+    let same_hash = |p: &Path, h: &str| crate::hash::quick_hash(p).map(|(x, _)| x == h).unwrap_or(false);
+    let mut rec_new: Vec<(i64, String, Option<PathBuf>)> = rec.iter().map(|(id, h, rest)| {
+        let cand = join_rel(new, rest);
+        (*id, h.clone(), (cand.is_file() && same_hash(&cand, h)).then_some(cand))
+    }).collect();
+    let mut rul_new: Vec<(i64, Option<PathBuf>)> = rul.iter().map(|(id, size, h, rest)| {
+        let cand = join_rel(new, rest);
+        let ok = std::fs::metadata(&cand).map(|m| m.is_file() && m.len() as i64 == *size).unwrap_or(false)
+            && h.strip_prefix("qh:").map_or(true, |q| same_hash(&cand, q));
+        (*id, ok.then_some(cand))
+    }).collect();
+    // nicht an derselben Stelle: Fotos über die Prüfsumme im ganzen neuen Ordner suchen (einmal einlesen)
+    if rec_new.iter().any(|x| x.2.is_none()) && new.is_dir() {
+        let mut by_hash: std::collections::HashMap<String, PathBuf> = Default::default();
+        for f in crate::syncrules::list_files(new) {
+            let p = join_rel(new, &f.rel);
+            if let Ok((h, _)) = crate::hash::quick_hash(&p) {
+                by_hash.entry(h).or_insert(p);
+            }
+        }
+        for x in rec_new.iter_mut().filter(|x| x.2.is_none()) {
+            x.2 = by_hash.get(&x.1).cloned();
+        }
+        for (i, x) in rul_new.iter_mut().enumerate().filter(|(_, x)| x.1.is_none()) {
+            if let Some(q) = rul[i].2.strip_prefix("qh:") {
+                x.1 = by_hash.get(q).cloned();
+            }
+        }
+    }
+    // zählen: je Foto (Hash) einmal; nicht am neuen Ort, aber sonst in der Bibliothek -> kommt auch nicht neu
+    let mut seen = std::collections::HashSet::new();
+    for (_, h, p) in &rec_new {
+        if !seen.insert(h.clone()) {
+            continue;
+        }
+        out.total += 1;
+        if p.is_some() || lib_has(c, h)? {
+            out.here += 1;
+        }
+    }
+    out.total += rul_new.len();
+    out.here += rul_new.iter().filter(|x| x.1.is_some()).count();
+    out.fresh = out.total - out.here;
+    if apply {
+        let tx = c.unchecked_transaction()?;
+        for (id, _, p) in &rec_new {
+            if let Some(p) = p {
+                out.moved += tx.execute("UPDATE received SET path=? WHERE rowid=?", params![p.to_string_lossy(), id])?;
+            }
+        }
+        for (id, p) in &rul_new {
+            if let Some(p) = p {
+                out.moved += tx.execute("UPDATE sync_file SET pc_path=? WHERE rowid=?", params![p.to_string_lossy(), id])?;
+            }
+        }
+        tx.commit()?;
+        crate::uflog!("abgleich", "Ziel gewechselt: {} von {} schon da, {} kommen neu ({} Einträge umgestellt)", out.here, out.total, out.fresh, out.moved);
+    }
+    Ok(out)
+}
+
+/// liegt das Foto als Datei in der Bibliothek (nicht über received)?
+fn lib_has(c: &Connection, hash: &str) -> Result<bool> {
+    let files: Vec<(String, String)> = c
+        .prepare_cached("SELECT r.path, f.rel_path FROM asset a JOIN file f ON f.asset_id=a.id JOIN root r ON r.id=f.root_id WHERE a.hash=?")?
+        .query_map([hash], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(files.iter().any(|(r, f)| crate::library::abs_path(r, f).is_file()))
+}
+
+/// Neues Ziel übernehmen (nach remap mit apply): Ordner samt Kennung, Hinweise zu altem und neuem Ziel weg
+pub fn adopt(c: &Connection, old: Option<&Path>, new: &Path) -> Result<()> {
+    std::fs::create_dir_all(new)?;
+    mark(c, new);
+    if let Some(o) = old {
+        clear(c, o)?;
+    }
+    clear(c, new)
+}
+
+/// Ziel wechseln – für den Sicherungsordner (rule None) und jede Regel (Some((Gerät, Regel))), ob verloren oder nicht:
+/// zählen (apply false); mit apply Pfade umschreiben, Kennung setzen, Einstellung bzw. Regel umstellen
+pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bool) -> Result<Remap> {
+    let rl = match rule {
+        Some((dev, uid)) => Some(crate::syncrules::rule(c, dev, uid)?.ok_or_else(|| anyhow::anyhow!("Regel unbekannt"))?),
+        None => None,
+    };
+    let old = match &rl {
+        Some(r) => Some(PathBuf::from(&r.pc)),
+        None => crate::syncwire::sync_target(c)?,
+    };
+    let path = new.to_string_lossy().to_string();
+    let Some(old) = old.filter(|o| o.is_absolute() && norm(o) != norm(new)) else {
+        // noch kein Ziel (oder „~/…“ ohne Handy-Ordner) oder dasselbe: nichts abzugleichen
+        if apply {
+            match &rl {
+                Some(r) => {
+                    crate::syncrules::save_rule(c, &r.device, Some(&r.uid), &r.phone, &path, &r.name, r.on)?;
+                }
+                None => db::setting_set(c, "syncTarget", &serde_json::json!(path))?,
+            }
+        }
+        return Ok(Default::default());
+    };
+    let res = remap(c, &old, new, apply)?;
+    if apply {
+        adopt(c, Some(&old), new)?;
+        match rl {
+            Some(r) => {
+                crate::syncrules::save_rule(c, &r.device, Some(&r.uid), &r.phone, &path, &r.name, r.on)?;
+            }
+            None => {
+                crate::syncrules::move_rule_targets(c, &old, new)?;
+                db::setting_set(c, "syncTarget", &serde_json::json!(path))?;
+            }
+        }
+        recheck(c)?;
+    }
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syncwire::{add_peer, missing, receive, Up};
+
+    fn photo(dir: &Path, i: u32) -> (String, Up, Vec<u8>) {
+        let data: Vec<u8> = (0..(900 + i * 41)).map(|k| ((k * 11 + i) % 251) as u8).collect();
+        let src = dir.join(format!("src{i}.jpg"));
+        std::fs::write(&src, &data).unwrap();
+        let (hash, size) = crate::hash::quick_hash(&src).unwrap();
+        let up = Up { hash: hash.clone(), name: format!("IMG_{i}.jpg"), rel_dir: "DCIM/Camera".into(), taken: 1_700_000_000_000, mtime: 0, total: size, offset: 0, shared: false };
+        (hash, up, data)
+    }
+
+    /// neu / ok / verloren / alter Ordner ohne Kennung / missing bei „verloren“ / Wechsel mit Prüfsummen-Abgleich
+    #[test]
+    fn target_states_and_remap() {
+        let dir = std::env::temp_dir().join(format!("uf-tgt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        let ziel = dir.join("nas").join("HandySync");
+        std::fs::create_dir_all(dir.join("nas")).unwrap();
+        db::setting_set(&c, "syncTarget", &serde_json::json!(ziel.to_string_lossy())).unwrap();
+        add_peer(&c, "ph", "Handy", "phone", &[0u8; 32], None, "mine").unwrap();
+        // neu: noch nie etwas angekommen, Ordner fehlt -> wird beim ersten Foto angelegt, mit Kennung
+        assert_eq!(photos(&c, &ziel).unwrap(), State::New);
+        let ps: Vec<_> = (0..4).map(|i| photo(&dir, i)).collect();
+        let all: Vec<String> = ps.iter().map(|p| p.0.clone()).collect();
+        assert_eq!(missing(&c, &all).unwrap().len(), 4);
+        for (_, up, d) in &ps {
+            receive(&c, "ph", "Handy", up, d).unwrap().unwrap();
+        }
+        assert!(ziel.join(MARK).is_file(), "Kennung beim Anlegen");
+        assert_eq!(photos(&c, &ziel).unwrap(), State::Ok);
+        assert!(missing(&c, &all).unwrap().is_empty());
+        // einzelne Datei am PC gelöscht (Ordner mit Kennung da): kommt wieder wie bisher
+        let p0: String = c.query_row("SELECT path FROM received WHERE hash=?", [&all[0]], |r| r.get(0)).unwrap();
+        std::fs::remove_file(&p0).unwrap();
+        assert_eq!(missing(&c, &all).unwrap(), vec![all[0].clone()]);
+        receive(&c, "ph", "Handy", &ps[0].1, &ps[0].2).unwrap().unwrap();
+        // alter Ordner ohne Kennung (vor 1.2.1), bekannte Dateien da -> ok, Kennung wird geschrieben
+        std::fs::remove_file(ziel.join(MARK)).unwrap();
+        assert_eq!(photos(&c, &ziel).unwrap(), State::Ok);
+        assert!(ziel.join(MARK).is_file());
+        // Umzug am NAS: Ordner weg, Freigabe darüber noch da -> verloren: nichts anfordern, nichts anlegen, Hinweis
+        let umzug = dir.join("nas2").join("HandySync");
+        std::fs::create_dir_all(umzug.parent().unwrap()).unwrap();
+        std::fs::rename(&ziel, &umzug).unwrap();
+        assert!(missing(&c, &all).unwrap().is_empty(), "verloren: nichts neu anfordern");
+        assert!(receive(&c, "ph", "Handy", &ps[1].1, &ps[1].2).is_err(), "verloren: nichts annehmen");
+        assert!(!ziel.exists(), "verloren: nichts anlegen");
+        assert!(crate::syncwire::check_photos(&c).is_err());
+        let l = list(&c).unwrap();
+        assert_eq!((l.len(), l[0].kind.as_str(), l[0].files), (1, "photos", 4));
+        // Ordner leer neu da (ohne Kennung, ohne bekannte Dateien): weiter verloren
+        std::fs::create_dir_all(&ziel).unwrap();
+        assert_eq!(photos(&c, &ziel).unwrap(), State::Lost);
+        std::fs::remove_dir(&ziel).unwrap();
+        // „Ziel ändern“ auf den verschobenen Ordner: erst zählen, dann umstellen – nichts kommt neu
+        let r = remap(&c, &ziel, &umzug, false).unwrap();
+        assert_eq!((r.total, r.here, r.fresh, r.moved), (4, 4, 0, 0));
+        // ein Foto anders einsortiert: wird über die Prüfsumme gefunden
+        let p2: String = c.query_row("SELECT path FROM received WHERE hash=?", [&all[2]], |r| r.get(0)).unwrap();
+        let rest = Path::new(&p2).strip_prefix(&ziel).unwrap().to_path_buf();
+        std::fs::rename(umzug.join(&rest), umzug.join("woanders.jpg")).unwrap();
+        let r = remap(&c, &ziel, &umzug, true).unwrap();
+        assert_eq!((r.total, r.here, r.fresh, r.moved), (4, 4, 0, 4));
+        let sep = if cfg!(windows) { '/' } else { '\\' };
+        let ps2: Vec<String> = c.prepare("SELECT path FROM received").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(ps2.iter().all(|p| !p.contains(sep)), "Trennzeichen des Systems: {ps2:?}");
+        adopt(&c, Some(&ziel), &umzug).unwrap();
+        db::setting_set(&c, "syncTarget", &serde_json::json!(umzug.to_string_lossy())).unwrap();
+        assert!(list(&c).unwrap().is_empty(), "Hinweis weg");
+        assert!(missing(&c, &all).unwrap().is_empty(), "nach dem Wechsel: 0 neu");
+        // Wechsel auf einen leeren Ordner: alles käme neu (das sagt die Rückfrage vorher)
+        let leer = dir.join("leer");
+        std::fs::create_dir_all(&leer).unwrap();
+        let r = remap(&c, &umzug, &leer, false).unwrap();
+        assert_eq!((r.total, r.here, r.fresh), (4, 0, 4));
+        // „Ordner neu anlegen“: danach kommt alles, was fehlt, neu
+        std::fs::remove_dir_all(&umzug).unwrap();
+        assert_eq!(photos(&c, &umzug).unwrap(), State::Lost);
+        assert!(missing(&c, &all).unwrap().is_empty());
+        recreate(&c, &umzug).unwrap();
+        assert!(list(&c).unwrap().is_empty());
+        assert_eq!(missing(&c, &all).unwrap().len(), 4);
+        // nie benutzt und nicht erreichbar: weg (kein Hinweis)
+        if cfg!(windows) {
+            assert_eq!(photos(&c, Path::new("\\\\nicht-da-uf\\freigabe\\neu")).unwrap(), State::Away);
+            assert!(list(&c).unwrap().is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regel: Ziel verloren -> need fragt nichts an, fput nimmt nichts an und legt nichts an; fester Pfad unter dem
+    /// alten Sicherungsordner zieht mit um, danach ist alles da (0 neu)
+    #[test]
+    fn rule_target_lost() {
+        use crate::syncrules::{fput, move_rule_targets, need, save_rule, FPut, FileInfo};
+        let dir = std::env::temp_dir().join(format!("uf-tgtr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        let alt = dir.join("nas").join("Sync");
+        std::fs::create_dir_all(dir.join("nas")).unwrap();
+        add_peer(&c, "ph", "Handy", "phone", &[0u8; 32], None, "mine").unwrap();
+        let pc = alt.join("Handy").join("Dokumente");
+        let uid = save_rule(&c, "ph", None, "/storage/emulated/0/Documents", &pc.to_string_lossy(), "Dokumente", true).unwrap();
+        let owner = format!("rule:{uid}");
+        let data = b"hallo welt".to_vec();
+        let fi = FileInfo { rel: "a/brief.txt".into(), size: data.len() as u64, mtime: 5, qh: None };
+        assert_eq!(need(&c, "ph", &owner, &[fi.clone()], true).unwrap().len(), 1, "neu: wird angefordert");
+        let h = FPut { owner: owner.clone(), rel: fi.rel.clone(), size: fi.size, mtime: 5, offset: 0 };
+        fput(&c, "ph", &h, &data).unwrap().unwrap();
+        assert!(pc.join(MARK).is_file());
+        assert!(need(&c, "ph", &owner, &[fi.clone()], true).unwrap().is_empty());
+        // NAS-Umzug: Ordner weg
+        let neu = dir.join("nas2").join("Sync");
+        std::fs::create_dir_all(neu.parent().unwrap()).unwrap();
+        std::fs::rename(&alt, &neu).unwrap();
+        assert!(need(&c, "ph", &owner, &[fi.clone()], true).unwrap().is_empty(), "verloren: nichts anfordern");
+        assert!(fput(&c, "ph", &h, &data).is_err());
+        assert!(!pc.exists(), "verloren: nichts anlegen");
+        assert_eq!(list(&c).unwrap()[0].kind, "rule");
+        // Sicherungsordner wechselt: Einträge und fester Regelpfad ziehen um, danach 0 neu
+        let r = remap(&c, &alt, &neu, true).unwrap();
+        assert_eq!((r.total, r.here, r.fresh), (1, 1, 0));
+        assert_eq!(move_rule_targets(&c, &alt, &neu).unwrap(), 1);
+        let npc = crate::syncrules::rule(&c, "ph", &uid).unwrap().unwrap().pc;
+        assert_eq!(PathBuf::from(&npc), neu.join("Handy").join("Dokumente"));
+        assert!(recheck(&c).unwrap().is_empty(), "Hinweis zur alten Regel weg");
+        assert!(need(&c, "ph", &owner, &[fi], true).unwrap().is_empty(), "nichts neu");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regel-Ziel in der Regel-Liste ändern (Ziel nicht verloren): derselbe Weg wie auf der Karte – zählen,
+    /// Einträge umschreiben, Kennung im neuen Ordner, Regel umgestellt, danach 0 neu; leerer Ordner: alles käme neu
+    #[test]
+    fn rule_target_change() {
+        use crate::syncrules::{fput, need, save_rule, FPut, FileInfo};
+        let dir = std::env::temp_dir().join(format!("uf-tgtc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        add_peer(&c, "ph", "Handy", "phone", &[0u8; 32], None, "mine").unwrap();
+        let alt = dir.join("alt").join("Dokumente");
+        std::fs::create_dir_all(alt.parent().unwrap()).unwrap();
+        let uid = save_rule(&c, "ph", None, "/storage/emulated/0/Documents", &alt.to_string_lossy(), "Dokumente", true).unwrap();
+        let owner = format!("rule:{uid}");
+        let data = b"hallo welt".to_vec();
+        let fi = FileInfo { rel: "a/brief.txt".into(), size: data.len() as u64, mtime: 5, qh: None };
+        let h = FPut { owner: owner.clone(), rel: fi.rel.clone(), size: fi.size, mtime: 5, offset: 0 };
+        fput(&c, "ph", &h, &data).unwrap().unwrap();
+        // leerer neuer Ordner: Vorschau sagt „1 kommt neu“, ohne etwas zu ändern
+        let leer = dir.join("leer");
+        std::fs::create_dir_all(&leer).unwrap();
+        let r = move_to(&c, Some(("ph", &uid)), &leer, false).unwrap();
+        assert_eq!((r.total, r.here, r.fresh), (1, 0, 1));
+        assert_eq!(PathBuf::from(crate::syncrules::rule(&c, "ph", &uid).unwrap().unwrap().pc), alt, "Vorschau ändert nichts");
+        // Ordner kopiert (Kopie ohne Kennung): umstellen
+        let neu = dir.join("neu").join("Doku");
+        std::fs::create_dir_all(neu.join("a")).unwrap();
+        std::fs::copy(alt.join("a").join("brief.txt"), neu.join("a").join("brief.txt")).unwrap();
+        let r = move_to(&c, Some(("ph", &uid)), &neu, true).unwrap();
+        assert_eq!((r.total, r.here, r.fresh), (1, 1, 0));
+        assert_eq!(PathBuf::from(crate::syncrules::rule(&c, "ph", &uid).unwrap().unwrap().pc), neu);
+        assert!(neu.join(MARK).is_file(), "Kennung im neuen Ordner");
+        let pp: String = c.query_row("SELECT pc_path FROM sync_file", [], |r| r.get(0)).unwrap();
+        assert_eq!(PathBuf::from(pp), neu.join("a").join("brief.txt"), "Eintrag umgeschrieben");
+        assert!(need(&c, "ph", &owner, &[fi], true).unwrap().is_empty(), "nichts kommt doppelt");
+        // dasselbe Ziel noch einmal: nichts zu tun
+        assert_eq!(move_to(&c, Some(("ph", &uid)), &neu, false).unwrap().total, 0);
+        assert!(move_to(&c, Some(("ph", "gibtsnicht")), &neu, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
