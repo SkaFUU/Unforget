@@ -39,6 +39,7 @@ const Viewer = (() => {
         mo ? [T('Als Video speichern …'), () => saveMotion(id, mo), T('Die Bewegung als eigene Videodatei; das Foto bleibt unverändert')] : null,
         Api.can.reveal ? [T('Im Ordner zeigen'), () => Files.reveal(id)] : null,
         [T('Exportieren …'), () => Tools.exportIds([id], T('1 Foto')), T('Als Kopie in einen Ordner, auf Wunsch verkleinert')],
+        data.video[idx] ? null : [T('Drucken …'), () => Print.ids([id]), App.mobile ? null : T('Strg+P')],
       ]);
     };
     root.querySelector('.v-del').onclick = removeCur;
@@ -194,6 +195,8 @@ const Viewer = (() => {
       // Verlaufsbalken (range) ist kein Textfeld: Tasten gehen trotzdem ans Video
       if (e.target.closest?.('input:not([type=range]), textarea')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && Api.can.clipboard) { Files.clipboard(data.ids[idx]); e.preventDefault(); return; }
+      // 1.2 P13: Strg+P druckt das Foto (nicht die Oberfläche)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); if (!data.video[idx]) Print.ids([data.ids[idx]]); return; }
       // 1.0 A6: Video – Leertaste/K, ←/→, J/L steuern das Video (Blättern dann über die Knöpfe oder Wischen)
       if (data.video[idx] && vctl?.video.isConnected && !(e.key === ' ' && e.target.closest?.('button')) && vctl.key(e)) return;
       if (e.key === 'ArrowLeft') { go(-1); e.preventDefault(); }
