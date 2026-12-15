@@ -72,9 +72,54 @@ pub fn removable(path: &str, mountinfo: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 1.2 verwaister Ordner: Darf er SAMT INHALT weg (nach Bestätigung mit Name und Größe)? Wie removable (unter /srv,
+/// nicht /srv, kein Einhängepunkt – also nie das Datenlaufwerk selbst), dazu: genau eine Ebene unter /srv bzw. unter
+/// einem Einhängepunkt unter /srv (dort legt Unforget Freigaben an), nicht versteckt, und keine Freigabe bzw. kein
+/// Bibliotheksordner (keep) ist dieser Ordner, liegt darin oder darüber.
+pub fn tree_removable(path: &str, mountinfo: &str, keep: &[String]) -> Result<(), String> {
+    removable(path, mountinfo)?;
+    let p = path.trim_end_matches('/');
+    let (parent, name) = p.rsplit_once('/').unwrap_or(("", p));
+    let mounts = mount_points(mountinfo);
+    let top = parent == "/srv" || (parent.starts_with("/srv/") && mounts.iter().any(|m| m.trim_end_matches('/') == parent));
+    if !top {
+        return Err(format!("{path}: nur Ordner direkt unter /srv bzw. einem Datenlaufwerk"));
+    }
+    if name.starts_with('.') || name == "lost+found" {
+        return Err(format!("{path}: versteckter Ordner – bleibt"));
+    }
+    for k in keep {
+        let k = k.trim_end_matches('/');
+        if k == p || k.starts_with(&format!("{p}/")) || p.starts_with(&format!("{k}/")) {
+            return Err(format!("{path}: wird noch benutzt ({k}) – bleibt"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1.2: rmtree nie auf /srv, das Datenlaufwerk, eine aktive Freigabe (auch darüber/darin) oder tiefer liegende Ordner
+    #[test]
+    fn tree_removable_guards() {
+        let mi = "100 90 0:55 / / rw - zfs rpool/x rw\n101 100 0:56 / /srv/nas rw - zfs zpool/y rw\n";
+        let keep = vec!["/srv/nas/Familie".to_string(), "/srv/nas/fotos/2024".to_string(), "/srv/Bilder".to_string()];
+        assert!(tree_removable("/srv/nas/anna", mi, &keep).is_ok());
+        assert!(tree_removable("/srv/nas/anna/", mi, &keep).is_ok());
+        assert!(tree_removable("/srv/alt", mi, &keep).is_ok());
+        for bad in [
+            "/", "/srv", "/srv/", "/srv/nas", "/srv/nas/", // Wurzel und Datenlaufwerk selbst
+            "/srv/nas/Familie", "/srv/Bilder", "/srv/Bilder/", // aktive Freigabe
+            "/srv/nas/fotos",                              // darüber liegt eine Freigabe darin
+            "/srv/nas/Familie/x", "/srv/alt/unter",        // tiefer (nur erste Ebene)
+            "/srv/nas/.unforget-papierkorb", "/srv/nas/lost+found", "/srv/.x",
+            "/srv/../etc", "/etc/x", "/srv/nas/../../etc", "srv/a",
+        ] {
+            assert!(tree_removable(bad, mi, &keep).is_err(), "muss abgelehnt werden: {bad}");
+        }
+    }
 
     #[test]
     fn only_unforget_entries_count_as_empty() {
