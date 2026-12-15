@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Stufe der Datenbank, die diese Version anlegt (steht in der Tabelle uf_schema, ab 17).
-const VERSION: i64 = 20;
+const VERSION: i64 = 21;
 /// Stufe, die eine ältere Unforget-Version mindestens kennen muss, um die Datenbank zu öffnen – steht in
 /// PRAGMA user_version (0.3.0 prüft nur diesen Wert und lehnt alles über 16 ab, die App startet dann nicht).
 /// Regel: Schritte, die nur neue Tabellen anlegen, erhöhen nur VERSION; ältere Versionen lesen die Datenbank weiter.
@@ -477,6 +477,25 @@ fn migrate_until(c: &Connection, max: i64) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if v < 21 && max >= 21 {
+        // 1.2: geteilte Fotos am Handy merken, von welchem Gerät (Kennung, nicht Name) sie kamen – Trennen betrifft
+        // nur dessen Fotos (shared_in). Freigabe-Option „Vorgängerversionen“ (nas_share.snapshots, Server).
+        // Neue Tabelle und neue Spalte mit Vorgabewert: ältere Versionen lesen und schreiben weiter (COMPAT bleibt).
+        c.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS shared_in(
+               path   TEXT    PRIMARY KEY,
+               hash   TEXT    NOT NULL,
+               device TEXT    NOT NULL,
+               at     INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS shared_in_device ON shared_in(device);
+             ALTER TABLE nas_share ADD COLUMN snapshots INTEGER NOT NULL DEFAULT 0;
+             CREATE TABLE IF NOT EXISTS uf_schema(id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL);
+             INSERT INTO uf_schema(id, level) VALUES(1, 21) ON CONFLICT(id) DO UPDATE SET level = max(level, 21);
+             COMMIT;",
+        )?;
+    }
     if max >= VERSION {
         // Stufe festhalten (nie senken) und user_version auf die Lesestufe setzen – auch für Datenbanken aus
         // Vorabständen von 0.4, die noch user_version 17 eintrugen
@@ -643,6 +662,9 @@ mod tests {
             assert_eq!(n("SELECT COUNT(*) FROM motion"), 0, "von {start}");
             // 1.0 (Stufe 20): Index der vorhandenen Bildmerkmale fuer die Inhaltssuche (M23)
             assert_eq!(n("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='clip_ok'"), 1, "von {start}");
+            // 1.2 (Stufe 21): geteilte Fotos noch keinem Gerät zugeordnet; Freigaben ohne Vorgängerversionen
+            assert_eq!(n("SELECT COUNT(*) FROM shared_in"), 0, "von {start}");
+            assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('nas_share') WHERE name='snapshots' AND dflt_value='0'"), 1, "von {start}");
             // Personen ohne Geburtstag (freiwillig)
             assert_eq!(n("SELECT COUNT(*) FROM person WHERE birth IS NULL"), 1, "von {start}");
             let fk: i64 = c.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
@@ -685,6 +707,9 @@ mod tests {
         migrate(&c).unwrap();
         assert_eq!((uv(&c), lv(&c)), (COMPAT, VERSION));
         assert_eq!(c.query_row("SELECT COUNT(*) FROM nas_share", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "Daten bleiben");
+        // 1.1 kennt die Spalte snapshots (Stufe 21) nicht: ihr INSERT geht weiter, die Option ist dann aus
+        c.execute("INSERT INTO nas_share(name, path, created) VALUES('Ben', '/srv/b', 1)", []).unwrap();
+        assert_eq!(c.query_row("SELECT snapshots FROM nas_share WHERE name='Ben'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         // eine spätere Version mit nur neuen Tabellen (Stufe VERSION+1, Lesestufe 16): öffnen, Stufe nicht senken
         c.execute_batch(&format!("CREATE TABLE spaeter(x); UPDATE uf_schema SET level = {};", VERSION + 1)).unwrap();
         migrate(&c).unwrap();
