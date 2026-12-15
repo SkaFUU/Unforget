@@ -4,6 +4,8 @@ const Ask = (() => {
   // Barrierearmut: Fenster als Dialog melden, Fokus im Fenster halten und danach zurückgeben
   function modal(back) {
     const box = back.querySelector('.ask');
+    // 1.2.2: läge die Server-Ansicht darüber, zuerst zurück zu „Dieses Gerät“ (sonst wäre die Rückfrage verdeckt)
+    if (typeof ServerUI !== 'undefined') ServerUI.reveal();
     box?.setAttribute('role', 'dialog');
     box?.setAttribute('aria-modal', 'true');
     const prev = document.activeElement;
