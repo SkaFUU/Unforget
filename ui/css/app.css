@@ -116,6 +116,9 @@ button.li:hover:not(:disabled) { background:var(--tabh); }
 .note > .grow { min-width:0; }
 .note.warn { background:var(--warn-soft); color:var(--fg); }
 .note.plain { background:var(--panel); border:1px solid var(--line); }
+/* 1.2.1: Sicherungsziel nicht gefunden – rot, nicht zu übersehen */
+.note.lost { background:color-mix(in srgb, var(--danger-fill) 13%, var(--panel)); border:1px solid var(--danger-fill); flex:none; }
+.note.lost > .ic { color:var(--danger-fill); }
 .note .pbar { margin-top:6px; }
 /* Fortschrittsbalken */
 .pbar { height:4px; border-radius:2px; background:var(--btn); overflow:hidden; }
@@ -2023,6 +2026,10 @@ html.phone-app #nav [data-view="docs"] { display:none !important; }
 .srv-wiz .field { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
 .srv-wiz .field.check { flex-direction:row; align-items:center; gap:8px; }
 .srv-wiz .list { max-height:45vh; overflow:auto; }
+/* 1.2.1: Passwort so breit wie Name/Adresse; Laufwerksliste: Buchstabe bzw. „Trennen“ rechtsbündig */
+.srv-wiz input[type=password] { width:100%; max-width:320px; margin:-6px 0 14px; }
+.srv-wiz .wmap .field.check > .fl { flex:1; min-width:0; }
+.srv-wiz .wmap .field.check > select, .srv-wiz .wmap .field.check > button { margin-left:auto; }
 html.srv-member .srv-admin-only { display:none !important; }.ph-storage { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
 /* 0.4 Handy als Speicherort: Sicherungs-Symbol am Ordner (wie OneDrive), Platz schaffen */
 .fm-ic { position:relative; }
