@@ -1,6 +1,6 @@
 // Start: Navigation wie eine Galerie (PC: Seitenleiste, Handy: untere Leiste), Sprache, Verbindung zur Logik.
 // mobile: Android-App oder schmales Browser-Fenster am Server (gleiches Handy-Layout)
-const App = { settings: {}, view: 'photos', mobile: /Android/i.test(navigator.userAgent) || (!window.__TAURI__ && matchMedia('(max-width: 640px)').matches) };
+const App = { settings: {}, view: 'photos', mobile: /Android/i.test(navigator.userAgent) || (Api.server && matchMedia('(max-width: 640px)').matches) };
 if (App.mobile) document.documentElement.classList.add('mobile');
 
 (() => {
