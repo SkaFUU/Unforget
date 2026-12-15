@@ -233,6 +233,10 @@ fn main() -> anyhow::Result<()> {
             srv.auth.get(id).filter(|a| !a.disabled).map(|a| a.role == auth::Role::Admin)
         }));
     }
+    // 1.2: halbe Konten aus 1.1 (Systemname wie „backup“) bekommen einen freien Explorer-Namen; nichts wird gelöscht
+    for (old, new) in srv.auth.repair_smb(|s| samba::name_taken(s).unwrap_or(false)) {
+        uf_core::uflog!("samba", "Konto ohne Samba-Benutzer: Explorer-Name {old} ist ein Systemname, jetzt {new} (Passwort bei der nächsten Anmeldung)");
+    }
     if let Some(code) = srv.auth.setup_code.lock().clone() {
         println!("Unforget-Server: noch kein Konto. Im Browser http://<diese Adresse>:{} oeffnen, Einrichtungs-Code: {code}", listen.rsplit(':').next().unwrap_or("8080"));
         uf_core::uflog!("server", "Einrichtung offen (Code steht {})", if update::mode() == "docker" { "im Container-Protokoll: docker compose logs" } else { "im Terminal bzw. Journal" });
@@ -430,6 +434,11 @@ fn handle(srv: &Srv, mut req: Request) {
         } else {
             let _ = req.respond(login_page(srv, "", https));
         }
+        return;
+    }
+    // 1.2: Symbole und Manifest auch ohne Anmeldung (Browser holt sie schon für die Anmeldeseite)
+    if public_icon(&path) {
+        let _ = req.respond(static_file(srv, &path));
         return;
     }
     let sid = cookie(&req, "uf_session");
@@ -833,7 +842,18 @@ fn account_op(srv: &Srv, ip: &str, me: &auth::Info, sid: &str, a: &Value) -> Res
                 share_path_ok(&path)?;
             }
             let id = srv.auth.create(&g("user"), &g("pass"), role("role").unwrap_or(auth::Role::Member))?;
-            pass_to_samba(id, &g("pass"), &mut warn);
+            // 1.2: lehnt Samba den Benutzer ab, entsteht kein halbes Konto – Unforget-Konto wieder weg, Fehler zeigen.
+            // Ausnahme: Samba gehört einer anderen Instanz (Prüfinstanz) – dann wie bisher nur ein Hinweis
+            let smb = srv.auth.get(id).map(|a| a.smb).unwrap_or_default();
+            match samba::set_pass(&smb, &g("pass")) {
+                Ok(()) => srv.auth.mark_smb(id),
+                Err(e) if e.contains("anderen Unforget-Instanz") => warn.push(e),
+                Err(e) => {
+                    uf_core::uflog!("samba", "Konto {smb} nicht angelegt: {e}");
+                    srv.auth.delete(me.id, id)?;
+                    return Err(e);
+                }
+            }
             // eigene Freigabe gleich mit anlegen (Ziel seiner Handys; E1: nur er hat Rechte)
             if !path.trim().is_empty() {
                 let acc = srv.auth.get(id).unwrap();
@@ -997,7 +1017,9 @@ fn nas_op(srv: &Srv, me: &auth::Info, a: &Value) -> Result<Value, String> {
             admin_only(me)?;
             let path = arg_str(a, "path");
             let p = std::path::Path::new(path.trim());
-            return Ok(serde_json::json!({ "drive": drives::drive_of(&path), "exists": p.is_dir(), "empty": drives::dir_empty(p), "suggest": drives::suggest() }));
+            // 1.2: sanoid-Snapshots am Laufwerk des Ordners (0 = Option „Vorgängerversionen“ nicht anbieten)
+            let snaps = if SRV_ONLY { drives::snapshots(path.trim()).1 } else { 0 };
+            return Ok(serde_json::json!({ "drive": drives::drive_of(&path), "exists": p.is_dir(), "empty": drives::dir_empty(p), "suggest": drives::suggest(), "snapshots": snaps }));
         }
         // 0.4.2: Ordner aus der Bibliothek nehmen (Karte „Bibliotheksordner als Freigabe anbieten“ ⋯)
         "unroot" => {
@@ -1018,6 +1040,10 @@ fn nas_op(srv: &Srv, me: &auth::Info, a: &Value) -> Result<Value, String> {
                 samba::mkdir(path.trim())?;
             }
             let new = uf_core::nas::save_share(&c, id, &arg_str(a, "name"), &path, show, b("trash", true), b("net", true), personal).map_err(e)?;
+            // 1.2: Vorgängerversionen (fehlt der Wert – ältere Oberfläche –, bleibt die Einstellung)
+            if let Some(on) = a.get("snapshots").and_then(Value::as_bool) {
+                uf_core::nas::set_snapshots(&c, new, on).map_err(e)?;
+            }
             // neue Freigabe: der Anlegende darf lesen und schreiben (sonst saehe er sie selbst nicht, E1)
             if id.is_none() {
                 uf_core::nas::set_right(&c, new, personal.unwrap_or(me.id), uf_core::nas::WRITE).map_err(e)?;
@@ -1053,6 +1079,18 @@ fn nas_op(srv: &Srv, me: &auth::Info, a: &Value) -> Result<Value, String> {
             }
             let _ = run_cmd(srv, None, "index_start", serde_json::json!({}));
         }
+        // 1.2 verwaisten Ordner samt Inhalt löschen – nur einen, den die Liste gerade als verwaist zeigt (die
+        // Oberfläche hat mit Name und Größe nachgefragt); Helfer und emptydir prüfen noch einmal
+        "rmtree" => {
+            admin_only(me)?;
+            let path = arg_str(a, "path").trim().trim_end_matches('/').to_string();
+            let keep = keep_paths(&c)?;
+            if !orphan_list(&keep).contains(&path) {
+                return Err("Dieser Ordner ist nicht (mehr) verwaist – bleibt.".into());
+            }
+            samba::rmtree(&path, &keep)?;
+            uf_core::uflog!("samba", "verwaister Ordner {path} gelöscht");
+        }
         "right" => {
             admin_only(me)?;
             let acc = a.get("account").and_then(Value::as_i64).unwrap_or(0);
@@ -1085,6 +1123,8 @@ fn nas_op(srv: &Srv, me: &auth::Info, a: &Value) -> Result<Value, String> {
         "suggest": drives::suggest(),
         // 0.4.4: Ort neuer Freigaben, auch der eigenen beim Benutzer (drives::share_base – eine Regel)
         "base": drives::share_base(),
+        // 1.2: verwaiste Ordner (keine Freigabe, kein Bibliotheksordner) mit Größe – Löschen oder wieder freigeben
+        "orphans": orphan_list(&keep_paths(&c)?).iter().map(|p| serde_json::json!({ "path": p, "size": orphan_size(p), "drive": drives::drive_of(p) })).collect::<Vec<_>>(),
     });
     if let Some(o) = old_dir {
         out["oldDir"] = o;
@@ -1096,6 +1136,27 @@ fn nas_op(srv: &Srv, me: &auth::Info, a: &Value) -> Result<Value, String> {
         }
     }
     Ok(out)
+}
+
+/// 1.2 benutzte Pfade: Freigaben und Bibliotheksordner (verwaist ist nur, was keins davon ist, enthält oder darin liegt)
+fn keep_paths(c: &uf_core::rusqlite::Connection) -> Result<Vec<String>, String> {
+    let e = |x: anyhow::Error| x.to_string();
+    let mut v: Vec<String> = uf_core::nas::shares(c).map_err(e)?.into_iter().map(|s| uf_core::library::norm_path(&s.path)).collect();
+    v.extend(uf_core::library::roots(c).map_err(e)?.into_iter().map(|r| uf_core::library::norm_path(&r.path)));
+    // Datenordner dieser Instanz (falls jemand ihn unter /srv gelegt hat)
+    if !samba::me().is_empty() {
+        v.push(samba::me().to_string());
+    }
+    Ok(v)
+}
+
+/// 1.2 verwaiste Ordner (nur auf dem Linux-Server; am PC beim Entwickeln gibt es kein /srv)
+fn orphan_list(keep: &[String]) -> Vec<String> {
+    if !SRV_ONLY {
+        return vec![];
+    }
+    let (roots, mounts) = drives::orphan_roots();
+    drives::orphan_dirs(&roots, &mounts, keep)
 }
 
 /// 0.4.4 alter Freigabe-Ordner (Pfad gewechselt oder Freigabe entfernt): leer -> weg (über den Helfer), sonst bleibt
@@ -1134,17 +1195,28 @@ fn unroot(srv: &Srv, c: &uf_core::rusqlite::Connection, path: &str) -> Result<()
 /// Groesse einer Freigabe (Bytes): aus dem Zwischenspeicher (hoechstens 30 min alt), sonst im Hintergrund berechnen
 /// und None (die Oberflaeche zeigt „wird berechnet …“)
 fn share_size(path: &str) -> Option<u64> {
+    dir_size(path, 1800, true)
+}
+
+/// 1.2 verwaiste Ordner: Größe für die Löschfrage – höchstens 60 s alt, nie ein alter Wert (Abnahme P2: 0 B aus
+/// der Zeit als leere Freigabe, obwohl inzwischen Dateien drin waren); None = „Größe wird berechnet“
+fn orphan_size(path: &str) -> Option<u64> {
+    dir_size(path, 60, false)
+}
+
+/// Ordnergröße im Hintergrund, zwischengespeichert für ttl Sekunden; stale = bis zur neuen Zahl die alte liefern
+fn dir_size(path: &str, ttl: u64, stale: bool) -> Option<u64> {
     use std::collections::HashMap;
     use std::time::Instant;
     static CACHE: Mutex<Option<HashMap<String, (Option<u64>, Instant)>>> = Mutex::new(None);
     let mut g = CACHE.lock();
     let m = g.get_or_insert_with(HashMap::new);
     if let Some((v, t)) = m.get(path) {
-        if t.elapsed() < Duration::from_secs(1800) {
+        if t.elapsed() < Duration::from_secs(ttl) {
             return *v;
         }
     }
-    let old = m.get(path).and_then(|x| x.0);
+    let old = if stale { m.get(path).and_then(|x| x.0) } else { None };
     m.insert(path.to_string(), (old, Instant::now()));
     let p = path.to_string();
     std::thread::spawn(move || {
@@ -1161,7 +1233,14 @@ fn share_size(path: &str) -> Option<u64> {
     old
 }
 
+/// 1.2: ohne Anmeldung erlaubt – nur die festen Dateien in ui/icons (und /favicon.ico, das Browser von selbst holen)
+const PUBLIC_ICONS: &[&str] = &["favicon.ico", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "manifest.webmanifest"];
+fn public_icon(path: &str) -> bool {
+    path == "/favicon.ico" || path.strip_prefix("/icons/").is_some_and(|f| PUBLIC_ICONS.contains(&f))
+}
+
 fn static_file(srv: &Srv, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let path = if path == "/favicon.ico" { "/icons/favicon.ico" } else { path };
     let rel = if path == "/" || path.is_empty() { "index.html" } else { path.trim_start_matches('/') };
     let rel = percent_decode(rel);
     let p = Path::new(&rel);
@@ -1179,6 +1258,7 @@ fn static_file(srv: &Srv, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         "jpg" | "jpeg" => "image/jpeg",
         "ico" => "image/x-icon",
         "json" => "application/json",
+        "webmanifest" => "application/manifest+json",
         "woff2" => "font/woff2",
         "onnx" | "bin" => "application/octet-stream",
         _ => "application/octet-stream",
@@ -1209,6 +1289,14 @@ fn events(srv: &Srv, req: Request, scope: Option<Arc<uf_core::nas::Scope>>) {
 
 #[cfg(all(test, unix))]
 mod srv_tests {
+    /// 1.2: ohne Anmeldung nur die festen Symbol-Dateien
+    #[test]
+    fn public_icons_only() {
+        use super::public_icon as p;
+        assert!(p("/favicon.ico") && p("/icons/favicon.ico") && p("/icons/manifest.webmanifest") && p("/icons/apple-touch-icon.png"));
+        assert!(!p("/") && !p("/index.html") && !p("/icons/") && !p("/icons/../index.html") && !p("/icons/x.png") && !p("/js/app.js") && !p("/icons/icon-192.png/x"));
+    }
+
     #[test]
     fn srv_paths() {
         assert!(super::srv_path_ok("/srv/Familie").is_ok());
