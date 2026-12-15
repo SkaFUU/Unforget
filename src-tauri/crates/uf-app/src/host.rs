@@ -29,8 +29,9 @@ pub trait Host: Send + Sync + 'static {
     fn taskbar(&self, _frac: Option<f64>, _waiting: bool) {}
     /// Meldung des Systems (PC); sonst nichts
     fn notify(&self, _title: &str, _body: &str) {}
-    /// weiteres Fenster mit einer fremden Adresse (Windows-App: der Server, 0.4) – ohne Zugriff auf die App
-    fn open_window(&self, _label: &str, _url: &str) -> Result<(), String> {
+    /// 1.2.2: der Server im Hauptfenster (Windows-App) – eigene Ansicht unter der Leiste oben (`top` = deren Höhe),
+    /// ohne Zugriff auf die App. None = ausblenden („Dieses Gerät“).
+    fn server_view(&self, _url: Option<&str>, _top: f64) -> Result<(), String> {
         Err("Nur in der Windows-App".into())
     }
     /// Server-Edition: Funktionen, die es nur mit eigenem Bildschirm gibt (Explorer, Standardprogramm …), sind aus
