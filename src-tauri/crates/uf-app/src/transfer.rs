@@ -330,8 +330,8 @@ pub fn end(app: &AppHandle, c: &Connection, open: u64, reason: Option<&str>, pos
     }
     let idx = indexing(app);
     let state = match reason {
-        // wartet auf etwas Bekanntes: Ladekabel, „Anhalten“, Zeitlimit von Android, WLAN
-        Some("charging" | "paused" | "bglimit" | "nowifi") => "waiting",
+        // wartet auf etwas Bekanntes: Ladekabel, „Anhalten“, Zeitlimit von Android, WLAN, Sicherungsziel (1.2.2)
+        Some("charging" | "paused" | "bglimit" | "nowifi" | "target") => "waiting",
         Some(_) => "interrupted",
         // nichts mehr offen – solange das Handy noch einliest, kommen gleich weitere
         None if idx.is_some() => "running",
