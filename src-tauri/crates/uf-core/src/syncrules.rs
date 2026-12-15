@@ -242,6 +242,27 @@ pub fn rehome(c: &Connection, device: &str) -> Result<usize> {
     Ok(n)
 }
 
+/// 1.2.1: Sicherungsordner gewechselt (alter weg, z. B. NAS-Umzug): Regeln mit festem Ziel unter dem alten Ordner
+/// zeigen danach auf dieselbe Stelle unter dem neuen („~/…“ folgt von selbst). Liefert die Zahl der Regeln.
+pub fn move_rule_targets(c: &Connection, old: &Path, new: &Path) -> Result<usize> {
+    let o = norm_path(&old.to_string_lossy());
+    let mut n = 0;
+    for (k, _, v) in rows(c, "sync_rule")? {
+        let pc = v.get("pc").and_then(Value::as_str).unwrap_or_default().replace('\\', "/");
+        if pc.starts_with("~/") || !norm_path(&pc).starts_with(&format!("{o}/")) {
+            continue;
+        }
+        let rest = pc.split('/').skip(o.split('/').count()).collect::<Vec<_>>();
+        let mut p = new.to_path_buf();
+        p.extend(rest.iter().filter(|x| !x.is_empty()));
+        let mut v2 = v.clone();
+        v2["pc"] = json!(p.to_string_lossy());
+        changes::record(c, "sync_rule", &k, Some(v2))?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// Einmal-Auftrag anlegen (up: Handy-Ordner -> PC-Ordner, down: PC-Ordner -> Handy-Ordner)
 pub fn add_job(c: &Connection, device: &str, dir: &str, src: &str, dst: &str, name: &str) -> Result<String> {
     let phone = if dir == "up" { src } else if dir == "down" { dst } else { bail!("Richtung unbekannt") };
@@ -614,6 +635,12 @@ pub fn need(c: &Connection, device: &str, owner: &str, files: &[FileInfo], first
     if !reachable(&base) {
         return Ok(vec![]);
     }
+    // 1.2.1: Ziel der Regel verloren (Ordner weg, nur die Freigabe darüber da) -> nichts anfordern
+    if let Some(uid) = owner.strip_prefix("rule:").filter(|_| is_rule) {
+        if matches!(crate::synctarget::rule(c, device, uid, &base)?, crate::synctarget::State::Lost | crate::synctarget::State::Away) {
+            return Ok(vec![]);
+        }
+    }
     let mut out = vec![];
     let mut s = c.prepare_cached("SELECT size, mtime, pc_path FROM sync_file WHERE device=? AND owner=? AND rel=?")?;
     for f in files {
@@ -679,6 +706,17 @@ pub struct FPut {
 pub fn fput(c: &Connection, device: &str, h: &FPut, bytes: &[u8]) -> Result<Option<PathBuf>> {
     use std::io::{Seek, SeekFrom, Write};
     let (base, is_rule) = up_target(c, device, &h.owner)?;
+    // 1.2.1: verlorenes Ziel nie still neu anlegen; ein neues bekommt beim ersten Stück seine Kennung
+    if let Some(uid) = h.owner.strip_prefix("rule:").filter(|_| is_rule) {
+        match crate::synctarget::rule(c, device, uid, &base)? {
+            crate::synctarget::State::Lost | crate::synctarget::State::Away => bail!("Sicherungsziel nicht gefunden – Laufwerk verbunden?"),
+            crate::synctarget::State::New => {
+                std::fs::create_dir_all(&base)?;
+                crate::synctarget::mark(c, &base);
+            }
+            crate::synctarget::State::Ok => {}
+        }
+    }
     let dst0 = safe_join(&base, &h.rel)?;
     let inbox = base.join(INBOX);
     std::fs::create_dir_all(&inbox)?;
