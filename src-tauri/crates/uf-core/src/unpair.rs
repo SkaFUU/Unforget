@@ -237,10 +237,70 @@ fn remove_empty_dirs(d: &Path) {
     let _ = std::fs::remove_dir(d);
 }
 
-/// Handy: Fotos, die vom PC geteilt kamen (Pictures/Unforget/Geteilt) – Anzahl und Groesse fuer die Abfrage
-pub fn shared_files(dir: &Path) -> (usize, u64) {
-    let l = crate::syncrules::list_files(dir);
-    (l.len(), l.iter().map(|f| f.size).sum())
+/// Handy (1.2): ein geteiltes Foto ist angekommen – merken, von welchem Gerät (Kennung, nicht Name: zwei PCs koennen
+/// gleich heissen, ein PC kann umbenannt werden)
+pub fn shared_note(c: &Connection, device: &str, hash: &str, path: &Path) -> Result<()> {
+    c.execute(
+        "INSERT INTO shared_in(path, hash, device, at) VALUES(?1, ?2, ?3, ?4)
+         ON CONFLICT(path) DO UPDATE SET hash = excluded.hash, device = excluded.device, at = excluded.at",
+        (crate::library::norm_path(&path.to_string_lossy()), hash, device, db::now_ms()),
+    )?;
+    Ok(())
+}
+
+/// Geteilte Fotos im Ordner, aufgeteilt: von diesem Gerät (paths) / ohne Zuordnung (vor 1.2 empfangen: bleiben beim
+/// Trennen liegen) / von anderen Geräten (zaehlen hier nicht)
+#[derive(Debug, Default, Serialize)]
+pub struct SharedSplit {
+    pub files: usize,
+    pub bytes: u64,
+    pub legacy: usize,
+    pub legacy_bytes: u64,
+    #[serde(skip)]
+    pub paths: Vec<String>,
+}
+
+pub fn shared_split(c: &Connection, dir: &Path, device: &str) -> Result<SharedSplit> {
+    let mut st = c.prepare("SELECT path, device FROM shared_in")?;
+    let known: std::collections::HashMap<String, String> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut out = SharedSplit::default();
+    for f in crate::syncrules::list_files(dir) {
+        let full = dir.join(&f.rel).to_string_lossy().to_string();
+        match known.get(&crate::library::norm_path(&full)) {
+            Some(d) if d == device => {
+                out.files += 1;
+                out.bytes += f.size;
+                out.paths.push(full);
+            }
+            Some(_) => {}
+            None => {
+                out.legacy += 1;
+                out.legacy_bytes += f.size;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Eintraege der Bibliothek zu genau diesen Dateien (nicht ganze Ordner)
+pub fn ids_of_files(c: &Connection, paths: &[String]) -> Result<Vec<i64>> {
+    let want: BTreeSet<String> = paths.iter().map(|p| crate::library::norm_path(p)).collect();
+    let mut s = c.prepare("SELECT f.asset_id, r.path, f.rel_path FROM file f JOIN root r ON r.id=f.root_id")?;
+    let mut ids = BTreeSet::new();
+    let mut rows = s.query([])?;
+    while let Some(r) = rows.next()? {
+        let full = format!("{}/{}", r.get::<_, String>(1)?.trim_end_matches(['/', '\\']), r.get::<_, String>(2)?);
+        if want.contains(&crate::library::norm_path(&full)) {
+            ids.insert(r.get::<_, i64>(0)?);
+        }
+    }
+    Ok(ids.into_iter().collect())
+}
+
+/// Nach dem Trennen: Zuordnungen dieses Geräts vergessen
+pub fn shared_forget(c: &Connection, device: &str) -> Result<()> {
+    c.execute("DELETE FROM shared_in WHERE device = ?1", [device])?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -371,5 +431,41 @@ mod tests {
         assert_eq!(n(&c, "SELECT COUNT(*) FROM peer"), 1, "nichts passiert");
         drop(c);
         let _ = std::fs::remove_dir_all(&t.dir);
+    }
+
+    /// 1.2: zwei PCs mit gleichem Namen teilen in denselben Ordner – Trennen betrifft nur die Fotos des einen (nach
+    /// Kennung); vor 1.2 empfangene (ohne Zuordnung) werden getrennt gezaehlt und nie mitgenommen
+    #[test]
+    fn shared_by_device_id() {
+        let dir = std::env::temp_dir().join(format!("uf-shared-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base = dir.join("Geteilt");
+        std::fs::create_dir_all(base.join("Urlaub")).unwrap();
+        for (p, b) in [("Urlaub/a.jpg", "aa"), ("Urlaub/b.jpg", "bbb"), ("Urlaub/alt.jpg", "alt1")] {
+            std::fs::write(base.join(p), b).unwrap();
+        }
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        shared_note(&c, "pcA", "ha", &base.join("Urlaub/a.jpg")).unwrap();
+        shared_note(&c, "pcB", "hb", &base.join("Urlaub/b.jpg")).unwrap();
+        let a = shared_split(&c, &base, "pcA").unwrap();
+        assert_eq!((a.files, a.bytes, a.legacy, a.legacy_bytes), (1, 2, 1, 4));
+        assert!(a.paths[0].ends_with("a.jpg"));
+        let b = shared_split(&c, &base, "pcB").unwrap();
+        assert_eq!((b.files, b.bytes), (1, 3));
+        // nur genau diese Datei, nicht der ganze Ordner
+        c.execute("INSERT INTO root(id, path, added) VALUES(1, ?, 1)", [base.to_string_lossy()]).unwrap();
+        for (id, rel) in [(1, "Urlaub/a.jpg"), (2, "Urlaub/b.jpg"), (3, "Urlaub/alt.jpg")] {
+            c.execute("INSERT INTO asset(id, hash, size, kind, taken_at, day, created, updated) VALUES(?1, ?1, 1, 'photo', 0, 1, 0, 0)", [id]).unwrap();
+            c.execute("INSERT INTO file(asset_id, root_id, rel_path, dir, size, mtime) VALUES(?, 1, ?, '', 1, 0)", params![id, rel]).unwrap();
+        }
+        assert_eq!(ids_of_files(&c, &a.paths).unwrap(), vec![1]);
+        // erneut empfangen (gleicher Pfad, anderes Gerät): Zuordnung wechselt
+        shared_note(&c, "pcB", "ha", &base.join("Urlaub/a.jpg")).unwrap();
+        assert_eq!(shared_split(&c, &base, "pcA").unwrap().files, 0);
+        shared_forget(&c, "pcB").unwrap();
+        assert_eq!(n(&c, "SELECT COUNT(*) FROM shared_in"), 0);
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
