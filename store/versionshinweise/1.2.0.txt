@@ -1,0 +1,16 @@
+<en-US>
+New in 1.2.0:
+• Print photos: one photo per page – on the PC, in the browser and on Android
+• Shared albums now reliably arrive on the phone; unpairing removes only the shared photos of that device
+• Server: previous versions of files in Windows shares (ZFS snapshots), storage bar per drive, clean up folders without a share
+• Server web page with its own app icon
+• Smaller fixes and translations
+</en-US>
+<de-DE>
+Neu in 1.2.0:
+• Fotos drucken: ein Foto je Seite – am PC, im Browser und am Handy
+• Geteilte Alben kommen zuverlässig aufs Handy; Trennen entfernt nur die geteilten Fotos dieses Geräts
+• Server: Vorgängerversionen von Dateien in Windows-Freigaben (ZFS-Snapshots), Speicherbalken je Laufwerk, Ordner ohne Freigabe aufräumen
+• Server-Webseite mit eigenem App-Symbol
+• Kleinere Fehlerbehebungen und Übersetzungen
+</de-DE>
