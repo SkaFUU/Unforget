@@ -6,11 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'web');
-const V = '1.2.0';
-const SHA = '36f4cc46bab15c7fc733afa850c2d969ccf95b190685595b175b6a7e2cf8a59e';
+const V = '1.2.1';
+const APK_V = '1.2.0'; // APK/Play nicht in jedem Release neu: eigene Version fuer den APK-Link
+const SHA = '079f30108df4b6b7f8200ac54e91b2a362c6a037ec8c2f70b00fbabbc95ce440';
 const REL = `https://github.com/SkaFUU/Unforget/releases/download/v${V}`;
 const SITE = 'https://skafuu.github.io/Unforget/';
-const DL = { win: `${REL}/Unforget-Setup-${V}.exe`, apk: `${REL}/Unforget-${V}-arm64.apk`, srv: `${REL}/unforget-server-linux-x64.tar.gz` };
+const DL = { win: `${REL}/Unforget-Setup-${V}.exe`, apk: `https://github.com/SkaFUU/Unforget/releases/download/v${APK_V}/Unforget-${APK_V}-arm64.apk`, srv: `${REL}/unforget-server-linux-x64.tar.gz` };
 const SIZE = { d: [1280, 800], s: [1280, 800], p: [648, 1440], hero: [1600, 1000] };
 // Proxmox-Script (proxmox/unforget.sh im öffentlichen Repo; die alte Adresse unter Unforget-Releases leitet GitHub weiter)
 const PX_URL = 'https://raw.githubusercontent.com/SkaFUU/Unforget/main/proxmox/unforget.sh';
@@ -56,7 +57,7 @@ const T = {
     kicker: 'Kostenlos · ohne Cloud · Android, Windows, Linux',
     h1: 'Deine Fotos und Dateien.<br><span>Ordnen. Sichern. Finden.</span>',
     lead: 'Deine Fotos, Videos und Dokumente an einem Ort – auf Handy, PC und eigenem Server. Ohne Cloud.',
-    b: { win: ['Windows', `Version ${V} · Windows 10/11`], apk: ['Android', `APK ${V} · Play Store folgt`], srv: ['Linux-Server / NAS', `Version ${V} · Debian 12`] },
+    b: { win: ['Windows', `Version ${V} · Windows 10/11`], apk: ['Android', `APK ${APK_V} · Play Store folgt`], srv: ['Linux-Server / NAS', `Version ${V} · Debian 12`] },
     hint: 'Passend zu deinem Gerät vorne – alle anderen gleich daneben.',
     heroAlt: 'Unforget am PC und am Handy: Fotos nach Monaten (Testbilder)',
     chips: ['Fotos', 'Videos', 'Bewegte Fotos', 'Dokumente', 'PDF', 'Text', 'Netzlaufwerk', 'NAS'],
@@ -110,7 +111,7 @@ const T = {
       ['Was kann das Handy allein?', 'Galerie mit bewegten Fotos, Karte, Alben und Bearbeiten; Dokumente mit Art, Betrag und Fristen und Volltextsuche; alle Dateien ansehen, ordnen und Text bearbeiten; Netzlaufwerke einbinden. Inhaltssuche und Texterkennung in Fotos gibt es am Handy als Zusatzpaket zum Herunterladen. Gesichter erkennt nur der PC oder Server.']],
     dlH: 'Herunterladen',
     dlWin: `<li><a href="${DL.win}"><b>Unforget-Setup-${V}.exe</b></a> laden (rund 315 MB) und starten. Alle Versionen: <a href="https://github.com/SkaFUU/Unforget/releases/latest">Releases</a> – dort „Setup“ nehmen, nicht „Update“.</li><li>Beim ersten Start zeigt Windows evtl. „Der Computer wurde durch Windows geschützt“ (die App ist neu): <b>Weitere Informationen → Trotzdem ausführen</b>.</li>`,
-    dlApk: `<a href="${DL.apk}"><b>Unforget-${V}-arm64.apk</b></a> (rund 66 MB, Android 7 oder neuer, 64 Bit) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben. Die APK ist mit demselben Schlüssel signiert wie die kommende Play-Version – du kannst später einfach wechseln.`,
+    dlApk: `<a href="${DL.apk}"><b>Unforget-${APK_V}-arm64.apk</b></a> (rund 66 MB, Android 7 oder neuer, 64 Bit) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben. Die APK ist mit demselben Schlüssel signiert wie die kommende Play-Version – du kannst später einfach wechseln.`,
     dlSrv: `<a href="${DL.srv}"><b>unforget-server-linux-x64.tar.gz</b></a> (Version ${V}, Debian 12, x64) – Installation: <a href="server-de.html#install">Unforget Server</a>.`,
     advanced: 'Für Fortgeschrittene: Fotos und Dokumente nach Muster umbenennen und einsortieren, Dokumente eines Zeitraums als Ordner oder ZIP exportieren, Regeln je Ordner – alles mit Vorschau und Rückgängig.',
     foot: `<a href="anleitung.html">Anleitung</a><a href="https://www.mt-automation.at/unforget/datenschutz/">Datenschutz</a><a href="https://www.mt-automation.at/unforget/nutzungsbedingungen/">Nutzungsbedingungen</a><a href="https://www.mt-automation.at/impressum.html">Impressum</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Österreich`,
@@ -123,7 +124,7 @@ const T = {
       kicker: 'Kostenlos · ohne Cloud · Debian 12 · Proxmox · Docker · NAS mit Linux',
       h1: 'Unforget Server.<br><span>Für NAS und Linux.</span>',
       lead: 'Deine Fotos, Videos und Dokumente an einem Ort – auf Handy, PC und eigenem Server. Ohne Cloud. Für die ganze Familie, mit eigenen Benutzern und Freigaben.',
-      b: { srv: ['Linux-Server', `Version ${V} · Debian 12 · x64`], apk: ['Android', `APK ${V} · Play Store folgt`], win: ['Windows', `Version ${V} · Windows 10/11`] },
+      b: { srv: ['Linux-Server', `Version ${V} · Debian 12 · x64`], apk: ['Android', `APK ${APK_V} · Play Store folgt`], win: ['Windows', `Version ${V} · Windows 10/11`] },
       heroAlt: 'Unforget Server im Browser: Fotos nach Monaten (Testbilder)',
       chips: ['Benutzer', 'Freigaben', 'Windows-Explorer', 'Browser', 'Gesichter', 'Inhaltssuche', 'Texterkennung', 'Proxmox'],
       tourH: 'Ein Server. <b>Die ganze Familie.</b>', tourI: 'Der Unforget Server übernimmt, was sonst der PC macht – und bringt Benutzer und Freigaben mit.',
@@ -204,7 +205,7 @@ const T = {
     kicker: 'Free · no cloud · Android, Windows, Linux',
     h1: 'Your photos and files.<br><span>Organize. Back up. Find.</span>',
     lead: 'Your photos, videos and documents in one place – on your phone, PC and your own server. No cloud.',
-    b: { win: ['Windows', `version ${V} · Windows 10/11`], apk: ['Android', `APK ${V} · Play Store to follow`], srv: ['Linux server / NAS', `version ${V} · Debian 12`] },
+    b: { win: ['Windows', `version ${V} · Windows 10/11`], apk: ['Android', `APK ${APK_V} · Play Store to follow`], srv: ['Linux server / NAS', `version ${V} · Debian 12`] },
     hint: 'The one for your device comes first – the others are right next to it.',
     heroAlt: 'Unforget on the PC and the phone: photos by month (test pictures)',
     chips: ['Photos', 'Videos', 'Motion photos', 'Documents', 'PDF', 'Text', 'Network drive', 'NAS'],
@@ -258,7 +259,7 @@ const T = {
       ['What can the phone do on its own?', 'Gallery with motion photos, map, albums and editing; documents with type, amount and due dates and full-text search; view, organize and edit files; add network drives. Content search and text recognition in photos are add-ons to download on the phone. Only the PC or server detects faces.']],
     dlH: 'Download',
     dlWin: `<li>Download <a href="${DL.win}"><b>Unforget-Setup-${V}.exe</b></a> (about 315 MB) and run it. All versions: <a href="https://github.com/SkaFUU/Unforget/releases/latest">releases</a> – take “Setup”, not “Update”.</li><li>On first start Windows may say “Windows protected your PC” (the app is new): <b>More info → Run anyway</b>.</li>`,
-    dlApk: `Download <a href="${DL.apk}"><b>Unforget-${V}-arm64.apk</b></a> (about 66 MB, Android 7 or newer, 64-bit) on the phone, open it and allow installing from this source. The APK is signed with the same key as the upcoming Play version – you can simply switch later.`,
+    dlApk: `Download <a href="${DL.apk}"><b>Unforget-${APK_V}-arm64.apk</b></a> (about 66 MB, Android 7 or newer, 64-bit) on the phone, open it and allow installing from this source. The APK is signed with the same key as the upcoming Play version – you can simply switch later.`,
     dlSrv: `<a href="${DL.srv}"><b>unforget-server-linux-x64.tar.gz</b></a> (version ${V}, Debian 12, x64) – install: <a href="server.html#install">Unforget Server</a>.`,
     advanced: 'For advanced users: rename and file photos and documents by pattern, export the documents of a period as a folder or ZIP, rules per folder – all with preview and undo.',
     foot: `<a href="guide.html">Guide</a><a href="https://www.mt-automation.at/unforget/privacy/">Privacy policy</a><a href="https://www.mt-automation.at/unforget/terms/">Terms of use</a><a href="https://www.mt-automation.at/impressum.html">Imprint</a><a href="mailto:support@mt-automation.at">support@mt-automation.at</a><br><a href="https://www.mt-automation.at/">MT-Automation</a>, Rauchenwarth, Austria`,
@@ -270,7 +271,7 @@ const T = {
       kicker: 'Free · no cloud · Debian 12 · Proxmox · Docker · NAS with Linux',
       h1: 'Unforget Server.<br><span>For NAS and Linux.</span>',
       lead: 'Your photos, videos and documents in one place – on your phone, PC and your own server. No cloud. For the whole family, with users and shares.',
-      b: { srv: ['Linux server', `version ${V} · Debian 12 · x64`], apk: ['Android', `APK ${V} · Play Store to follow`], win: ['Windows', `version ${V} · Windows 10/11`] },
+      b: { srv: ['Linux server', `version ${V} · Debian 12 · x64`], apk: ['Android', `APK ${APK_V} · Play Store to follow`], win: ['Windows', `version ${V} · Windows 10/11`] },
       heroAlt: 'Unforget Server in the browser: photos by month (test pictures)',
       chips: ['Users', 'Shares', 'Windows Explorer', 'Browser', 'Faces', 'Content search', 'Text recognition', 'Proxmox'],
       tourH: 'One server. <b>The whole family.</b>', tourI: 'The Unforget Server does what the PC would otherwise do – and adds users and shares.',
@@ -753,10 +754,10 @@ ${footer(L)}`;
 // ---------------------------------------------------------------- Play-Link (Schalter oben)
 if (PLAY_URL) {
   const P = {
-    de: { b: ['Google Play', 'Android 7+ · kostenlos'], alt: `Ohne Play Store: <a href="${DL.apk}">APK ${V} direkt laden</a>`, now: 'Im Google Play Store',
-      dl: `Im <a href="${PLAY_URL}"><b>Google Play Store</b></a> installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: <a href="${DL.apk}"><b>Unforget-${V}-arm64.apk</b></a> (rund 66 MB) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.` },
-    en: { b: ['Google Play', 'Android 7+ · free'], alt: `Without the Play Store: <a href="${DL.apk}">download APK ${V} directly</a>`, now: 'On Google Play',
-      dl: `Install it from <a href="${PLAY_URL}"><b>Google Play</b></a> (Android 7 or newer, 64-bit). Without the Play Store: download <a href="${DL.apk}"><b>Unforget-${V}-arm64.apk</b></a> (about 66 MB) on the phone, open it and allow installing from this source – the same app with the same signing key.` },
+    de: { b: ['Google Play', 'Android 7+ · kostenlos'], alt: `Ohne Play Store: <a href="${DL.apk}">APK ${APK_V} direkt laden</a>`, now: 'Im Google Play Store',
+      dl: `Im <a href="${PLAY_URL}"><b>Google Play Store</b></a> installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: <a href="${DL.apk}"><b>Unforget-${APK_V}-arm64.apk</b></a> (rund 66 MB) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.` },
+    en: { b: ['Google Play', 'Android 7+ · free'], alt: `Without the Play Store: <a href="${DL.apk}">download APK ${APK_V} directly</a>`, now: 'On Google Play',
+      dl: `Install it from <a href="${PLAY_URL}"><b>Google Play</b></a> (Android 7 or newer, 64-bit). Without the Play Store: download <a href="${DL.apk}"><b>Unforget-${APK_V}-arm64.apk</b></a> (about 66 MB) on the phone, open it and allow installing from this source – the same app with the same signing key.` },
   };
   for (const lang of ['de', 'en']) {
     const L = T[lang], p = P[lang];
@@ -772,11 +773,11 @@ const APK_HREF = PLAY_URL || DL.apk;
 // README (store/releases-readme*.md): Bloecke zwischen <!-- play-x --> und <!-- /play-x --> je nach Schalter
 const README = {
   de: { badge: ['', `<a href="${PLAY_URL}"><img src="https://img.shields.io/badge/Google%20Play-Unforget-3557d4" alt="Unforget bei Google Play"></a>`],
-    android: [`**Android** – [\`Unforget-${V}-arm64.apk\`](${DL.apk}) am Handy laden (Android 7 oder neuer, 64 Bit), öffnen und die Installation aus dieser Quelle erlauben. Google Play folgt, mit demselben Signaturschlüssel.`,
-      `**Android** – [Unforget im Google Play Store](${PLAY_URL}) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [\`Unforget-${V}-arm64.apk\`](${DL.apk}) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.`] },
+    android: [`**Android** – [\`Unforget-${APK_V}-arm64.apk\`](${DL.apk}) am Handy laden (Android 7 oder neuer, 64 Bit), öffnen und die Installation aus dieser Quelle erlauben. Google Play folgt, mit demselben Signaturschlüssel.`,
+      `**Android** – [Unforget im Google Play Store](${PLAY_URL}) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [\`Unforget-${APK_V}-arm64.apk\`](${DL.apk}) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.`] },
   en: { badge: ['', `<a href="${PLAY_URL}"><img src="https://img.shields.io/badge/Google%20Play-Unforget-3557d4" alt="Unforget on Google Play"></a>`],
-    android: [`**Android** – download [\`Unforget-${V}-arm64.apk\`](${DL.apk}) on the phone (Android 7 or newer, 64-bit), open it and allow installing from this source. Google Play is to follow; it uses the same signing key.`,
-      `**Android** – install [Unforget from Google Play](${PLAY_URL}) (Android 7 or newer, 64-bit). Without the Play Store: download [\`Unforget-${V}-arm64.apk\`](${DL.apk}) on the phone, open it and allow installing from this source – the same app with the same signing key.`] },
+    android: [`**Android** – download [\`Unforget-${APK_V}-arm64.apk\`](${DL.apk}) on the phone (Android 7 or newer, 64-bit), open it and allow installing from this source. Google Play is to follow; it uses the same signing key.`,
+      `**Android** – install [Unforget from Google Play](${PLAY_URL}) (Android 7 or newer, 64-bit). Without the Play Store: download [\`Unforget-${APK_V}-arm64.apk\`](${DL.apk}) on the phone, open it and allow installing from this source – the same app with the same signing key.`] },
 };
 function readme(lang) {
   const src = path.resolve(root, '..', lang === 'de' ? 'releases-readme.de.md' : 'releases-readme.md');
@@ -790,7 +791,7 @@ function readme(lang) {
   }
   // Windows-Link und Server-Paket (wget + sha256sum) stehen fest im Text – auf V/SHA ziehen, fehlt etwas: abbrechen
   const fix = [
-    [/releases\/download\/v\d+\.\d+\.\d+\//g, `releases/download/v${V}/`],
+    [/releases\/download\/v\d+\.\d+\.\d+\/(?!Unforget-\d+\.\d+\.\d+-arm64\.apk)/g, `releases/download/v${V}/`],
     [/Unforget-Setup-\d+\.\d+\.\d+\.exe/g, `Unforget-Setup-${V}.exe`],
     [/echo "[0-9a-f]{64}  unforget-server-linux-x64\.tar\.gz"/g, `echo "${SHA}  unforget-server-linux-x64.tar.gz"`],
   ];
