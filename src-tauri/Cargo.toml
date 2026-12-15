@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "unforget"
-version = "1.2.1"
+version = "1.2.2"
 description = "Unforget – local photo browser, no cloud"
 authors = ["Michael Thallmayer (MT-Automation)"]
 license = "AGPL-3.0-only"
@@ -21,7 +21,7 @@ tauri-build = { version = "2", features = [] }
 uf-core = { path = "crates/uf-core" }
 # die App ohne Huelle (Befehle, Abgleich, uf-Protokoll) – gleich im Server (0.3.0)
 uf-app = { path = "crates/uf-app" }
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
