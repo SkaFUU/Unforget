@@ -94,7 +94,27 @@ impl uf_app::Host for TauriHost {
                 v.show().map_err(e)?;
                 v
             }
-            None => win.add_child(tauri::webview::WebviewBuilder::new(SRV, tauri::WebviewUrl::External(u)), pos, size).map_err(e)?,
+            None => {
+                // 1.2.4: Die Seite erfährt nur „läuft in der Windows-App“ (zeigt dann „Netzlaufwerke einrichten …“),
+                // bekommt aber keine Rechte. Ihr Knopf geht auf eine Scheinadresse; nur die fangen wir hier ab, brechen
+                // ab und lassen die App-Ansicht ihren eigenen Dialog öffnen (Server-Adresse aus den App-Einstellungen).
+                let app = self.0.clone();
+                let b = tauri::webview::WebviewBuilder::new(SRV, tauri::WebviewUrl::External(u))
+                    .initialization_script("window.__ufWinApp = 1;")
+                    .on_navigation(move |to| {
+                        if to.host_str() != Some(MAP_HOST) {
+                            return true;
+                        }
+                        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                        if now.saturating_sub(LAST.swap(now, std::sync::atomic::Ordering::Relaxed)) >= 2000 {
+                            uf_core::uflog!("fenster", "Server-Ansicht: Netzlaufwerke einrichten");
+                            let _ = app.emit_to("main", "srv-netdrives", ());
+                        }
+                        false
+                    });
+                win.add_child(b, pos, size).map_err(e)?
+            }
         };
         // Testinstanz (UNFORGET_TEST_NOFOCUS): nichts nach vorn holen
         if std::env::var("UNFORGET_TEST_NOFOCUS").is_err() {
@@ -107,6 +127,9 @@ impl uf_app::Host for TauriHost {
 /// 1.2.2 Server im Hauptfenster: Label der Ansicht und Höhe der Leiste darüber (logische Pixel, als f64-Bits)
 #[cfg(desktop)]
 const SRV: &str = "srv";
+/// 1.2.4 Scheinadresse des Knopfs „Netzlaufwerke einrichten …“ in der Server-Ansicht (.invalid löst nie auf)
+#[cfg(desktop)]
+const MAP_HOST: &str = "unforget-app.invalid";
 #[cfg(desktop)]
 static SRV_TOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
