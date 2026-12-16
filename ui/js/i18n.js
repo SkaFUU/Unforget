@@ -2156,6 +2156,8 @@ const I18n = (() => {
     'Der alte Ordner enthält nicht nur Kopien – er bleibt.': 'The old folder does not only contain copies – it stays.',
     'Papierkorb ging nicht – der alte Ordner bleibt.': 'Could not move it to the recycle bin – the old folder stays.',
     'Keine Verbindung. Läuft der Server und stimmt die Adresse?': 'No connection. Is the server running and is the address correct?',
+    'Bereiche des Servers als Laufwerke im Explorer': 'Server areas as drives in Explorer',
+    'Mein Server laut Einstellungen dieser App: {0}': 'My server according to this app\'s settings: {0}',
   };
 
   const KEY = 'unforget.lang';
