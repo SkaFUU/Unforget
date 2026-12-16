@@ -27,12 +27,17 @@ fn english(app: &AppHandle) -> bool {
     setting(app, "lang").and_then(|v| v.as_str().map(|s| s == "en")).unwrap_or(false)
 }
 
-/// Fenster zeigen (aus dem Symbol, beim zweiten Start)
+/// Fenster zeigen (aus dem Symbol, beim zweiten Start).
+/// 1.2.3: get_window statt get_webview_window – seit 1.2.2 hat das Fenster mit der Server-Ansicht zwei Webviews,
+/// dann liefert get_webview_window None und das Fenster kam nie wieder.
 pub fn show(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+    match app.get_window("main") {
+        Some(w) => {
+            let vis = w.is_visible().unwrap_or(false);
+            let r = w.unminimize().and_then(|_| w.show()).and_then(|_| w.set_focus());
+            uf_core::uflog!("fenster", "zeigen (war sichtbar: {vis}){}", r.err().map(|e| format!(" Fehler: {e}")).unwrap_or_default());
+        }
+        None => uf_core::uflog!("fenster", "zeigen: kein Hauptfenster"),
     }
 }
 
@@ -62,11 +67,13 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     b.build(app)?;
     app.manage(Tray { status, open, quit });
     // vom Autostart: ohne Fenster beginnen
-    if std::env::args().any(|a| a == HIDDEN_ARG) {
-        if let Some(w) = app.get_webview_window("main") {
+    let hidden = std::env::args().any(|a| a == HIDDEN_ARG);
+    if hidden {
+        if let Some(w) = app.get_window("main") {
             let _ = w.hide();
         }
     }
+    uf_core::uflog!("fenster", "Start {}, Fenster {}", if hidden { "im Hintergrund (Autostart)" } else { "mit Fenster" }, if app.get_window("main").is_some() { "da" } else { "fehlt" });
     Ok(())
 }
 
