@@ -211,12 +211,21 @@ const ServerUI = (() => {
     }
   }
 
+  // 1.2.4: nur ein Dialog zugleich (Knopf in Einstellungen, Dateien oder aus der Server-Ansicht)
+  let drivesOpen = false;
   async function drives() {
-    // 1. Adresse (änderbar: z. B. feste statt DHCP-Adresse) und Anmeldung
+    if (drivesOpen) return;
+    drivesOpen = true;
+    try { await drivesRun(); } finally { drivesOpen = false; }
+  }
+  async function drivesRun() {
+    // 1. Adresse (änderbar: z. B. feste statt DHCP-Adresse) und Anmeldung. Adresse und Server-Name kommen nur aus den
+    // Einstellungen dieser App, nie von der Server-Seite (1.2.4: der Knopf dort öffnet nur diesen Dialog)
     const host = h('input', { type: 'text', value: hostOf(url()), spellcheck: false, 'aria-label': T('Adresse des Servers im Windows-Netz') });
     const user = h('input', { type: 'text', value: App.settings.serverUser || '', autocomplete: 'username' });
     const pass = h('input', { type: 'password', autocomplete: 'current-password' });
     const ok1 = await Ask.confirm(h('div', { class: 'srv-wiz' }, h('b', {}, T('Netzlaufwerke einrichten')),
+      h('p', {}, T('Mein Server laut Einstellungen dieser App: {0}', url().replace(/^\w+:\/\//, ''))),
       h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Server')), host),
       h('div', { class: 'hint' }, T('Die Laufwerke zeigen auf diese Adresse. Hat der Server eine feste Adresse, nimm diese.')),
       h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Name')), user), h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Passwort')), pass),
@@ -277,10 +286,13 @@ const ServerUI = (() => {
   function init() {
     if (!Api.desktop || Api.server) return;
     Api.listen('move-progress', onProgress);
+    // 1.2.4: Knopf „Netzlaufwerke einrichten …“ in der Server-Ansicht (lib.rs fängt die Scheinadresse ab) –
+    // kurz zu „Dieses Gerät“ (nicht gespeichert), dann der Dialog dieser App
+    Api.listen('srv-netdrives', () => { if (!winOk() || drivesOpen) return; reveal(); drives(); });
     paintSwitch();
     // 1.2.2: dort weiter, wo zuletzt (Server nicht erreichbar → Hinweis mit Wechsel)
     if (barOk() && App.settings.serverView === 'server') show('server', false);
   }
   addEventListener('DOMContentLoaded', () => setTimeout(init, 500));
-  return { render, paintSwitch, reveal };
+  return { render, paintSwitch, reveal, drives, winOk };
 })();
