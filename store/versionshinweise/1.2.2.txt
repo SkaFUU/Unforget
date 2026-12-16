@@ -1,0 +1,12 @@
+<en-US>
+New in 1.2.2:
+• If the backup destination on the PC or server is missing, the phone pauses and says so. It continues by itself as soon as the destination is back
+• After changing a backup destination: if the old folder holds only copies, Unforget offers to move it to the recycle bin. Nothing is deleted automatically
+• Smaller fixes and translations
+</en-US>
+<de-DE>
+Neu in 1.2.2:
+• Fehlt das Sicherungsziel am PC oder Server, pausiert das Handy und zeigt das an. Ist das Ziel wieder da, geht es von selbst weiter
+• Nach „Ziel ändern“: Enthält der alte Ordner nur Kopien, bietet Unforget an, ihn in den Papierkorb zu legen. Gelöscht wird nie von selbst
+• Kleinere Fehlerbehebungen und Übersetzungen
+</de-DE>
