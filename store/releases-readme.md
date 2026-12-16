@@ -37,7 +37,7 @@ Faces are recognized on the PC or server only; on the phone, content search and 
 
 ## Quick start
 
-**Windows** – download [`Unforget-Setup-1.2.2.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.2.2/Unforget-Setup-1.2.2.exe) and run it. Later updates come from within the app.
+**Windows** – download [`Unforget-Setup-1.2.3.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.2.3/Unforget-Setup-1.2.3.exe) and run it. Later updates come from within the app.
 
 <!-- play-android -->
 **Android** – install [Unforget from Google Play](https://play.google.com/store/apps/details?id=com.skafuu.unforget) (Android 7 or newer, 64-bit). Without the Play Store: download [`Unforget-1.2.2-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.2.2/Unforget-1.2.2-arm64.apk) on the phone, open it and allow installing from this source – the same app with the same signing key.
@@ -58,8 +58,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/pro
 **Linux server without the Proxmox script** (Debian 12, x64, as root):
 
 ```sh
-wget https://github.com/SkaFUU/Unforget/releases/download/v1.2.2/unforget-server-linux-x64.tar.gz
-echo "199b69b0be287783dab4e8aef3fd97e138035b751608e1746295e5cb17d20d7a  unforget-server-linux-x64.tar.gz" | sha256sum -c
+wget https://github.com/SkaFUU/Unforget/releases/download/v1.2.3/unforget-server-linux-x64.tar.gz
+echo "e01ab021ad3245ea99a52abe3db9983f7cbed5a1662879984ed55e2f8797baf4  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # server only – or: sh install.sh --nas-off (Samba helper, switch on in Manage → Shares)
 ```
