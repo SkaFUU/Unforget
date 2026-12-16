@@ -453,10 +453,10 @@ const FileMan = (() => {
     $('#fmCount').textContent = '';
     const local = places.filter(p => !p.remote && p.kind !== 'net'), remote = places.filter(p => p.remote), net = places.filter(p => p.kind === 'net');
     if (!places.length && !phone()) {
-      body.replaceChildren(h('div', { class: 'empty' }, h('p', {}, Api.server ? T('Noch keine Freigabe für dich. Der Verwalter legt Freigaben unter „Freigaben“ an.') : T('Noch kein Ordner. Unter Fotos → Alle Ordner → Ordner hinzufügen.'))));
+      body.replaceChildren(h('div', { class: 'empty' }, h('p', {}, Api.server ? T('Noch keine Freigabe für dich. Der Verwalter legt Freigaben unter „Freigaben“ an.') : T('Noch kein Ordner. Unter Fotos → Alle Ordner → Ordner hinzufügen.'))), mapRow() ? h('div', { class: 'fm-places pad' }, mapRow()) : '');
       return;
     }
-    if (!phone()) { body.replaceChildren(h('div', { class: 'fm-places pad' }, placeRows(places))); return; }
+    if (!phone()) { body.replaceChildren(h('div', { class: 'fm-places pad' }, placeRows(places), mapRow())); return; }
     const noDev = !local.some(p => p.kind === 'device');
     body.replaceChildren(h('div', { class: 'pad fm-home' }, cats() || '',
       h('h3', { class: 'fm-sub' }, T('Speichergeräte')),
@@ -474,6 +474,21 @@ const FileMan = (() => {
           h('button', { id: 'fmNetAdd', class: 'fm-place', onclick: () => netForm() }, h('span', { class: 'fm-pic' }, Util.icon('i-plus')),
             h('span', { class: 'fm-ptxt' }, h('b', {}, T('Netzlaufwerk hinzufügen …'))))),
           net.length ? '' : h('div', { class: 'hint fm-pnote' }, T('Freigabe eines anderen Geräts (SMB), z. B. NAS oder Windows-PC. Nur von Hand – gesichert wird weiter auf deinen PC oder Server.'))))));
+  }
+
+  // 1.2.4: „Netzlaufwerke einrichten …“ (Bereiche des eigenen Servers als Laufwerke im Explorer, winmap.rs) auch hier.
+  // Windows-App (Dieses Gerät): direkt der Dialog in server.js. Server-Seite in der Windows-App (Mein Server, ohne
+  // App-Rechte; __ufWinApp setzt lib.rs): Scheinadresse, die nur die App abfängt und dann ihren eigenen Dialog öffnet.
+  // Browser und Handy: kein Knopf.
+  const MAP_URL = 'https://unforget-app.invalid/netzlaufwerke';
+  function mapRow() {
+    const local = !Api.server && typeof ServerUI !== 'undefined' && ServerUI.winOk();
+    const inApp = Api.server && window.__ufWinApp === 1;
+    if (!local && !inApp) return '';
+    return h('div', { class: 'fm-prow' }, h('div', { class: 'fm-ptop' },
+      h('button', { id: 'fmWinMap', class: 'fm-place', onclick: () => local ? ServerUI.drives() : location.assign(MAP_URL) }, h('span', { class: 'fm-pic' }, Util.icon('i-disk')),
+        h('span', { class: 'fm-ptxt' }, h('b', {}, T('Netzlaufwerke einrichten …')),
+          h('span', { class: 'hint' }, T('Bereiche des Servers als Laufwerke im Explorer'))))));
   }
 
   // ---------- Netzlaufwerke: hinzufügen, ändern, entfernen ----------
