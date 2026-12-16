@@ -47,7 +47,7 @@ impl uf_app::Host for TauriHost {
         #[cfg(desktop)]
         {
             use tauri::window::{ProgressBarState, ProgressBarStatus};
-            let Some(w) = self.0.get_webview_window("main") else { return };
+            let Some(w) = self.0.get_window("main") else { return };
             let st = match frac {
                 Some(f) if f < 0.999 => ProgressBarState {
                     status: Some(if waiting { ProgressBarStatus::Paused } else { ProgressBarStatus::Normal }),
@@ -196,7 +196,7 @@ async fn update_install() -> R<()> {
 // ---------- Teilen an andere Apps ----------
 /// Fotos an andere Apps geben: Handy = Teilen-Menue von Android, PC = Teilen-Fenster von Windows
 #[tauri::command]
-async fn share_files(app: tauri::AppHandle, window: tauri::WebviewWindow, ids: Vec<i64>, title: String) -> R<()> {
+async fn share_files(app: tauri::AppHandle, window: tauri::Window, ids: Vec<i64>, title: String) -> R<()> {
     let a = ufapp(&app);
     let paths = uf_core::share::paths_of(&a.state::<AppState>().db.conn().map_err(err)?, &ids).map_err(err)?;
     if paths.is_empty() {
@@ -294,8 +294,9 @@ async fn tray_status(app: tauri::AppHandle, text: String) -> R<()> {
 #[tauri::command]
 async fn bg_apply(app: tauri::AppHandle, hide: bool) -> R<()> {
     if hide {
-        if let Some(w) = app.get_webview_window("main") {
+        if let Some(w) = app.get_window("main") {
             w.hide().map_err(err)?;
+            uf_core::uflog!("fenster", "in den Hintergrund");
         }
     } else {
         app.exit(0);
