@@ -79,7 +79,10 @@ pub fn handle(app: &AppHandle, dev: &str, op: &str, plain: &[u8]) -> anyhow::Res
             // dazu, ob die frühere Fotosicherung („Alle übrigen Foto-Ordner“) für dieses Handy an ist – das Handy zeigt
             // damit im Reiter „Sichern“ denselben Stand wie der PC (freiwilliges Feld)
             let photos_on = db::setting_get(&c, &format!("photosOn:{dev}"))?.and_then(|v| v.as_bool()) != Some(false);
-            serde_json::json!({ "done": true, "pending": pending, "photosOn": photos_on })
+            // 1.2.5: Ziel am PC/Server bestätigt (gesetzt, nicht im Datenordner)? Das Handy kann sonst „Ziel am Server noch
+            // nicht bestätigt“ zeigen (freiwilliges Feld)
+            let target = w::phone_base(&c, dev)?.is_some_and(|p| !uf_core::synctarget::in_data_dir(&c, &p));
+            serde_json::json!({ "done": true, "pending": pending, "photosOn": photos_on, "target": target })
         }
         "need" => {
             let m: NeedMsg = serde_json::from_slice(plain)?;
@@ -861,7 +864,10 @@ pub async fn folders_view(state: State<'_, AppState>, device: Option<String>) ->
             "newDirs": uf_core::phonedirs::pending(&c, &me, &media_dirs_all()).map(|u| uf_core::phonedirs::for_pc(&u)).unwrap_or(Value::Null),
         });
     }
-    let target = w::phone_base(&c, &dev).map_err(err)?.map(|t| t.to_string_lossy().to_string());
+    let base = w::phone_base(&c, &dev).map_err(err)?;
+    // 1.2.5: Ziel im Datenordner – dort wird nicht gesichert, die Oberfläche fordert ein anderes an
+    let target_in_data = base.as_deref().is_some_and(|p| uf_core::synctarget::in_data_dir(&c, p));
+    let target = base.map(|t| t.to_string_lossy().to_string());
     // vorhanden = der Ordner selbst oder ein Unterordner steht in der Liste (ohne „Alle Dateien“ meldet das Handy nur
     // Ordner mit Fotos, z. B. …/WhatsApp/Media/WhatsApp Images, nicht …/Media selbst)
     let has = |p: &str| {
@@ -914,7 +920,7 @@ pub async fn folders_view(state: State<'_, AppState>, device: Option<String>) ->
         .collect();
     let flag = |k: String| db::setting_get(&c, &k).ok().flatten().and_then(|v| v.as_bool());
     Ok(serde_json::json!({
-        "device": dev, "rules": rules, "jobs": jobs, "tree": tree, "treeAt": tree_at, "caps": caps, "target": target,
+        "device": dev, "rules": rules, "jobs": jobs, "tree": tree, "treeAt": tree_at, "caps": caps, "target": target, "targetInData": target_in_data,
         "suggestions": suggestions, "newDirs": new_dirs, "pcState": db::setting_get(&c, "syncRulesPc").ok().flatten(),
         "pending": flag(format!("setupPending:{dev}")) == Some(true),
         // am Handy selbst: frühere Fotosicherung an, wenn hier „Fotos senden“ an ist und der PC sie für dieses Handy nicht
@@ -1159,15 +1165,31 @@ pub async fn sync_default_target(app: AppHandle, state: State<'_, AppState>) -> 
             return Ok(serde_json::json!({ "current": null, "suggest": null, "own": true }));
         }
     }
-    let current = w::sync_target(&c).map_err(err)?.map(|t| t.to_string_lossy().to_string());
+    let cur = w::sync_target(&c).map_err(err)?;
+    // 1.2.5: Ziel im Datenordner (früherer Vorschlag am Server) melden – dort wird nicht mehr gesichert
+    let in_data = cur.as_deref().is_some_and(|p| uf_core::synctarget::in_data_dir(&c, p));
+    let current = cur.map(|t| t.to_string_lossy().to_string());
     let suggest = if app.host().headless() {
-        app.path().app_data_dir().map_err(err)?.join("Handys")
+        // 1.2.5: nie der Datenordner (Systemplatte) – eine beschreibbare Freigabe, die keinem anderen Konto gehört
+        let Some(s) = uf_core::nas::current() else {
+            return Ok(serde_json::json!({ "current": current, "suggest": null, "inData": in_data, "noShare": true }));
+        };
+        let pick = s
+            .mine
+            .iter()
+            .filter(|(sh, l)| *l >= uf_core::nas::WRITE && sh.personal.is_none_or(|a| a == s.account))
+            .map(|(sh, _)| PathBuf::from(&sh.path))
+            .find(|p| p.is_absolute() && !uf_core::synctarget::in_data_dir(&c, p));
+        match pick {
+            Some(p) => p.join("Handys"),
+            None => return Ok(serde_json::json!({ "current": current, "suggest": null, "inData": in_data, "noShare": true })),
+        }
     } else {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
         let pics = if home.join("Pictures").is_dir() { home.join("Pictures") } else { home };
         pics.join("Unforget").join("Handys")
     };
-    Ok(serde_json::json!({ "current": current, "suggest": suggest.to_string_lossy() }))
+    Ok(serde_json::json!({ "current": current, "suggest": suggest.to_string_lossy(), "inData": in_data }))
 }
 
 /// 1.2.1 „Sicherungsziel fehlt“: Ziele, die fehlen (Karte am PC). recheck = jedes neu prüfen („Erneut prüfen“)
