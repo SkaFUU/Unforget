@@ -362,7 +362,16 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
             if peer.owner == "other" {
                 anyhow::bail!("Nur fuer eigene Geraete");
             }
+            // 1.2.7 Protokoll: Handy als Handelnder (Konto des Besitzers, Gerätename); nur in Freigaben aufgezeichnet
+            let actor = uf_core::audit::Actor {
+                source: "app",
+                account: uf_core::nas::phone_owner(&c, &dev)?,
+                smb_user: String::new(),
+                ip: raddr.clone().unwrap_or_default(),
+                host: peer.name.clone(),
+            };
             drop(c);
+            let _a = uf_core::audit::act(Some(actor));
             crate::filenet::handle(app, &plain)?
         }
         // Sync-Explorer (0.2.0): Ordnerliste, Regeln, Auftraege – nur eigene Geraete
