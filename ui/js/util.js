@@ -365,6 +365,16 @@ const Util = (() => {
             h('div', { class: 'hint' }, App.mobile && !Api.server ? T('Neue Version aus dem Play Store bzw. von der Unforget-Seite installieren.') : T('Einstellungen › Über › Nach Updates suchen.'))]));
     });
   }
+  // 1.2.6 A3: Kasten für die Hinweise in einer Ansicht, die oft neu gezeichnet wird. Er übernimmt sofort die Hinweise
+  // des bisherigen Kastens (old, gleicher Schlüssel) und tauscht nur, wenn sich etwas geändert hat – leer und dann
+  // gefüllt sprang die Seite bei jedem Neuzeichnen für ein paar Frames
+  function versionBox(old, key, only) {
+    const vn = h('div', { class: 'ver-notes', 'data-k': key });
+    if (old && old.dataset.k === key) vn.append(...old.childNodes);
+    const html = els => [...els].map(x => x.outerHTML).join('');
+    versionNotes(only).then(n => { if (html(n) !== html(vn.children)) vn.replaceChildren(...n); });
+    return vn;
+  }
 
-  return { buzz, layer, closeTop, closeFloating, versionNotes, tipped, tipShow, tipHide, pad, dayKey, fmtDate, fmtDateTime, fmtBytes, fmtDuration, fmtCoord, escapeHtml, locale, debounce, throttle, h, icon, ibtn, btn, online, webUrl, openWeb, info, blank, note, baseName, menu, moreBtn, closeMenu, pref, dragSheet, slideTo, springBack };
+  return { buzz, layer, closeTop, closeFloating, versionNotes, versionBox, tipped, tipShow, tipHide, pad, dayKey, fmtDate, fmtDateTime, fmtBytes, fmtDuration, fmtCoord, escapeHtml, locale, debounce, throttle, h, icon, ibtn, btn, online, webUrl, openWeb, info, blank, note, baseName, menu, moreBtn, closeMenu, pref, dragSheet, slideTo, springBack };
 })();
