@@ -28,7 +28,7 @@ fn local_v4() -> Option<std::net::Ipv4Addr> {
 }
 
 /// NetBIOS-Name eines Rechners (Node-Status-Abfrage auf UDP 137), z. B. „NAS“ oder „BUERO-PC“
-pub(crate) fn nb_name(ip: std::net::Ipv4Addr) -> Option<String> {
+pub fn nb_name(ip: std::net::Ipv4Addr) -> Option<String> {
     let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     s.set_read_timeout(Some(std::time::Duration::from_millis(600))).ok()?;
     let mut q = vec![0x55, 0xAA, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x20];
