@@ -26,6 +26,8 @@ const Account = (() => {
     document.documentElement.classList.toggle('srv-admin', info.role === 'admin');
     document.documentElement.classList.toggle('srv-member', info.role !== 'admin');
     document.querySelectorAll('#nav .srv-admin, #moreSheet .srv-admin').forEach(b => { b.hidden = info.role !== 'admin'; });
+    // 1.2.7: Protokoll für jedes Konto am Server
+    document.querySelectorAll('#nav .srv-any, #moreSheet .srv-any').forEach(b => { b.hidden = false; });
     const b = document.getElementById('acctBtn');
     if (!b) return;
     b.hidden = false;
