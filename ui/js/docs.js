@@ -1122,7 +1122,7 @@ const Docs = (() => {
   }
   // 1.1 A5: Word als Seite, Excel als Tabelle (docs_office); geht das nicht, der gelesene Text wie bisher
   function officeBox(d, fallback) {
-    const box = h('div', { class: 'dv-office' }, h('p', { class: 'hint ov-empty' }, T('Wird geladen …')));
+    const box = h('div', { class: 'dv-office' }, h('p', { class: 'hint ov-empty loading' }, T('Wird geladen …')));
     const load = sheet => Api.invoke('docs_office', { id: d.id, sheet });
     load(0).then(r => {
       if (!box.isConnected && mv.root.dataset.id !== String(d.id)) return;
