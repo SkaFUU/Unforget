@@ -20,7 +20,8 @@ say() { if [ "$L" = en ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; 
 export DEBIAN_FRONTEND=noninteractive
 # Standbilder aus Videos und HEIC/AVIF (iPhone) – ohne sie läuft der Server, zeigt aber dort nur Platzhalter
 say "Zusatzprogramme (ffmpeg, HEIC) …" "Helper programs (ffmpeg, HEIC) …"
-apt-get install -y -qq ffmpeg libheif-examples >/dev/null 2>&1 || say "Hinweis: ffmpeg/libheif-examples ließen sich nicht installieren (Videos/HEIC zeigen dann Platzhalter)." "Note: ffmpeg/libheif-examples could not be installed (videos/HEIC then show placeholders)."
+# 1.2.7: frischer Container ohne Paketlisten (404) – dann einmal apt-get update und nochmals
+{ apt-get install -y -qq ffmpeg libheif-examples || { apt-get update -qq && apt-get install -y -qq ffmpeg libheif-examples; }; } >/dev/null 2>&1 || say "Hinweis: ffmpeg/libheif-examples ließen sich nicht installieren (Videos/HEIC zeigen dann Platzhalter)." "Note: ffmpeg/libheif-examples could not be installed (videos/HEIC then show placeholders)."
 
 say "Programm nach /opt/unforget …" "Program to /opt/unforget …"
 id unforget >/dev/null 2>&1 || useradd --system --home-dir /var/lib/unforget --shell /usr/sbin/nologin unforget
