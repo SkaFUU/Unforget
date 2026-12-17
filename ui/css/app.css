@@ -2357,3 +2357,12 @@ html.mobile .ov-page h1 { font-size:22px; } html.mobile .ov-page h2 { font-size:
   #printBox img { flex:none; max-width:100vw; max-height:100vh; object-fit:contain; image-orientation:from-image; }
 }
 @media print { #printBox.port .pp.land img, #printBox.land .pp.port img { max-width:100vh; max-height:100vw; transform:rotate(90deg); } }
+/* 1.2.7 Protokoll (audit.js) */
+.au-filter { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.au-filter select { min-width:0; max-width:100%; }
+.au-row { display:flex; align-items:flex-start; gap:12px; padding:12px 14px; margin:0 0 8px; }
+.au-row > svg { flex:none; margin-top:2px; }
+.au-row > button { flex:none; align-self:center; }
+.au-row .grow { min-width:0; flex:1; }
+.au-row .grow > b { display:block; }
+.au-more { margin:10px auto; display:block; }
