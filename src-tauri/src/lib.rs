@@ -157,14 +157,20 @@ fn is_test_id(id: &str) -> bool {
     id != REAL_ID
 }
 
-fn test_build(app: &tauri::AppHandle) -> bool {
+fn is_test_build(app: &tauri::AppHandle) -> bool {
     is_test_id(&app.config().identifier)
+}
+
+/// Für die Oberfläche (1.2.7 S-1): im Testbuild nicht nach Updates fragen
+#[tauri::command]
+fn test_build(app: tauri::AppHandle) -> bool {
+    is_test_build(&app)
 }
 
 /// Alle Befehle der Oberflaeche (ausser den Tauri-eigenen unten)
 #[tauri::command]
 async fn uf(app: tauri::AppHandle, cmd: String, args: Option<Value>) -> R<Value> {
-    if TEST_BLOCKED.contains(&cmd.as_str()) && test_build(&app) {
+    if TEST_BLOCKED.contains(&cmd.as_str()) && is_test_build(&app) {
         return Err("Testbuild: keine Netzlaufwerke".into());
     }
     let a = ufapp(&app);
@@ -199,7 +205,7 @@ struct UpdateInfo {
 #[cfg(desktop)]
 #[tauri::command]
 async fn update_check(app: tauri::AppHandle) -> R<Option<UpdateInfo>> {
-    if test_build(&app) {
+    if is_test_build(&app) {
         return Ok(None);
     }
     let u = updater(&app)?.check().await.map_err(|e| format!("Update-Prüfung fehlgeschlagen: {e}"))?;
@@ -210,7 +216,7 @@ async fn update_check(app: tauri::AppHandle) -> R<Option<UpdateInfo>> {
 #[cfg(desktop)]
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> R<()> {
-    if test_build(&app) {
+    if is_test_build(&app) {
         return Err("Testbuild: kein Update".into());
     }
     let Some(u) = updater(&app)?.check().await.map_err(err)? else { return Err("Kein Update gefunden.".into()) };
@@ -354,7 +360,7 @@ async fn bg_apply(app: tauri::AppHandle, hide: bool) -> R<()> {
 #[tauri::command]
 async fn autostart_get(app: tauri::AppHandle) -> R<bool> {
     // Testbuild: der Eintrag gehört der echten App
-    if test_build(&app) {
+    if is_test_build(&app) {
         return Ok(false);
     }
     #[cfg(desktop)]
@@ -365,7 +371,7 @@ async fn autostart_get(app: tauri::AppHandle) -> R<bool> {
 
 #[tauri::command]
 async fn autostart_set(app: tauri::AppHandle, on: bool) -> R<()> {
-    if test_build(&app) {
+    if is_test_build(&app) {
         return Err("Testbuild: kein Autostart".into());
     }
     #[cfg(desktop)]
@@ -456,7 +462,7 @@ pub fn run() {
             }
             let _ = (window, event);
         })
-        .invoke_handler(tauri::generate_handler![uf, update_check, update_install, share_files, tray_status, bg_apply, autostart_get, autostart_set])
+        .invoke_handler(tauri::generate_handler![uf, test_build, update_check, update_install, share_files, tray_status, bg_apply, autostart_get, autostart_set])
         .run(tauri::generate_context!())
         .expect("Unforget konnte nicht starten");
 }
