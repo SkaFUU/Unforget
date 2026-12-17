@@ -109,7 +109,26 @@ pub fn handle(app: &AppHandle, dev: &str, op: &str, plain: &[u8]) -> anyhow::Res
         "fput" => {
             let (h, bytes): (FPut, &[u8]) = unpack(plain)?;
             let t = Instant::now();
-            let done = r::fput(&c, dev, &h, bytes)?;
+            // 1.2.7 H-1: Schreibfehler bei einer Regel auch am PC an der Regel zeigen (die Regel meldet das Handy nicht)
+            let rule = h.owner.starts_with("rule:");
+            let done = match r::fput(&c, dev, &h, bytes) {
+                Ok(x) => x,
+                Err(e) => {
+                    if rule {
+                        let mut p = r::progress(&c, dev, &h.owner)?.unwrap_or_default();
+                        p.error = Some(e.to_string());
+                        r::set_progress(&c, dev, &h.owner, &p)?;
+                        changed(app, false);
+                    }
+                    return Err(e);
+                }
+            };
+            if rule && done.is_some() {
+                if let Some(mut p) = r::progress(&c, dev, &h.owner)?.filter(|p| p.error.is_some()) {
+                    p.error = None;
+                    r::set_progress(&c, dev, &h.owner, &p)?;
+                }
+            }
             pc_meter(dev, t.elapsed(), bytes.len() as u64, done.is_some());
             if let Some(p) = &done {
                 arrived(app, &c, p);
@@ -429,6 +448,10 @@ pub fn phone_step(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &
             if res.is_ok() {
                 clear_error(c, me, &owner)?;
             }
+            // 1.2.7 H-1: offene Dateien der Regel auch am Handy merken (sonst zeigt es „gesichert“, obwohl etwas fehlt)
+            if let Ok(x) = &res {
+                set_pending(c, me, &owner, x.as_ref().map(|p| p.count).unwrap_or(0))?;
+            }
             match res {
                 Ok(Some(p)) => plans.push(p),
                 Ok(None) => {}
@@ -466,11 +489,22 @@ pub fn phone_step(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &
         crate::transfer::plan(app, c, now, tx_post);
         for p in plans.iter().filter(|p| plugged || !p.is_rule) {
             match send_need(app, c, me, key, host, p, tx_post) {
-                Ok((n, b)) => {
+                Ok((n, b, failed)) => {
                     sent += n;
                     bytes_sent += b;
-                    if !p.is_rule {
-                        job_done(c, me, &p.owner)?;
+                    if p.is_rule {
+                        set_pending(c, me, &p.owner, p.count.saturating_sub(n))?;
+                    }
+                    match (failed, p.is_rule) {
+                        (None, false) => job_done(c, me, &p.owner)?,
+                        (None, true) => {}
+                        // 1.2.7 H-1: Schreibfehler am PC (z. B. kein Schreibrecht) als Fehler melden, nicht als „fertig“
+                        (Some(m), false) => job_failed(c, me, &p.owner, &anyhow::anyhow!(m), false)?,
+                        (Some(m), true) => {
+                            let mut pr = r::progress(c, me, &p.owner)?.unwrap_or_default();
+                            pr.error = Some(m);
+                            r::set_progress(c, me, &p.owner, &pr)?;
+                        }
                     }
                 }
                 Err(e) if p.is_rule && !conn_lost(&e) => {
@@ -515,6 +549,16 @@ pub fn phone_step(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &
 fn clear_error(c: &Connection, me: &str, owner: &str) -> anyhow::Result<()> {
     if let Some(mut p) = r::progress(c, me, owner)?.filter(|p| p.error.is_some()) {
         p.error = None;
+        r::set_progress(c, me, owner, &p)?;
+    }
+    Ok(())
+}
+
+/// 1.2.7 H-1: offene Dateien einer Regel am Handy (nur schreiben, wenn sich die Zahl ändert)
+fn set_pending(c: &Connection, me: &str, owner: &str, n: usize) -> anyhow::Result<()> {
+    let mut p = r::progress(c, me, owner)?.unwrap_or_default();
+    if p.pending != Some(n as i64) {
+        p.pending = Some(n as i64);
         r::set_progress(c, me, owner, &p)?;
     }
     Ok(())
@@ -584,6 +628,13 @@ fn need_dir(c: &Connection, me: &str, key: &[u8], host: &str, owner: &str, dir: 
         r::list_files(base)
     };
     if is_rule {
+        // 1.2.7: so viele Dateien sieht die Regel wirklich (ohne „Alle Dateien“ kann das weniger sein, als der MediaStore
+        // zählt) – die Zeile am Handy vergleicht damit, statt „gesichert“ zu behaupten
+        let mut p = r::progress(c, me, owner)?.unwrap_or_default();
+        if p.files != Some(files.len() as i64) {
+            p.files = Some(files.len() as i64);
+            r::set_progress(c, me, owner, &p)?;
+        }
         // eingelesene Fotos: Inhalts-Hash mitschicken (was der PC schon hat, kommt nicht doppelt)
         let qh = r::library_hashes(c, dir)?;
         for f in &mut files {
@@ -613,7 +664,7 @@ fn need_dir(c: &Connection, me: &str, key: &[u8], host: &str, owner: &str, dir: 
 const PARALLEL: usize = 3;
 
 /// Die fehlenden Dateien einer Regel/Übertragung senden; jede Datei zählt im gemeinsamen Stand
-fn send_need(app: &AppHandle, _c: &Connection, me: &str, key: &[u8], host: &str, p: &DirPlan, tx_post: (&str, &str, &[u8])) -> anyhow::Result<(usize, u64)> {
+fn send_need(app: &AppHandle, _c: &Connection, me: &str, key: &[u8], host: &str, p: &DirPlan, tx_post: (&str, &str, &[u8])) -> anyhow::Result<(usize, u64, Option<String>)> {
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     let by: std::collections::HashMap<&str, &FileInfo> = p.files.iter().map(|f| (f.rel.as_str(), f)).collect();
     let total = p.need.len();
@@ -623,6 +674,8 @@ fn send_need(app: &AppHandle, _c: &Connection, me: &str, key: &[u8], host: &str,
     // Verbindung weg: alle Fäden hören auf, der Abgleich endet mit diesem Grund (später weiter)
     let lost: Mutex<Option<String>> = parking_lot::const_mutex(None);
     let db_err: Mutex<Option<anyhow::Error>> = parking_lot::const_mutex(None);
+    // vom PC abgelehnte bzw. nicht lesbare Dateien: Anzahl und erster Grund
+    let rejected: Mutex<(usize, Option<String>)> = parking_lot::const_mutex((0, None));
     // Fortschritt einer Übertragung („einmal“): lesen-ändern-schreiben nicht gleichzeitig
     let prog = parking_lot::const_mutex(());
     let workers = if total >= 4 { PARALLEL } else { 1 };
@@ -682,7 +735,13 @@ fn send_need(app: &AppHandle, _c: &Connection, me: &str, key: &[u8], host: &str,
                                 return Ok(());
                             }
                             // abgelehnt oder nicht lesbar: auslassen (ohne Namen ins Protokoll)
-                            Err(w::PostErr::Rejected(m)) => uf_core::uflog!("abgleich", "Datei ausgelassen: {m}"),
+                            // 1.2.7 H-1: merken – sonst endet der Auftrag als „fertig“ und das Handy meldet „alles gesichert“
+                            Err(w::PostErr::Rejected(m)) => {
+                                uf_core::uflog!("abgleich", "Datei ausgelassen: {m}");
+                                let mut rj = rejected.lock();
+                                rj.0 += 1;
+                                rj.1.get_or_insert(m);
+                            }
                         }
                     }
                 };
@@ -700,7 +759,10 @@ fn send_need(app: &AppHandle, _c: &Connection, me: &str, key: &[u8], host: &str,
         return Err(e);
     }
     let _ = app.emit("sync-files", (total, total));
-    Ok((n.into_inner(), bytes.into_inner()))
+    let (k, m) = rejected.into_inner();
+    // die Oberfläche setzt „Nicht übertragen:“ bzw. „Fehler:“ davor
+    let failed = m.map(|m| if k > 1 { format!("{m} ({k} Dateien)") } else { m });
+    Ok((n.into_inner(), bytes.into_inner(), failed))
 }
 
 #[allow(clippy::too_many_arguments)]
