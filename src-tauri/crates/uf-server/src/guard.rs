@@ -142,6 +142,10 @@ const MEMBER: &[(&str, A)] = &[
     ("phone_ask_access", A::Phone("device")),
     ("pc_dirs", A::No),
     ("sync_default_target", A::No),
+    // 1.2.6: Ordnerwähler (nur beschreibbare Freigaben des Kontos, files.rs) und eigenes Ziel des eigenen Handys
+    // (target_move lässt Mitgliedern nur kind „phone“, Pfad mit Schreibrecht)
+    ("dirs_list", A::No),
+    ("target_move", A::Phone("device")),
 ];
 
 fn nums(args: &Value, key: &str) -> Vec<i64> {
@@ -162,6 +166,10 @@ pub fn check(c: &Connection, s: &Scope, cmd: &str, args: &Value) -> Result<(), S
     let Some(rule) = rule else {
         return if s.admin { Ok(()) } else { Err("Das darf nur ein Verwalter.".into()) };
     };
+    // 1.2.6: Mitglieder ändern nur das Ziel ihres Handys – andere Ziele sind Sache des Verwalters (nicht „dein Handy“)
+    if cmd == "target_move" && !s.admin && args.get("kind").and_then(Value::as_str) != Some("phone") {
+        return Err("Das darf nur ein Verwalter.".into());
+    }
     let deny = || Err::<(), String>("Kein Zugriff auf dieses Foto oder Dokument.".into());
     let e = |x: anyhow::Error| x.to_string();
     match rule {
