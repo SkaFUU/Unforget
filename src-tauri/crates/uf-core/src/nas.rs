@@ -120,6 +120,12 @@ pub fn save_share(c: &Connection, id: Option<i64>, name: &str, path: &str, show:
     if same.is_some() {
         bail!("Für diesen Ordner gibt es schon eine Freigabe.");
     }
+    // 1.2.6: höchstens eine eigene Freigabe je Konto
+    if let Some(a) = personal {
+        if let Some(o) = personal_share(c, a)?.filter(|o| Some(o.id) != id) {
+            bail!("Dieses Konto hat schon eine eigene Freigabe: {}", o.name);
+        }
+    }
     let id = match id {
         Some(id) => {
             let n = c.execute(
@@ -213,6 +219,26 @@ pub fn phones_of(c: &Connection, account: i64) -> Result<Vec<String>> {
     let mut s = c.prepare("SELECT device FROM nas_phone WHERE account=? ORDER BY device")?;
     let v = s.query_map([account], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(v)
+}
+
+/// 1.2.6: Die eigene Freigabe eines Kontos wird markiert oder aufgehoben. Handys des Kontos mit bestätigtem Ziel
+/// (Einrichtung abgeschlossen, Ziel nicht im Datenordner) behalten es: phoneBase:<Gerät>. Neue Handys und der
+/// Vorschlag nehmen danach die eigene Freigabe. `new_base` = Ziel nach der Änderung (gleich -> nichts festhalten).
+pub fn pin_phone_bases(c: &Connection, account: i64, new_base: Option<&std::path::Path>) -> Result<usize> {
+    let mut n = 0;
+    for d in phones_of(c, account)? {
+        let get = |k: String| db::setting_get(c, &k).ok().flatten();
+        if get(format!("setupPending:{d}")).and_then(|v| v.as_bool()) == Some(true) || get(format!("phoneBase:{d}")).is_some() {
+            continue;
+        }
+        let Some(b) = crate::syncwire::base_of(c, &d)? else { continue };
+        if crate::synctarget::in_data_dir(c, &b) || new_base.is_some_and(|nb| norm_path(&nb.to_string_lossy()) == norm_path(&b.to_string_lossy())) {
+            continue;
+        }
+        db::setting_set(c, &format!("phoneBase:{d}"), &serde_json::json!(b.to_string_lossy()))?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Eigene Freigabe des Kontos (Ziel seiner Handys)
@@ -435,6 +461,18 @@ pub fn set_accounts(f: Box<AccountFn>) {
     let _ = ACCOUNTS.set(f);
 }
 
+/// 1.2.6: Namen eines Kontos (Anmeldename, Explorer-Name) – für „Freigabe heißt wie das Konto“ beim Zielvorschlag
+type NamesFn = dyn Fn(i64) -> Vec<String> + Send + Sync;
+static NAMES: std::sync::OnceLock<Box<NamesFn>> = std::sync::OnceLock::new();
+
+pub fn set_account_names(f: Box<NamesFn>) {
+    let _ = NAMES.set(f);
+}
+
+pub fn account_names(account: i64) -> Vec<String> {
+    NAMES.get().map(|f| f(account)).unwrap_or_default()
+}
+
 /// Sichtbereich fuer Anfragen eines Handys: das Handy gehoert einem Konto (0.4, Server) -> dessen Rechte; ohne Besitzer
 /// bzw. am PC (keine Konten) -> None wie bisher. Gesperrtes oder geloeschtes Konto: Fehler (das Handy darf nichts).
 pub fn phone_scope(c: &Connection, device: &str) -> Result<Option<Arc<Scope>>> {
@@ -586,6 +624,40 @@ mod tests {
         assert!(fav_list(&c, ben).unwrap().is_empty());
         delete_share(&c, sx).unwrap();
         assert!(share(&c, sx).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1.2.6 E: Freigabe nachträglich als eigene markieren – bestätigtes Ziel bleibt, neue Handys nehmen die Freigabe;
+    /// höchstens eine eigene Freigabe je Konto; Umzug des Sicherungsordners nimmt festgehaltene Ziele mit
+    #[test]
+    fn personal_later_keeps_confirmed_target() {
+        let dir = std::env::temp_dir().join(format!("uf-nas-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        let p = |x: &str| dir.join(x);
+        let s = |x: &str| p(x).to_string_lossy().to_string();
+        db::setting_set(&c, "syncTarget", &json!(s("HandySync"))).unwrap();
+        let sm = save_share(&c, None, "Michael", &s("Michael"), true, true, true, None).unwrap();
+        let so = save_share(&c, None, "Andere", &s("Andere"), true, true, true, None).unwrap();
+        set_phone_owner(&c, "ph-alt", 1).unwrap();
+        set_phone_owner(&c, "ph-neu", 1).unwrap();
+        db::setting_set(&c, "setupPending:ph-neu", &json!(true)).unwrap();
+        let base = |d: &str| crate::syncwire::base_of(&c, d).unwrap().unwrap();
+        assert_eq!(base("ph-alt"), p("HandySync"));
+        // markieren (wie der Server: erst festhalten, dann speichern)
+        assert_eq!(pin_phone_bases(&c, 1, Some(&p("Michael"))).unwrap(), 1, "nur das bestätigte Handy");
+        save_share(&c, Some(sm), "Michael", &s("Michael"), true, true, true, Some(1)).unwrap();
+        assert_eq!(base("ph-alt"), p("HandySync"), "bestätigtes Ziel wechselt nicht still");
+        assert_eq!(base("ph-neu"), p("Michael"), "neues Handy: eigene Freigabe");
+        let e = save_share(&c, Some(so), "Andere", &s("Andere"), true, true, true, Some(1)).unwrap_err().to_string();
+        assert!(e.contains("schon eine eigene Freigabe"), "{e}");
+        // Sicherungsordner zieht um: festgehaltenes Ziel zieht mit
+        crate::synctarget::move_to(&c, None, &p("HandySync2"), true).unwrap();
+        assert_eq!(base("ph-alt"), p("HandySync2"));
+        // nochmal festhalten ändert nichts (schon festgehalten)
+        assert_eq!(pin_phone_bases(&c, 1, None).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
