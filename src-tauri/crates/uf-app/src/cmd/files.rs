@@ -19,13 +19,56 @@ pub struct Dirs {
     dirs: Vec<String>,
     /// Bilder/Videos/Dokumente direkt in diesem Ordner (grob, fuer die Anzeige)
     files: usize,
+    /// 1.2.6 Server: volle Pfade zu dirs (Freigabeliste) und Anzeige „Freigabe › Unterordner“ statt Pfad
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paths: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    show: Option<String>,
 }
 
-/// Unterordner (ohne versteckte); leerer Pfad = interner Speicher des Handys
+/// 1.2.6 Server: Anzeige eines Pfads in einer Freigabe als „Freigabe › Unterordner …“
+pub(crate) fn share_show(share: &uf_core::fileman::Place, real: &std::path::Path) -> String {
+    let base = share_base(share);
+    let rest = real.strip_prefix(&base).map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    std::iter::once(share.name.clone()).chain(rest).collect::<Vec<_>>().join(" › ")
+}
+
+/// Freigabe-Ordner aufgelöst, ohne \\?\ (wie der Pfad aus dirs_list)
+fn share_base(share: &uf_core::fileman::Place) -> std::path::PathBuf {
+    std::fs::canonicalize(&share.path).map(|b| std::path::PathBuf::from(uf_core::fileman::plain(&b))).unwrap_or_else(|_| std::path::PathBuf::from(&share.path))
+}
+
+/// Unterordner (ohne versteckte); leerer Pfad = interner Speicher des Handys.
+/// 1.2.6 Server (angemeldet): nur in beschreibbaren Freigaben, leerer Pfad = Liste dieser Freigaben
 #[uf_cmd::command]
-pub async fn dirs_list(path: String) -> R<Dirs> {
+pub async fn dirs_list(state: State<'_, AppState>, path: String, device: Option<String>) -> R<Dirs> {
+    if uf_core::nas::current().is_some() {
+        // 1.2.6: Ziel eines Handys wählen – die beschreibbaren Freigaben des Eigentümers (Verwalter für ein Mitglied)
+        let _g = match device.as_deref().filter(|d| !d.is_empty()) {
+            Some(dev) => Some(uf_core::nas::enter(crate::syncfolders::phone_write_scope(&state.db.conn().map_err(err)?, dev)?)),
+            None => None,
+        };
+        if path.trim().is_empty() {
+            let sh = uf_core::fileman::write_shares();
+            return Ok(Dirs { path: String::new(), parent: None, dirs: sh.iter().map(|s| s.name.clone()).collect(), files: 0, paths: Some(sh.into_iter().map(|s| s.path).collect()), show: Some(String::new()) });
+        }
+        let (real, share) = uf_core::fileman::allow_share_write(&path).map_err(err)?.ok_or("Kein Zugriff.")?;
+        // ohne \\?\ – der gewählte Pfad wird als Ziel gespeichert und mit den Freigaben verglichen
+        let real = std::path::PathBuf::from(uf_core::fileman::plain(&real));
+        let mut d = list_dirs(&real, None)?;
+        let base = share_base(&share);
+        // „Zurück“ endet an der Freigabe – darüber kommt die Freigabeliste
+        d.parent = Some(if real == base { String::new() } else { real.parent().map(|x| x.display().to_string()).unwrap_or_default() });
+        d.show = Some(share_show(&share, &real));
+        return Ok(d);
+    }
     let root = if cfg!(mobile) { "/storage/emulated/0" } else { "/" };
     let p = if path.trim().is_empty() { std::path::PathBuf::from(root) } else { std::path::PathBuf::from(&path) };
+    list_dirs(&p, Some(root))
+}
+
+fn list_dirs(p: &std::path::Path, root: Option<&str>) -> R<Dirs> {
+    let p = p.to_path_buf();
     let mut dirs = vec![];
     let mut files = 0;
     for e in std::fs::read_dir(&p).map_err(err)?.flatten() {
@@ -40,8 +83,8 @@ pub async fn dirs_list(path: String) -> R<Dirs> {
         }
     }
     dirs.sort_by_key(|d| d.to_lowercase());
-    let parent = if p == std::path::Path::new(root) { None } else { p.parent().map(|x| x.display().to_string()) };
-    Ok(Dirs { path: p.display().to_string(), parent, dirs, files })
+    let parent = if root.is_some_and(|r| p == std::path::Path::new(r)) { None } else { p.parent().map(|x| x.display().to_string()) };
+    Ok(Dirs { path: p.display().to_string(), parent, dirs, files, paths: None, show: None })
 }
 
 /// Android: hat Unforget „Zugriff auf alle Dateien“? (PC: immer ja)
