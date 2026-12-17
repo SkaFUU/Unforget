@@ -108,7 +108,7 @@ const Albums = (() => {
     document.getElementById('v-albums').classList.toggle('alb-open', !!open);
     if (open) return renderAlbum();
     const sec = document.getElementById('v-albums');
-    if (!data) { box.replaceChildren(h('div', { class: 'hint pad' }, T('Lade …'))); return; }
+    if (!data) { box.replaceChildren(h('div', { class: 'hint pad loading' }, T('Lade …'))); return; }
     const filter = pref.get('albFilter', 'all');
     const counts = {};
     for (const a of data.albums) counts[a.kind] = (counts[a.kind] || 0) + 1;
@@ -176,16 +176,24 @@ const Albums = (() => {
   }
 
   // ---------- Ein Album ----------
+  // 1.2.6 A3: dasselbe Album erneut (nach Umbenennen, Entfernen, Rückkehr): erst laden, dann tauschen – die Fotos
+  // bleiben stehen, die Scrollstelle auch (vorher „Lade …“ und Sprung nach oben)
+  // Ein anderes Album: die Übersicht bleibt stehen, bis die Fotos da sind; erst nach 300 ms die Albumseite ohne Fotos
+  let want = null;
   async function openAlbum(id) {
-    open = { id, photos: null };
-    renderAlbum();
+    const same = open?.id === id && !!open.photos;
+    want = id;
+    const late = same ? 0 : setTimeout(() => { if (want === id && open?.id !== id) { open = { id, photos: null }; renderAlbum(); } }, 300);
     const p = await Api.invoke('album_photos', { id }).catch(e => { Ask.alert(String(e)); return null; });
-    if (open?.id !== id) return;
-    if (!p) { open = null; render(); return; }
+    clearTimeout(late);
+    if (want !== id) return;
+    if (!p) { if (open?.id === id && !open.photos) { open = null; render(); } return; }
+    if (open?.id !== id) open = { id, photos: null };
     open.photos = p;
     renderAlbum();
+    if (open) open.keep = true;
   }
-  function closeAlbum() { open = null; render(); }
+  function closeAlbum() { want = null; open = null; render(); }
   // Handy: Zurück – erst die Auswahl, dann das Album schliessen (true = erledigt)
   function back() {
     if (App.view !== 'albums' || !open) return false;
@@ -261,7 +269,7 @@ const Albums = (() => {
       h('span', {}, T('In meiner Zeitleiste zeigen')),
       h('span', { class: 'hint' }, T('Alle Fotos dieses Geräts erscheinen dann auch in Fotos, Suche und Karte. Sonst nur die, die du „Zu meinen Fotos“ nimmst.')));
     const g = p ? grid(p.tl, null, sel ? (i, id) => { sel.has(id) ? sel.delete(id) : sel.add(id); renderDevice(a); } : null)
-      : h('div', { class: 'hint pad' }, T('Lade …'));
+      : h('div', { class: 'hint pad loading' }, T('Lade …'));
     if (p) [...g.querySelectorAll('.tile')].forEach((t, i) => {
       const id = p.tl.ids[i];
       if (adopted.has(id)) t.append(h('span', Util.tipped({ class: 'alb-mine' }, T('In meinen Fotos')), Util.icon('i-check')));
@@ -337,13 +345,14 @@ const Albums = (() => {
     const exclude = async (id, back) => { await Api.invoke('album_exclude', { id: a.id, ids: [id], back }).catch(err => Ask.alert(String(err))); changed(); };
     const removeMenu = (e, id) => popup(e.clientX, e.clientY, [[T('Aus dem Album entfernen'), () => exclude(id, false)]]);
     const backMenu = (e, id) => popup(e.clientX, e.clientY, [[T('Zurückholen'), () => exclude(id, true)]]);
+    const st = box.scrollTop;
     box.replaceChildren(...[head, why,
-      p ? grid(p.tl, received ? null : startSel, null, null) : h('div', { class: 'hint pad' }, T('Lade …')),
+      p ? grid(p.tl, received ? null : startSel, null, null) : h('div', { class: 'hint pad loading' }, T('Lade …')),
       p?.excluded.ids.length ? [h('h3', {}, T('Entfernt ({0})', p.excluded.ids.length)), grid(p.excluded, backMenu, null, { ic: 'i-undo', name: T('Zurückholen'), fn: id => exclude(id, true) })] : null,
       h('div', { class: 'hint alb-tip' }, received ? T('Geteiltes Album: Du kannst Fotos hinzufügen (Bildansicht → Info → „Zu Album hinzufügen“). Entfernen und löschen kann nur {0}.', a.from)
         : manual ? T('Fotos hinzufügen: in der Bildansicht unter Info → „Zu Album hinzufügen“ oder in „Fotos“ über die Auswahl.') : T('Fotos aus dem Album nehmen: „Auswählen“ (oder lange drücken); unter „Entfernt“ holst du sie zurück.')),
     ].flat().filter(Boolean));
-    box.scrollTop = 0;
+    box.scrollTop = open.keep ? st : 0;
   }
 
   // ---------- Bildansicht: Foto zu einem eigenen Album ----------
@@ -361,13 +370,13 @@ const Albums = (() => {
         if (inAlb.has(a.id)) await Api.invoke('album_exclude', { id: a.id, ids, back: false });
         else await Api.invoke('album_add', { id: a.id, ids });
       } catch (e) { return Ask.alert(T(String(e))); }
-      data = null; onDone?.(a.title);
+      onDone?.(a.title);
     }]);
     items.push(['+ ' + T('Neues Album …'), async () => {
       const n = ((await Ask.prompt(T('Name des Albums:'))) || '').trim();
       if (!n) return;
       await Api.invoke('album_create', { title: n, ids }).catch(e => Ask.alert(String(e)));
-      data = null; onDone?.(n);
+      onDone?.(n);
     }]);
     popup(x, y, items);
   }
@@ -390,12 +399,12 @@ const Albums = (() => {
   // Regeln als Fenster; danach neu rechnen lassen
   async function rules() {
     await Ask.alert(h('div', { class: 'alb-rules' }, h('h2', {}, T('Wie Alben entstehen')), ...SettingsView.albumRules().flat().filter(Boolean)), { kind: 'wide', ok: T('Fertig') });
-    data = null;
     reload();
   }
   // offenes Album beim Zurückkehren neu holen: anderswo hinzugefügte Fotos fehlten sonst („0 Fotos“ trotz 3)
   const show = async () => { if (data) render(); await reload(); if (open && App.view === 'albums') openAlbum(open.id); };
-  const changedLib = () => { if (App.view === 'albums') changed(); else data = null; };
+  // 1.2.6 A3: versteckt bleibt der alte Stand stehen – show() zeichnet ihn sofort und tauscht nach reload
+  const changedLib = () => { if (App.view === 'albums') changed(); };
   // nur zum Testen (UNFORGET_VIEW=albums:open): neuestes Album oeffnen
   const openFirst = async () => { if (!data) await reload(); const a = data?.albums.filter(x => x.kind !== 'none').sort((x, y) => y.start - x.start)[0]; if (a) openAlbum(a.id); };
   return { init, show, changed: changedLib, render, addMenu, openFirst, back, albumsOf: id => Api.invoke('asset_albums', { id }) };
