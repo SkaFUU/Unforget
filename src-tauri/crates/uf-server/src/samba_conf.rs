@@ -11,7 +11,7 @@ pub const SERVICE_USER: &str = "unforget";
 /// Instanz (z. B. eine Pruefinstanz) hinein, verschwinden die Freigaben der ersten (Test-Container, 2026-11-30).
 pub const OWNER: &str = "/etc/samba/unforget.owner";
 /// Befehle, die Samba aendern (nur der Besitzer); status und mkdir darf jede Instanz
-pub const CHANGING: &[&str] = &["apply", "user-set", "user-enable", "user-disable", "user-delete", "samba-on", "samba-off"];
+pub const CHANGING: &[&str] = &["apply", "user-set", "user-enable", "user-disable", "user-delete", "samba-on", "samba-off", "audit-full"];
 /// 0.4.1 Samba-Schalter: diese Dienste schaltet der Helfer gemeinsam ein bzw. aus (nur die vorhandenen)
 pub const SAMBA_UNITS: &[&str] = &["smbd", "nmbd", "wsdd", "wsdd2"];
 
@@ -130,10 +130,12 @@ pub fn render(plan: &Plan) -> Result<String, String> {
         // Freigabe darf ein Unterordner sein. localtime = no, obwohl sanoid Ortszeit in den Namen schreibt: mit yes listet
         // Samba 4.17 die Snapshots, findet beim Öffnen aber den Namen zur @GMT-Zeit nicht (shadow_copy2_update_snaplist
         // failed, Abnahme P9, im Testcontainer nachgestellt). Folge: Windows zeigt die Zeit um den Zeitzonen-Abstand verschoben.
-        let vfs: Vec<&str> = [(s.snapshots, "shadow_copy2"), (s.trash, "recycle")].iter().filter(|x| x.0).map(|x| x.1).collect();
-        if !vfs.is_empty() {
-            o.push_str(&format!("   vfs objects = {}\n", vfs.join(" ")));
-        }
+        // 1.2.7 Protokoll: full_audit zuerst (vor recycle: das Verschieben in den Papierkorb erscheint dann nicht, nur
+        // das Löschen der Person). %U = angemeldeter Benutzer – %u wäre wegen force user immer der Dienst-Benutzer
+        // (im Test-Container gemessen). Nur Löschen und Umbenennen/Verschieben; der Server liest das Journal (smbd_audit).
+        let vfs: Vec<&str> = [(true, "full_audit"), (s.snapshots, "shadow_copy2"), (s.trash, "recycle")].iter().filter(|x| x.0).map(|x| x.1).collect();
+        o.push_str(&format!("   vfs objects = {}\n", vfs.join(" ")));
+        o.push_str("   full_audit:prefix = %U|%I|%m|%S\n   full_audit:success = unlinkat renameat\n   full_audit:failure = none\n   full_audit:facility = LOCAL5\n   full_audit:priority = NOTICE\n");
         if s.snapshots {
             o.push_str("   shadow:snapdir = .zfs/snapshot\n   shadow:snapprefix = ^autosnap\n   shadow:delimiter = _\n   shadow:format = _%Y-%m-%d_%H:%M:%S\n   shadow:localtime = no\n   shadow:sort = desc\n");
         }
@@ -389,10 +391,13 @@ mod tests {
         assert!(s.contains("browseable = no"));
         assert!(s.contains("[Leer]\n   path = /srv/nas/Leer\n   available = no\n"));
         assert!(s.contains("recycle:repository = .unforget-trash"));
-        // Anna: Vorgängerversionen + Papierkorb in einer Zeile; Leer nur Papierkorb; Familie nichts
-        assert_eq!(s.matches("vfs objects = shadow_copy2 recycle\n").count(), 1);
-        assert_eq!(s.matches("vfs objects = recycle\n").count(), 1, "Familie ohne Papierkorb");
-        assert_eq!(s.matches("vfs objects").count(), 2);
+        // Anna: Protokoll + Vorgängerversionen + Papierkorb in einer Zeile; Leer Protokoll + Papierkorb; Familie nur Protokoll
+        assert_eq!(s.matches("vfs objects = full_audit shadow_copy2 recycle\n").count(), 1);
+        assert_eq!(s.matches("vfs objects = full_audit recycle\n").count(), 1);
+        assert_eq!(s.matches("vfs objects = full_audit\n").count(), 1, "Familie ohne Papierkorb");
+        assert_eq!(s.matches("vfs objects").count(), 3);
+        // 1.2.7: angemeldeter Benutzer (%U, nicht der force user), nur Löschen/Umbenennen
+        assert_eq!(s.matches("full_audit:prefix = %U|%I|%m|%S\n   full_audit:success = unlinkat renameat\n   full_audit:failure = none\n").count(), 3);
         assert_eq!(s.matches("shadow:snapdir = .zfs/snapshot\n").count(), 1);
         assert!(s.contains("shadow:snapprefix = ^autosnap\n   shadow:delimiter = _\n   shadow:format = _%Y-%m-%d_%H:%M:%S\n   shadow:localtime = no\n   shadow:sort = desc\n"));
         let anna = &s[s.find("[Anna]").unwrap()..s.find("[Familie Fotos]").unwrap()];
