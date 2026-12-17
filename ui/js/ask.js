@@ -68,22 +68,27 @@ const Ask = (() => {
     });
   }
   // Ordner waehlen am Handy: eigene Liste der Unterordner (die Auswahl von Android liefert keine Pfade)
-  function folder(title = T('Ordner wählen')) {
+  // 1.2.6: start = aktueller Ordner; fehlt er, beim nächsten vorhandenen Elternordner beginnen
+  // device (Server, 1.2.6): Ziel dieses Handys – die beschreibbaren Freigaben seines Eigentümers
+  function folder(title = T('Ordner wählen'), start = '', device = '') {
+    const dl = path => Api.invoke('dirs_list', device ? { path, device } : { path });
     return new Promise(resolve => {
       const done = v => { back.remove(); resolve(v); };
-      const head = h('div', { class: 'fp-path' }), list = h('div', { class: 'fp-list' }), choose = h('button', { class: 'primary' }, T('Diesen Ordner wählen'));
+      const head = h('div', { class: 'fp-path' }), list = h('div', { class: 'fp-list' }), choose = h('button', { class: 'primary', disabled: '' }, T('Diesen Ordner wählen'));
       let cur = '';
       async function go(path) {
         try {
-          const d = await Api.invoke('dirs_list', { path });
+          const d = await dl(path);
           cur = d.path;
-          head.textContent = d.path.replace(/^\/storage\/emulated\/0/, T('Interner Speicher'));
+          // 1.2.6 F: Server – oben die Freigaben mit Schreibrecht (paths), Anzeige „Freigabe › Unterordner“ (show)
+          head.textContent = d.show != null ? (d.show || T('Freigaben')) : d.path.replace(/^\/storage\/emulated\/0/, T('Interner Speicher'));
+          choose.disabled = !cur;
           list.replaceChildren(...[
             d.parent != null ? h('button', { class: 'fp-row up', onclick: () => go(d.parent) }, '‹ ' + T('Zurück')) : null,
-            ...d.dirs.map(n => h('button', { class: 'fp-row', onclick: () => go(d.path.replace(/\/$/, '') + '/' + n) }, Util.icon('i-folders'), n)),
+            ...d.dirs.map((n, i) => h('button', { class: 'fp-row', onclick: () => go(d.paths ? d.paths[i] : d.path.replace(/\/$/, '') + '/' + n) }, Util.icon('i-folders'), n)),
             d.dirs.length ? null : h('div', { class: 'hint fp-none' }, T('Keine Unterordner'))].filter(Boolean));
           list.scrollTop = 0;
-        } catch (e) { list.replaceChildren(h('div', { class: 'hint fp-none' }, I18n.msg(String(e)))); }
+        } catch (e) { cur = ''; choose.disabled = true; list.replaceChildren(h('div', { class: 'hint fp-none' }, I18n.msg(String(e)))); }
       }
       choose.onclick = () => done(cur);
       const back = h('div', { class: 'ask-back', onmousedown: e => { if (e.target === back) done(null); } },
@@ -93,7 +98,16 @@ const Ask = (() => {
           h('div', { class: 'ask-btns' }, h('button', { onclick: () => done(null) }, T('Abbrechen')), choose)));
       document.body.append(back);
       modal(back);
-      go('');
+      (async () => {
+        let p = String(start || '').replace(/[\\/]+$/, '');
+        while (p) {
+          const ok = await dl(p).then(() => true, () => false);
+          if (ok) return go(p);
+          const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+          p = i > 0 ? p.slice(0, i) : '';
+        }
+        go('');
+      })();
     });
   }
   return {
