@@ -440,6 +440,8 @@ pub fn init(app: &AppHandle) -> anyhow::Result<()> {
             uf_core::uflog!("fehler", "Wiederherstellen fehlgeschlagen: {e}");
         }
         let db = Db::open(&data.join("unforget.db"))?;
+        // 1.2.5: Handyfotos nie in den Datenordner (Server: Systemplatte)
+        uf_core::synctarget::set_data_dir(&data);
         // Handy: beim ersten Start die Kamera- und Bilderordner als Bibliothek
         #[cfg(mobile)]
         {
