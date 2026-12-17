@@ -338,8 +338,12 @@ const Util = (() => {
   ['pointerup', 'pointercancel', 'pointermove'].forEach(t => document.addEventListener(t, e => { if (t !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) clearTimeout(lp); }));
   document.addEventListener('click', e => {
     const el = e.target.closest?.('[data-tip]');
+    // 1.2.5: Schaltfläche in einer Angabe mit Hinweis (z. B. „Ändern“ neben dem Ziel) – Klick gehört der Schaltfläche,
+    // sonst schluckt stopPropagation ihn und es passiert nichts außer dem Hinweis
+    const act = e.target.closest?.('button, a, input, select, textarea, label, [role=button]');
+    const own = act && act !== el && el?.contains(act);
     // reine Angabe (keine Schaltfläche): Antippen zeigt den Hinweis
-    if (el && el.dataset.tipTap != null) { e.stopPropagation(); if (tipFor === el) tipHide(); else { tipShow(el); clearTimeout(tipTimer); tipTimer = setTimeout(tipHide, 4000); } }
+    if (el && el.dataset.tipTap != null && !own) { e.stopPropagation(); if (tipFor === el) tipHide(); else { tipShow(el); clearTimeout(tipTimer); tipTimer = setTimeout(tipHide, 4000); } }
     else if (uiTip && !e.target.closest?.('.ui-tip')) tipHide();
   }, true);
   // Angabe mit Hinweis: fokussierbar, Antippen zeigt ihn (für Elemente ohne eigene Aktion)
