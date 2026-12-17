@@ -196,19 +196,27 @@ impl Bases {
     }
 }
 
+/// Pfad kanonisch: der laengste vorhandene Teil aufgeloest, die fehlenden Ebenen unveraendert angehaengt
+fn canon_existing(p: &Path) -> Result<PathBuf> {
+    let mut rest = Vec::new();
+    let mut cur = p;
+    loop {
+        if let Ok(r) = fs::canonicalize(cur) {
+            return Ok(rest.iter().rev().fold(r, |acc: PathBuf, n: &&std::ffi::OsStr| acc.join(n)));
+        }
+        rest.push(cur.file_name().ok_or_else(|| anyhow!("Ordner nicht gefunden."))?);
+        cur = cur.parent().ok_or_else(|| anyhow!("Ordner nicht gefunden."))?;
+    }
+}
+
 pub fn allow_in(bases: &Bases, path: &str, write: bool) -> Result<(PathBuf, Place)> {
     let p = Path::new(path.trim());
     if !p.is_absolute() || p.components().any(|x| matches!(x, Component::ParentDir)) {
         bail!("Ungültiger Pfad.");
     }
-    // vorhandenes aufloesen (Verknuepfungen), sonst den Elternordner
-    let real = match fs::canonicalize(p) {
-        Ok(r) => r,
-        Err(_) => {
-            let parent = p.parent().ok_or_else(|| anyhow!("Ungültiger Pfad."))?;
-            fs::canonicalize(parent).map_err(|_| anyhow!("Ordner nicht gefunden."))?.join(p.file_name().ok_or_else(|| anyhow!("Ungültiger Pfad."))?)
-        }
-    };
+    // vorhandenes aufloesen (Verknuepfungen), sonst den naechsten vorhandenen Elternordner – der Rest wird angehaengt
+    // (1.2.6 A4: ein Ziel wie …/Handys/<Handy>/Download, von dem noch mehrere Ebenen fehlen, galt sonst als verboten)
+    let real = canon_existing(p)?;
     let real_s = plain(&real);
     let nr = norm_path(&real_s);
     for (pl, nb) in &bases.0 {
@@ -229,6 +237,44 @@ pub fn allow_in(bases: &Bases, path: &str, write: bool) -> Result<(PathBuf, Plac
         return Ok((real, pl.clone()));
     }
     bail!("Kein Zugriff.")
+}
+
+/// 1.2.6 Server: beschreibbare Freigaben des angemeldeten Kontos (auch Verwalter) – die einzigen Orte für
+/// Ordnerwahl und Sicherungsziele am Server (nie „/“, Datenordner oder Bibliotheksordner außerhalb)
+pub fn write_shares() -> Vec<Place> {
+    server_shares(true)
+}
+
+/// 1.2.6 Server: Freigaben des Kontos (write = nur mit Schreibrecht)
+pub fn server_shares(write: bool) -> Vec<Place> {
+    let Some(s) = nas::current() else { return vec![] };
+    s.mine
+        .iter()
+        .filter(|(_, l)| !write || *l >= nas::WRITE)
+        .map(|(sh, l)| Place { kind: "share".into(), name: sh.name.clone(), path: sh.path.clone(), level: *l, free: None, total: None })
+        .collect()
+}
+
+/// 1.2.6 Server: Pfad muss in einer beschreibbaren Freigabe liegen (siehe write_shares); ohne Anmeldung (PC/Handy) wie bisher frei
+pub fn allow_share_write(path: &str) -> Result<Option<(PathBuf, Place)>> {
+    allow_share(path, true)
+}
+
+/// 1.2.6 Server: Pfad muss in einer Freigabe des Kontos liegen (write = mit Schreibrecht); auch Verwalter
+pub fn allow_share(path: &str, write: bool) -> Result<Option<(PathBuf, Place)>> {
+    if nas::current().is_none() {
+        return Ok(None);
+    }
+    let bases = Bases(
+        server_shares(write)
+            .into_iter()
+            .map(|pl| {
+                let base = fs::canonicalize(&pl.path).map(|b| plain(&b)).unwrap_or_else(|_| pl.path.clone());
+                (pl, norm_path(&base))
+            })
+            .collect(),
+    );
+    allow_in(&bases, path, write).map(Some).map_err(|_| anyhow!(if write { "Nur Ordner in Freigaben mit Schreibrecht." } else { "Kein Zugriff." }))
 }
 
 /// Windows: canonicalize liefert \\?\C:\… – fuer Vergleiche und Anzeige ohne Praefix
@@ -955,6 +1001,26 @@ mod tests {
     fn w(p: &Path, s: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, s).unwrap();
+    }
+
+    /// 1.2.6 A4: Ziel in einer Freigabe, von dem noch mehrere Ebenen fehlen (…/HandySync/<Handy>/Download), ist erlaubt;
+    /// außerhalb bleibt verboten, auch über fehlende Ebenen mit „..“
+    #[test]
+    fn allow_in_missing_levels() {
+        let dir = std::env::temp_dir().join(format!("uf-a4-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let share = dir.join("Anna");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(dir.join("Andere")).unwrap();
+        let pl = Place { kind: "share".into(), name: "Anna".into(), path: plain(&share), level: nas::WRITE, free: None, total: None };
+        let bases = Bases(vec![(pl, norm_path(&plain(&fs::canonicalize(&share).unwrap())))]);
+        let deep = share.join("HandySync").join("Testhandy").join("Download");
+        let (real, _) = allow_in(&bases, &plain(&deep), true).unwrap();
+        assert!(norm_path(&plain(&real)).to_lowercase().ends_with("/anna/handysync/testhandy/download"), "{real:?}");
+        assert!(allow_in(&bases, &plain(&share.join("HandySync")), true).is_ok());
+        assert!(allow_in(&bases, &plain(&dir.join("Andere").join("x").join("y")), true).is_err());
+        assert!(allow_in(&bases, &plain(&dir.join("Neu").join("x")), true).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// 1.0 M20: viele Dateien auf einmal in den Papierkorb und zurück – linear, nicht je Datei die ganze Liste
