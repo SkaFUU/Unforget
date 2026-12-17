@@ -228,7 +228,7 @@ const Backup = (() => {
     // noch gar nichts geladen (erstes Öffnen): Kopf und Gerüst der Karte
     if (!st) {
       const sk = h('div', { class: 'scroll pad bk-body' }, h('div', { class: 'card ph-card bk-skel', 'aria-busy': 'true' },
-        h('div', { class: 'hx bk-pc' }, Util.icon('i-pc'), h('div', { class: 'grow' }, h('div', { class: 'hint' }, T('Wird geladen …')))),
+        h('div', { class: 'hx bk-pc' }, Util.icon('i-pc'), h('div', { class: 'grow' }, h('div', { class: 'hint loading' }, T('Wird geladen …')))),
         h('div', { class: 'ph-line' }, h('i', { class: 'skel' })), h('div', { class: 'ph-line' }, h('i', { class: 'skel short' }))));
       s.replaceChildren(h('header', { class: 'vbar' }, h('h1', {}, T('Sichern'))), sk);
       return;
@@ -255,13 +255,15 @@ const Backup = (() => {
     } else {
       body.append(card());
       // Versionsabgleich (M08): PC/Server älter oder neuer als diese App
-      const vn = h('div', { class: 'ver-notes' });
-      body.append(vn);
-      Util.versionNotes(p => p.device === pc.device).then(n => vn.replaceChildren(...n));
+      body.append(Util.versionBox(document.querySelector('#v-backup .ver-notes'), pc.device, p => p.device === pc.device));
       if (pc.owner === 'other') {
         body.append(h('div', { class: 'note plain' }, Util.icon('i-user'), h('div', { class: 'grow' }, T('„{0}“ gehört jemand anderem: Deine Fotos werden dort gesichert, du siehst nur mit dir geteilte Alben.', pc.name))));
       }
       if (d) {
+        // 1.2.6: wohin PC/Server sichert (älterer PC sagt nichts → nichts zeigen)
+        const tg = d.pcTarget;
+        if (tg && tg.ok && tg.show) body.append(h('div', { class: 'note plain bk-target' }, Util.icon('i-folders'), h('div', { class: 'grow' }, T('Wird gesichert nach: {0} › {1}', pc.name, tg.show))));
+        else if (tg && tg.ok === false) body.append(h('div', { class: 'note warn bk-target' }, Util.icon('i-warn'), h('div', { class: 'grow' }, isSrv() ? T('Ziel am Server noch nicht bestätigt – am Server unter „Handys“ das Ziel für dieses Handy wählen.') : T('Ziel am PC noch nicht bestätigt – am PC unter „Handys“ das Ziel für dieses Handy wählen.'))));
         if (d.pcState === 'old') body.append(h('div', { class: 'note warn' }, Util.icon('i-warn'), h('div', { class: 'grow' }, T('Unforget {0} aktualisieren – bis dahin werden nur Fotos gesichert, keine einzelnen Ordner.', at(pc)))));
         // ohne „Zugriff auf alle Dateien“ gibt Android nur Fotos und Videos heraus – deutlich sagen, mit Knopf
         if (!access) body.append(accessNote());
