@@ -634,6 +634,10 @@ pub fn target_dir(c: &Connection, device: &str, up: &Up, folder: &str) -> Result
         None if up.shared => default_target(),
         None => bail!("Kein Zielordner fuer Handyfotos eingestellt (Einstellungen → Abgleich)"),
     };
+    // 1.2.5: nie in den Datenordner (Server: /var/lib/unforget auf der Systemplatte); Fotos geteilter Alben ausgenommen
+    if !up.shared && crate::synctarget::in_data_dir(c, &base) {
+        bail!(crate::synctarget::IN_DATA);
+    }
     let layout = db::setting_get(c, "syncLayout")?.and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "date".into());
     let safe = |s: &str| s.chars().map(|ch| if "<>:\"|?*\\".contains(ch) || ch.is_control() { '_' } else { ch }).collect::<String>();
     let dev = safe_name(folder);
