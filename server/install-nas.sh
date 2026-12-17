@@ -45,7 +45,8 @@ if [ "$FIRST" = 1 ] && [ "$OFF" = 1 ] && [ ! -e /usr/sbin/policy-rc.d ]; then
 fi
 trap 'if [ "$NOSTART" = 1 ]; then rm -f /usr/sbin/policy-rc.d; fi; rm -f "$LOG"' EXIT
 say "Samba und wsdd …" "Samba and wsdd …"
-quiet apt-get install -y -qq samba
+# 1.2.7: frischer Container ohne Paketlisten (404) – dann einmal apt-get update und nochmals
+apt-get install -y -qq samba >>"$LOG" 2>&1 || { quiet apt-get update -qq && quiet apt-get install -y -qq samba; }
 apt-get install -y -qq wsdd >>"$LOG" 2>&1 || apt-get install -y -qq wsdd2 >>"$LOG" 2>&1 || say "Hinweis: wsdd nicht verfügbar – der Server erscheint dann nicht von selbst unter „Netzwerk“ (Zugriff über \\\\<adresse> geht trotzdem)." "Note: wsdd not available – the server will not appear under “Network” by itself (\\\\<address> still works)."
 
 # smb.conf: nur die include-Zeile (am Ende); unforget.conf anfangs leer
