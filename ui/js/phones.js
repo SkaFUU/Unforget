@@ -111,6 +111,8 @@ const Phones = (() => {
     const jobsOpen = (d?.jobs || []).filter(j => !j.cancelled && !['done', 'cancelled', 'error', 'nospace'].includes(j.progress?.state)).length;
     let line, sub = null, bar = null, cls = '';
     if (p.paired === false) { line = T('Getrennt – die Regeln ruhen.'); sub = T('Erneut verbinden macht nahtlos weiter.'); cls = 'warn'; }
+    // 1.2.5: Ziel fehlt oder liegt im Datenordner – es wird nichts übertragen, also nicht „Fertig“ behaupten
+    else if (d && (!d.target || d.targetInData)) { line = T('Pausiert – erst festlegen, wohin gesichert wird'); sub = T('Siehe „Wohin sichern?“ unten.'); cls = 'warn'; }
     else if (tx && !tx.ok) { line = tx.text; bar = tx.busy || tx.warn ? tx : null; cls = tx.warn ? 'warn' : ''; sub = tx.busy ? T('„Fertig“ steht hier erst, wenn nichts mehr offen ist.') : tx.wait && !d?.live ? T('Unforget am Handy öffnen, dann geht es gleich weiter.') : null; }
     else if (jobsOpen) { line = T('{0} Übertragungen warten auf den nächsten Abgleich des Handys.', jobsOpen); }
     // noch nichts gewählt: nicht „Fertig – alles gesichert“ behaupten
@@ -174,6 +176,27 @@ const Phones = (() => {
     if (nv !== cur) { if (nv && cur) { if (!await moveTo({ kind: 'photos' }, nv)) return; } else await SettingsView.set('syncTarget', nv); }
     if (layNow !== lay) await SettingsView.set('syncLayout', layNow);
     reload();
+  }
+
+  // ---------- 1.2.5: „Wohin sichern?“ – Ziel bestätigen statt still einen Vorschlag nehmen ----------
+  function whereCard(d) {
+    const box = h('div', { class: 'grow' }, h('b', {}, T('Wohin sichern?')), ' ',
+      d.targetInData ? T('Der Sicherungsordner liegt im Datenordner von Unforget (am Server die Systemplatte) – dort wird nicht gesichert.') : T('Ohne Sicherungsordner wird nichts übertragen.'));
+    const btns = h('div', { class: 'row-btns' });
+    const card = h('div', { class: 'note warn' }, Util.icon('i-warn'), box, btns);
+    Api.invoke('sync_default_target').then(tg => {
+      if (tg.own && !tg.suggest) { box.append(h('div', { class: 'sub' }, T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.'))); return; }
+      if (tg.suggest) {
+        box.append(h('div', { class: 'sub' }, T('Vorschlag:'), ' ', h('span', { class: 'path' }, tg.suggest)));
+        btns.append(h('button', { class: 'primary', onclick: async () => {
+          const cur = App.settings.syncTarget || '';
+          if (cur && cur !== tg.suggest) { if (!await moveTo({ kind: 'photos' }, tg.suggest)) return; } else await SettingsView.set('syncTarget', tg.suggest);
+          reload();
+        } }, T('Hierhin sichern')));
+      } else if (tg.noShare) box.append(h('div', { class: 'sub' }, T('Keine Freigabe zum Sichern gefunden – unter „Freigaben“ eine anlegen oder einen Ordner wählen.')));
+      if (!tg.own) btns.append(h('button', { class: 'txt', onclick: target }, tg.suggest ? T('Anderer Ordner …') : T('Wählen …')));
+    }).catch(() => btns.append(h('button', { class: 'txt', onclick: target }, T('Wählen …'))));
+    return card;
   }
 
   // ---------- 1.2.1: Sicherungsziel fehlt ----------
@@ -696,7 +719,9 @@ const Phones = (() => {
   async function connect() {
     if (wiz) return;
     const tg = await Api.invoke('sync_default_target').catch(() => ({ current: App.settings.syncTarget || null, suggest: '' }));
-    let targetDir = tg.current || tg.suggest;
+    // 1.2.5: ein Ziel im Datenordner gilt nicht (dort wird nicht gesichert); der Vorschlag wird erst nach Rückfrage übernommen
+    let targetDir = (tg.inData ? '' : tg.current) || tg.suggest;
+    let picked = false;
     let whose = 'mine';
     const known = new Set(phones().map(p => p.device));
     const body = h('div', { class: 'wiz' });
@@ -711,8 +736,9 @@ const Phones = (() => {
       const s = await Api.invoke('sync_state').catch(() => null);
       const fresh = s?.peers.find(p => p.role === 'phone' && !known.has(p.device));
       if (fresh) {
-        // verbunden: Sicherungsordner übernehmen (falls noch keiner gewählt war), Handy zeigen
-        if (!tg.own && !App.settings.syncTarget && targetDir) await SettingsView.set('syncTarget', targetDir);
+        // verbunden: selbst gewählten Sicherungsordner übernehmen; ein bloßer Vorschlag wird auf der Handy-Seite bestätigt
+        // (1.2.5: nie still – am Server landete so alles im Datenordner auf der Systemplatte)
+        if (!tg.own && picked && targetDir) await SettingsView.set('syncTarget', targetDir);
         await close(false);
         Files.toast(T('Verbunden mit {0}.', fresh.name));
         return page(fresh.device);
@@ -730,8 +756,11 @@ const Phones = (() => {
           h('p', {}, h('b', {}, '2. '), T('Dort „Sichern“ → „Mit PC verbinden“ antippen und diesen Code scannen.')),
           h('div', { class: 'card wiz-target' }, h('div', { class: 'hint' }, whose === 'mine' ? T('Die Fotos kommen nach') : T('Die Fotos dieses Geräts kommen getrennt nach')),
             h('b', {}, targetDir ? Util.baseName(targetDir) : tg.own ? T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.') : T('noch keiner gewählt')), ' ',
-            App.settings.syncTarget || tg.own ? null : h('button', { class: 'link', onclick: async () => { const x = await Api.pickFolder(); if (x) { targetDir = x; drawQr(inv); } } }, T('Ändern …')),
-            targetDir ? h('div', { class: 'hint path' }, targetDir) : null),
+            (App.settings.syncTarget && !tg.inData) || tg.own ? null : h('button', { class: 'link', onclick: async () => { const x = await Api.pickFolder(); if (x) { targetDir = x; picked = true; drawQr(inv); } } }, T('Ändern …')),
+            targetDir ? h('div', { class: 'hint path' }, targetDir) : null,
+            tg.inData && !picked ? h('div', { class: 'hint warn' }, T('Der bisherige Sicherungsordner liegt im Datenordner von Unforget – dort wird nicht gesichert.')) : null,
+            !targetDir && tg.noShare ? h('div', { class: 'hint' }, T('Keine Freigabe zum Sichern gefunden – unter „Freigaben“ eine anlegen oder einen Ordner wählen.')) : null,
+            targetDir && !picked && !App.settings.syncTarget ? h('div', { class: 'hint' }, T('Vorschlag – nach dem Verbinden fragt Unforget, ob es hierhin sichern soll.')) : null),
           h('p', { class: 'hint' }, T('Gültig noch {0} Minuten.', inv.minutes), ' ', Api.server ? '' : T('Fragt Windows nach dem Netzwerk: „Zulassen“.'), ' ',
             Util.info(T('Adresse: {0}\n\nOhne Kamera: am Handy „Code einfügen“ wählen und diesen Text eingeben:\n{1}\n\nJeder Windows-Benutzer hat in Unforget eine eigene Bibliothek mit eigenen Handys und Namen.', inv.hosts.join(', '), inv.text))),
           // ohne Kamera/Scanner: der Code als Text (am Handy „Code einfügen …“)
@@ -771,10 +800,12 @@ const Phones = (() => {
       } else if (!d) {
         body.append(h('p', { class: 'hint' }, T('Lade …')));
       } else {
+        // 1.2.5: ohne bestätigtes Ziel (oder Ziel im Datenordner) zuerst „Wohin sichern?“ – nie still ein Vorschlag
+        const noTarget = !d.target || d.targetInData;
+        if (noTarget) body.append(whereCard(d));
         if (d.pending) body.append(h('div', { class: 'note' }, Util.icon('i-info'),
           h('div', { class: 'grow' }, h('b', {}, T('Was soll gesichert werden?')), ' ', T('Übertragen wird nur, was du unten wählst. Das Handy sendet erst, wenn du übernimmst.')),
-          h('button', { class: 'primary', disabled: !d.target, onclick: async () => { await Api.invoke('folders_setup_done', { device: dev }).catch(e => Ask.alert(T(String(e)))); reload(); } }, T('Übernehmen'))));
-        else if (!d.target) body.append(h('div', { class: 'note warn' }, Util.icon('i-warn'), h('div', { class: 'grow' }, T('Erst einen Sicherungsordner wählen – ohne ihn wird nichts übertragen.')), h('button', { class: 'txt', onclick: target }, T('Wählen …'))));
+          h('button', { class: 'primary', disabled: noTarget, title: noTarget ? T('Erst festlegen, wohin gesichert wird') : null, onclick: async () => { await Api.invoke('folders_setup_done', { device: dev }).catch(e => Ask.alert(T(String(e)))); reload(); } }, T('Übernehmen'))));
         else if (d.treeAt && d.caps == null) body.append(h('div', { class: 'note warn' }, Util.icon('i-warn'), h('div', { class: 'grow' }, T('Unforget am Handy aktualisieren, dann erscheinen hier seine Ordner. Fotos gehen bis dahin wie bisher.'))));
         // ohne „Zugriff auf alle Dateien“ sichert das Handy nur Fotos und Videos – deutlich sagen, nicht still nur einen Teil
         else if (d.treeAt && !d.caps?.allFiles) body.append(h('div', { class: 'note warn' }, Util.icon('i-warn'),
