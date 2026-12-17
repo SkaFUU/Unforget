@@ -567,6 +567,8 @@ create() {
   info "$(t "Grundpakete …" "Base packages …")"
   cexec sh -c 'apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates jq >/dev/null 2>&1' \
     || die "$(t "Grundpakete ließen sich nicht installieren (Internet im Container?)." "Base packages could not be installed (internet in the container?).")"
+  # 1.2.7: Marke „Container gehört Unforget“ – nur dann passt der Samba-Helfer systemweite Einstellungen an (journald)
+  cexec sh -c 'mkdir -p /etc/unforget && echo "angelegt vom Proxmox-Script" > /etc/unforget/own-ct'
   info "$(t "Installiere Unforget (neuestes Release) …" "Installing Unforget (latest release) …")"
   install_unforget --first
   if [[ $DATA == 1 ]]; then
