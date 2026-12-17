@@ -79,6 +79,9 @@ input[type=range] { accent-color:var(--brand); min-height:0; padding:0; border:0
 ::-webkit-scrollbar-thumb { background:var(--inputb); border-radius:5px; border:2px solid transparent; background-clip:padding-box; }
 ::-webkit-scrollbar-button { display:none; }
 .hint { color:var(--muted); font-size:13px; }
+/* 1.2.6 A3: Lade-Hinweise erst nach 300 ms zeigen – schnelle Antworten blitzen so nicht kurz auf */
+.loading { animation:ld-late 0s 300ms both; }
+@keyframes ld-late { from { visibility:hidden; } to { visibility:visible; } }
 .warn { color:var(--warn-ink); }
 .okc { color:var(--ok); }
 .online { color:var(--online); display:inline-flex; vertical-align:-3px; margin-left:4px; }
@@ -1157,7 +1160,8 @@ html.mobile .set-back { min-height:0; padding:4px 0; }
 .ask.fp .ask-text { margin-bottom:6px; }
 .fp-path { font-size:13px; color:var(--muted); overflow-wrap:anywhere; margin-bottom:8px; }
 .fp-list { flex:1; min-height:120px; overflow:auto; display:flex; flex-direction:column; gap:2px; margin-bottom:14px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:4px 0; }
-.fp-row { display:flex; align-items:center; gap:12px; background:transparent; text-align:left; padding:10px 8px; min-height:44px; }
+/* .fp-list button.fp-row: schlägt button:has(> .ic) (zentriert) – Einträge linksbündig (1.2.6) */
+.fp-list button.fp-row { display:flex; align-items:center; justify-content:flex-start; width:100%; gap:12px; background:transparent; text-align:left; padding:10px 8px; min-height:44px; flex-shrink:0; }
 .fp-row .ic { color:var(--tab); width:22px; height:22px; }
 .fp-row.up { color:var(--muted); }
 .fp-none { padding:12px 8px; }
@@ -1570,6 +1574,14 @@ html .set-sec .field.check > .hint { grid-column:1 / -1; }
 .ph-target b { color:var(--fg); }
 .ph-dlg { display:flex; flex-direction:column; gap:8px; min-width:min(472px, 80vw); }
 .ph-dlg p { margin:0; }
+/* 1.2.6 G: Sicherungsordner – Feld und „Wählen …“ gleich hoch, Ablage-Wahl in voller Breite unter der Beschriftung */
+.tg-dlg { gap:12px; }
+.tg-dlg .org-in { align-items:stretch; }
+.tg-dlg .org-in > input, .tg-dlg .org-in > button { height:var(--h-ctl); min-height:var(--h-ctl); box-sizing:border-box; margin:0; }
+.tg-dlg .org-in > button { flex:none; }
+.tg-dlg .tg-lay { display:flex; flex-direction:column; gap:6px; }
+.seg.seg-full { display:flex; width:100%; }
+.seg.seg-full button { flex:1 1 0; min-width:0; }
 /* Einfach */
 .sf-simple { flex:none; }
 .sf-li { display:grid; grid-template-columns:minmax(160px, 1.3fr) 130px auto minmax(140px, 1fr) minmax(90px, auto); gap:12px; align-items:center; }
