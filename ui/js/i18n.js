@@ -2158,6 +2158,17 @@ const I18n = (() => {
     'Keine Verbindung. Läuft der Server und stimmt die Adresse?': 'No connection. Is the server running and is the address correct?',
     'Bereiche des Servers als Laufwerke im Explorer': 'Server areas as drives in Explorer',
     'Mein Server laut Einstellungen dieser App: {0}': 'My server according to this app\'s settings: {0}',
+    'Der bisherige Sicherungsordner liegt im Datenordner von Unforget – dort wird nicht gesichert.': 'The previous backup folder is inside Unforget\'s data folder – nothing is backed up there.',
+    'Keine Freigabe zum Sichern gefunden – unter „Freigaben“ eine anlegen oder einen Ordner wählen.': 'No share found for backups – create one under “Shares” or choose a folder.',
+    'Vorschlag – nach dem Verbinden fragt Unforget, ob es hierhin sichern soll.': 'Suggestion – after connecting, Unforget asks whether to back up here.',
+    'Erst festlegen, wohin gesichert wird': 'First choose where to back up',
+    'Wohin sichern?': 'Where to back up?',
+    'Der Sicherungsordner liegt im Datenordner von Unforget (am Server die Systemplatte) – dort wird nicht gesichert.': 'The backup folder is inside Unforget\'s data folder (on the server: the system disk) – nothing is backed up there.',
+    'Ohne Sicherungsordner wird nichts übertragen.': 'Nothing is transferred without a backup folder.',
+    'Vorschlag:': 'Suggestion:',
+    'Hierhin sichern': 'Back up here',
+    'Pausiert – erst festlegen, wohin gesichert wird': 'Paused – first choose where to back up',
+    'Siehe „Wohin sichern?“ unten.': 'See “Where to back up?” below.',
   };
 
   const KEY = 'unforget.lang';
@@ -2238,6 +2249,7 @@ const I18n = (() => {
     'Datei nicht erreichbar': 'The file can’t be reached.', 'Dieser PC ist mit keinem Netzwerk verbunden': 'This PC isn’t connected to a network.',
     'Foto unvollstaendig': 'The photo arrived incomplete – it will be sent again.', 'Geraet fehlt': 'The device didn’t identify itself.', 'Hash ungueltig': 'The photo check failed – it will be sent again.', 'Kein Unforget-Code': 'This isn’t an Unforget code.',
     'Kein Zielordner fuer Handyfotos eingestellt (Einstellungen → Abgleich)': 'No target folder for phone photos set (Settings → Sync)',
+    'Sicherungsziel liegt im Datenordner von Unforget – bitte einen Ordner auf dem Datenlaufwerk wählen (z. B. die eigene Freigabe)': 'The backup target is inside Unforget\'s data folder – please choose a folder on the data drive (e.g. your own share)',
     'Keine offene Einladung – am PC „Gerät verbinden“ waehlen': 'No open invitation – choose “Connect device” on the PC',
     'Kopf unvollstaendig': 'The transfer was incomplete – it will be tried again.', 'Nachricht ungueltig (falscher Schluessel oder veraendert)': 'The message couldn’t be read (wrong key or changed on the way) – connect the devices again.',
     'Nachricht zu kurz': 'The message was incomplete – it will be tried again.', 'Noch nicht mit einem PC verbunden': 'Not connected to a PC yet.', 'Nur am Handy': 'This only works on the phone.',
