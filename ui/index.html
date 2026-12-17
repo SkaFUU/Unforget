@@ -100,6 +100,7 @@
     <button data-view="files"><svg class="ic"><use href="#i-folders"/></svg><span>Dateien</span></button>
     <button data-view="shares" class="srv-admin" hidden><svg class="ic"><use href="#i-disk"/></svg><span>Freigaben</span></button>
     <button data-view="users" class="srv-admin" hidden><svg class="ic"><use href="#i-user"/></svg><span>Benutzer</span></button>
+    <button data-view="audit" class="srv-any" hidden><svg class="ic"><use href="#i-log"/></svg><span>Protokoll</span></button>
     <button data-view="phones" class="pc-only"><svg class="ic"><use href="#i-phone"/></svg><span>Handys</span></button>
     <button data-view="backup" class="mob-only"><svg class="ic"><use href="#i-backup"/></svg><span>Sichern</span><i class="nav-dot" hidden></i></button>
     <button id="navMore" class="more-btn"><svg class="ic"><use href="#i-more"/></svg><span>Mehr</span></button>
@@ -265,6 +266,7 @@
     </section>
     <section id="v-shares" class="view" hidden><header class="vbar"><h1>Freigaben</h1><div class="grow"></div><button id="shNew" class="primary"><svg class="ic"><use href="#i-plus"/></svg><span>Neue Freigabe …</span></button></header><div id="shBody" class="pad scroll"></div></section>
     <section id="v-users" class="view" hidden><header class="vbar"><h1>Benutzer</h1><div class="grow"></div><button id="usNew" class="primary"><svg class="ic"><use href="#i-plus"/></svg><span>Neuer Benutzer …</span></button></header><div id="usBody" class="pad scroll"></div></section>
+    <section id="v-audit" class="view" hidden><header class="vbar"><h1>Protokoll</h1></header><div id="auBody" class="pad scroll"></div></section>
     <section id="v-trash" class="view" hidden></section>
     <section id="v-backup" class="view" hidden></section>
     <section id="v-settings" class="view" hidden><header class="vbar"><h1>Einstellungen</h1></header><div id="setBox" class="pad scroll"></div></section>
@@ -279,6 +281,7 @@
       <button class="li" data-go="people"><svg class="ic"><use href="#i-people"/></svg><b class="grow">Personen</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
       <button class="li srv-admin" data-go="shares" hidden><svg class="ic"><use href="#i-disk"/></svg><b class="grow">Freigaben</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
       <button class="li srv-admin" data-go="users" hidden><svg class="ic"><use href="#i-user"/></svg><b class="grow">Benutzer</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
+      <button class="li srv-any" data-go="audit" hidden><svg class="ic"><use href="#i-log"/></svg><b class="grow">Protokoll</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
       <button class="li" data-go="trash"><svg class="ic"><use href="#i-trash"/></svg><b class="grow">Papierkorb</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
       <button class="li" data-go="settings"><svg class="ic"><use href="#i-settings"/></svg><b class="grow">Einstellungen</b><svg class="ic sm"><use href="#i-fwd"/></svg></button>
     </div>
@@ -367,6 +370,7 @@
 <script src="js/settings.js"></script>
 <script src="js/account.js"></script>
 <script src="js/nas.js"></script>
+<script src="js/audit.js"></script>
 <script src="js/server.js"></script>
 <script src="js/update.js"></script>
 <script src="js/onboard.js"></script>
