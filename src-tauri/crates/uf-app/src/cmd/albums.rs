@@ -25,8 +25,10 @@ pub async fn albums_list(state: State<'_, AppState>) -> R<uf_core::albums::Album
         let mut keep = vec![];
         for mut a in std::mem::take(&mut l.albums) {
             let (ids, _) = st.photos(&c, &a.id).map_err(err)?;
+            // 1.2.6 A4: ein eigenes Album ganz ohne Fotos (eben angelegt) bleibt – sonst ließe es sich nie öffnen
+            let fresh = a.kind == "manual" && ids.is_empty();
             let mine: Vec<i64> = ids.into_iter().filter(|i| vis.contains(i)).collect();
-            if mine.is_empty() {
+            if mine.is_empty() && !fresh {
                 continue;
             }
             if !a.cover.is_some_and(|c| vis.contains(&c)) {
