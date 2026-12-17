@@ -161,6 +161,17 @@ fn no_leaks_between_accounts() {
             }
         };
         // M10: Einlese-Stand mit Ordner einer fremden privaten Freigabe (Mitglieder: ohne Namen; Verwalter: E1)
+        // 1.2.6 A4-2: erst wenn kein Einlese-Lauf mehr läuft – sonst überschreibt er (Vorschauen, Erkennung) den
+        // gesetzten Stand zwischen Setzen und Lesen (Test wackelte, kein Leck: index_status filtert jeden Stand)
+        {
+            let t0 = std::time::Instant::now();
+            let mut quiet = 0;
+            while quiet < 3 {
+                quiet = if srv.app.state::<AppState>().indexer.lock().is_none() { quiet + 1 } else { 0 };
+                assert!(t0.elapsed().as_secs() < 120, "Einlesen endet nicht");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
         {
             let st = srv.app.state::<AppState>();
             *st.progress.lock() = uf_core::index::Progress { running: true, phase: "meta".into(), root: p("Anna"), done: 1, total: 9, error: Some(format!("{}: kaputt", p("Anna"))), ..Default::default() };
@@ -245,9 +256,23 @@ fn no_leaks_between_accounts() {
             assert_eq!(guard::check_uf(&cc, &s, &format!("/file/{id}")), ok.contains(id));
         }
         assert!(!guard::check_uf(&cc, &s, "/ext/0"), "fremde Dateien am Server nie");
+        // 1.2.6 A4: Einstellungen – Mitglieder nur die Positivliste (kein Sicherungsziel, keine Kennungen)
+        {
+            let cc = c();
+            uf_core::db::setting_set(&cc, "syncTarget", &serde_json::json!(p("Anna"))).unwrap();
+            uf_core::db::setting_set(&cc, "geocode", &serde_json::json!(true)).unwrap();
+            let st = run_cmd(&srv, scope.clone(), "settings_get", serde_json::json!({})).expect("settings_get");
+            let keys: Vec<&String> = st.as_object().unwrap().keys().collect();
+            assert!(keys.iter().any(|k| *k == "geocode"), "{who}: geocode fehlt {st}");
+            if who == "admin" {
+                assert!(keys.iter().any(|k| *k == "syncTarget"));
+            } else {
+                assert!(keys.iter().all(|k| uf_app::cmd::library::MEMBER_SETTINGS.contains(&k.as_str())), "{who}: settings_get {st}");
+            }
+        }
         // Verwalter-Befehle: Mitglieder nein
         if who != "admin" {
-            for cmd in ["library_add", "settings_set", "sync_owner", "sync_check", "dirs_list", "copy_to", "export_run", "organize_run", "map_zones", "log_read", "library_list", "index_overview", "sync_transfer", "folders_new", "ext_take"] {
+            for cmd in ["library_add", "settings_set", "sync_owner", "sync_check", "copy_to", "export_run", "organize_run", "map_zones", "log_read", "library_list", "index_overview", "sync_transfer", "folders_new", "ext_take"] {
                 assert!(run_cmd(&srv, scope.clone(), cmd, serde_json::json!({})).is_err_and(|e| e.contains("Verwalter")), "{who}: {cmd}");
             }
             // Schreiben: Familie nur Anna
@@ -337,6 +362,28 @@ fn no_leaks_between_accounts() {
     let pd = run_cmd(&srv, sa.clone(), "pc_dirs", serde_json::json!({})).unwrap();
     assert!(!pd.to_string().contains("Ben") && !pd.to_string().contains("Server"), "{pd}");
     assert!(run_cmd(&srv, sa.clone(), "pc_dirs", serde_json::json!({ "path": p("Ben") })).is_err());
+    // 1.2.6 F: Ordnerwahl am Server (auch Verwalter) nur in Freigaben mit Schreibrecht – nie Systemordner oder Datenordner
+    {
+        let root = run_cmd(&srv, sadm.clone(), "dirs_list", serde_json::json!({ "path": "" })).unwrap();
+        let paths: Vec<&str> = root["paths"].as_array().expect("Freigabenliste").iter().map(|v| v.as_str().unwrap()).collect();
+        assert!(!paths.is_empty() && paths.iter().all(|x| [p("Familie")].contains(&x.to_string())), "nur beschreibbare Freigaben: {root}");
+        for bad in ["/".to_string(), data.to_string_lossy().to_string(), p("Server"), nas.to_string_lossy().to_string()] {
+            assert!(run_cmd(&srv, sadm.clone(), "dirs_list", serde_json::json!({ "path": bad })).is_err(), "dirs_list {bad}");
+            assert!(run_cmd(&srv, sadm.clone(), "pc_dirs", serde_json::json!({ "path": bad })).is_err(), "pc_dirs {bad}");
+            assert!(run_cmd(&srv, sadm.clone(), "settings_set", serde_json::json!({ "key": "syncTarget", "value": bad })).is_err(), "syncTarget {bad}");
+            assert!(run_cmd(&srv, sadm.clone(), "target_move", serde_json::json!({ "kind": "photos", "path": bad, "apply": false })).is_err(), "target_move {bad}");
+        }
+        let fam_l = run_cmd(&srv, sadm.clone(), "dirs_list", serde_json::json!({ "path": p("Familie") })).unwrap();
+        assert_eq!((fam_l["show"].as_str(), fam_l["parent"].as_str()), (Some("Familie"), Some("")), "{fam_l}");
+        // Unterordner: Pfad ohne \\?\ (wird als Ziel gespeichert und mit den Freigaben verglichen)
+        std::fs::create_dir_all(p("Familie/Unter")).unwrap();
+        let sub_l = run_cmd(&srv, sadm.clone(), "dirs_list", serde_json::json!({ "path": p("Familie/Unter") })).unwrap();
+        assert!(!sub_l.to_string().contains(r"\\\\?\\") && sub_l["show"] == "Familie › Unter", "{sub_l}");
+        let pd = run_cmd(&srv, sadm.clone(), "pc_dirs", serde_json::json!({})).unwrap();
+        assert!(!pd.to_string().contains("Server") && !pd.to_string().contains("\"Anna\""), "{pd}");
+        let dt = run_cmd(&srv, sadm.clone(), "sync_default_target", serde_json::json!({})).unwrap();
+        assert_eq!(dt["suggest"].as_str().map(PathBuf::from), Some(nas.join("Familie").join("Handys")), "eine Freigabe: Vorschlag {dt}");
+    }
     {
         // Abgleich mit Annas Rechten: Ziel ihres Handys, Schreiben nur dort
         uf_core::nas::set_accounts(Box::new(move |id| (id == anna_id).then_some(false)));
@@ -490,5 +537,78 @@ fn no_leaks_between_accounts() {
     assert_eq!((fam_copy["keep"].as_bool(), fam_copy["shared"].as_str()), (Some(true), Some("Familie")), "{ga:?}");
     let own = ga[0]["copies"].as_array().unwrap().iter().find(|x| x["name"] == "anna-geheim-1.jpg").unwrap().clone();
     assert_eq!((own["keep"].as_bool(), own["shared"].is_null()), (Some(false), true), "{ga:?}");
+
+    // 1.2.6 E: Freigabe nachträglich als eigene markieren – nur Verwalter, je Konto höchstens eine; fremde eigene
+    // Freigabe ist nie Ziel-Vorschlag, das Konto darf darin schreiben
+    std::fs::create_dir_all(nas.join("Carl")).unwrap();
+    let carl_id = srv.auth.create("Carl", "carl-pass", auth::Role::Member).unwrap();
+    let r = share(&admin, "Carl", None);
+    let sc_id = r["shares"].as_array().unwrap().iter().find(|s| s["name"] == "Carl").unwrap()["id"].as_i64().unwrap();
+    let mark = |who: &auth::Info, acc: i64| nas_op(&srv, who, &serde_json::json!({ "op": "save", "id": sc_id, "name": "Carl", "path": p("Carl"), "show": true, "personal": acc }));
+    assert!(mark(&anna, anna_id).is_err(), "Mitglied darf nicht markieren");
+    assert!(mark(&admin, anna_id).is_err_and(|e| e.contains("schon eine eigene")), "Anna hat schon eine");
+    mark(&admin, carl_id).unwrap();
+    for (who, s) in [("Verwalter", scope_of(&srv, &admin).unwrap()), ("Anna", scope_of(&srv, &anna).unwrap()), ("Ben", scope_of(&srv, &ben).unwrap())] {
+        let dt = run_cmd(&srv, s, "sync_default_target", serde_json::json!({})).unwrap();
+        assert!(!dt.to_string().contains("Carl"), "{who}: {dt}");
+    }
+    let carl = srv.auth.get(carl_id).unwrap();
+    let dt = run_cmd(&srv, scope_of(&srv, &carl).unwrap(), "sync_default_target", serde_json::json!({})).unwrap();
+    assert_eq!(dt["current"].as_str().unwrap(), p("Carl"), "Carl: eigene Freigabe");
+    assert!(uf_core::nas::Scope::load(&c(), carl_id, false).unwrap().writes(&p("Carl/x.jpg")));
+
+    // 1.2.6 F+G Runde 1: Mitglied wählt unter seinen beschreibbaren Freigaben – nur für das eigene Handy (phoneBase:),
+    // das globale Ziel bleibt beim Verwalter; Regeln/Übertragungen nur mit Schreib- bzw. Leserecht
+    {
+        let sa = scope_of(&srv, &anna).unwrap();
+        let root = run_cmd(&srv, sa.clone(), "dirs_list", serde_json::json!({ "path": "" })).unwrap();
+        let paths: Vec<String> = root["paths"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert!(paths.contains(&p("Anna")) && !paths.contains(&p("Ben")) && !paths.contains(&p("Server")), "Anna: nur beschreibbare: {root}");
+        assert!(run_cmd(&srv, sa.clone(), "dirs_list", serde_json::json!({ "path": p("Ben") })).is_err());
+        let global = uf_core::syncwire::sync_target(&c()).unwrap();
+        let fam_h = p("Familie/Handys-Anna");
+        let mv = |kind: &str, dev: &str, path: &str, apply: bool| run_cmd(&srv, sa.clone(), "target_move", serde_json::json!({ "kind": kind, "device": dev, "path": path, "apply": apply }));
+        assert!(mv("photos", "ph-anna", &fam_h, false).is_err_and(|e| e.contains("Verwalter")), "globales Ziel nein");
+        assert!(mv("rule", "ph-anna", &fam_h, false).is_err_and(|e| e.contains("Verwalter")));
+        assert!(mv("phone", "ph-ben", &fam_h, false).is_err_and(|e| e.contains("nicht dein Handy")));
+        assert!(mv("phone", "ph-anna", &p("Ben"), false).is_err(), "fremde Freigabe");
+        assert!(mv("phone", "ph-anna", &p("Server"), false).is_err(), "außerhalb der Freigaben");
+        mv("phone", "ph-anna", &fam_h, true).unwrap();
+        assert_eq!(uf_core::syncwire::base_of(&c(), "ph-anna").unwrap(), Some(PathBuf::from(&fam_h)), "Pin für Annas Handy");
+        assert_eq!(uf_core::syncwire::sync_target(&c()).unwrap(), global, "globales Ziel unverändert");
+        assert!(uf_core::syncwire::base_of(&c(), "ph-ben").unwrap() != Some(PathBuf::from(&fam_h)), "Bens Handy unverändert");
+        let fv = run_cmd(&srv, sa.clone(), "folders_view", serde_json::json!({ "device": "ph-anna" })).unwrap();
+        assert_eq!((fv["baseKind"].as_str(), fv["baseShow"].as_str()), (Some("phone"), Some("Familie › Handys-Anna")), "{}", fv["baseShow"]);
+        // Regel/Übertragung: Ziel nur mit Schreibrecht
+        assert!(run_cmd(&srv, sa.clone(), "rule_save", serde_json::json!({ "device": "ph-anna", "phone": "/storage/emulated/0/DCIM", "pc": p("Ben/x"), "name": "x", "on": true })).is_err_and(|e| e.contains("Schreibrecht")));
+        assert!(run_cmd(&srv, sa.clone(), "job_add", serde_json::json!({ "device": "ph-anna", "dir": "up", "src": "/storage/emulated/0/DCIM", "dst": p("Ben/x") })).is_err_and(|e| e.contains("Schreibrecht")));
+        assert!(run_cmd(&srv, sa.clone(), "job_add", serde_json::json!({ "device": "ph-anna", "dir": "down", "src": p("Ben/x"), "dst": "/storage/emulated/0/Download" })).is_err());
+        // Ben liest Familie (oben gesetzt): pc_dirs zeigt sie mit write:false, als Ziel nein
+        let sb = scope_of(&srv, &ben).unwrap();
+        let pd = run_cmd(&srv, sb.clone(), "pc_dirs", serde_json::json!({})).unwrap();
+        let famd = pd["dirs"].as_array().unwrap().iter().find(|d| d["name"] == "Familie").cloned().expect("Familie lesbar");
+        assert_eq!(famd["write"].as_bool(), Some(false), "{pd}");
+        let r = run_cmd(&srv, sb.clone(), "target_move", serde_json::json!({ "kind": "phone", "device": "ph-ben", "path": p("Familie/H"), "apply": false }));
+        assert!(r.as_ref().is_err_and(|e| e.contains("Schreibrecht")), "{r:?}");
+        assert!(run_cmd(&srv, sb.clone(), "rule_save", serde_json::json!({ "device": "ph-ben", "phone": "/storage/emulated/0/DCIM", "pc": p("Familie/H"), "name": "x", "on": true })).is_err_and(|e| e.contains("Schreibrecht")));
+
+        // Runde 2: Verwalter pinnt das Handy eines Mitglieds – nur in Freigaben, in die der EIGENTÜMER schreiben darf
+        let sv = scope_of(&srv, &admin).unwrap();
+        let vmv = |dev: &str, path: &str, apply: bool| run_cmd(&srv, sv.clone(), "target_move", serde_json::json!({ "kind": "phone", "device": dev, "path": path, "apply": apply }));
+        let dl = |s: &Option<std::sync::Arc<uf_core::nas::Scope>>, dev: &str, path: &str| run_cmd(&srv, s.clone(), "dirs_list", serde_json::json!({ "path": path, "device": dev }));
+        let ar = dl(&sv, "ph-anna", "").unwrap();
+        let ap: Vec<String> = ar["paths"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert!(ap.contains(&p("Anna")) && !ap.contains(&p("Ben")), "Wähler zeigt Annas beschreibbare Freigaben: {ar}");
+        vmv("ph-anna", &p("Anna/Handy-V"), true).unwrap();
+        assert_eq!(uf_core::syncwire::base_of(&c(), "ph-anna").unwrap(), Some(PathBuf::from(p("Anna/Handy-V"))), "Pin durch Verwalter");
+        // Anna liest Carls Freigabe nur (Ben ist hier als Konto nicht aktiv, siehe set_accounts oben)
+        nas_op(&srv, &admin, &serde_json::json!({ "op": "right", "id": sc_id, "account": anna_id, "level": 1 })).unwrap();
+        let r = vmv("ph-anna", &p("Carl/H"), false);
+        assert!(r.as_ref().is_err_and(|e| e.contains("Schreibrecht")), "Anna liest Carl nur: {r:?}");
+        assert!(vmv("ph-ben", &p("Familie/H"), false).is_err(), "Konto nicht aktiv");
+        // Mitglied: fremdes Handy im Wähler nein, globales Ziel mit „Verwalter“-Meldung
+        assert!(dl(&sa, "ph-ben", "").is_err_and(|e| e.contains("nicht dein Handy")));
+        assert!(run_cmd(&srv, sa.clone(), "target_move", serde_json::json!({ "kind": "photos", "path": fam_h, "apply": false })).is_err_and(|e| e.contains("Verwalter")));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
