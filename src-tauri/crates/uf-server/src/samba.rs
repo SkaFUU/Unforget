@@ -207,6 +207,35 @@ pub fn rmtree(path: &str, keep: &[String]) -> Result<(), String> {
     call_t(&["rmtree", path], Some(&serde_json::to_string(keep).map_err(|e| e.to_string())?), 1800).map(|_| ())
 }
 
+/// 1.2.7 Protokoll: neue full_audit-Zeilen ab dem Zeiger (leer = letzte 5 Minuten). Ok(None) = kein Helfer.
+/// Antwort: (neuer Zeiger, [(Zeit µs, Zeile)], mehr vorhanden)
+pub type AuditBatch = (String, Vec<(i64, String)>, bool);
+pub fn audit_read(cursor: &str) -> Result<Option<AuditBatch>, String> {
+    if helper().is_none() {
+        return Ok(None);
+    }
+    let s = call_t(&["audit-read", cursor], None, 30)?;
+    let v: Value = serde_json::from_str(&s).map_err(|e| format!("Samba-Helfer: {e}"))?;
+    let lines = serde_json::from_value(v["lines"].clone()).map_err(|e| format!("Samba-Helfer: {e}"))?;
+    Ok(Some((v["cursor"].as_str().unwrap_or(cursor).to_string(), lines, v["more"].as_bool().unwrap_or(false))))
+}
+
+/// 1.2.7 Protokoll vollständig (journald-Grenze, siehe unforget-nas audit_ratelimit): None = kein Helfer,
+/// Some(true) = eingerichtet oder freigegeben (Marke da; die Datei folgt beim Einschalten von Samba)
+pub fn audit_full_state() -> Option<bool> {
+    helper()?;
+    let p = |f: &str| std::path::Path::new(f).exists();
+    Some(p("/etc/systemd/journald.conf.d/unforget-audit.conf") || p("/etc/unforget/own-ct"))
+}
+
+/// Marke setzen und die Grenze anheben (Helfer prüft: nur im LXC-Container)
+pub fn audit_full() -> Result<String, String> {
+    if helper().is_none() {
+        return Err("Samba ist auf diesem Server nicht eingerichtet (Dienst unforget-nas fehlt).".into());
+    }
+    call(&["audit-full"], None)
+}
+
 /// 0.4.1 Samba-Schalter (Verwalten → Freigaben): ein = erst die aktuellen Freigaben schreiben, dann smbd/nmbd/wsdd
 /// einschalten; aus = ausschalten. Alles ueber den Helfer; unforget.conf und Konten bleiben.
 pub fn switch(c: &Connection, auth: &Auth, on: bool) -> Result<String, String> {
