@@ -261,6 +261,11 @@ pub struct Remap {
 /// Ziel wechselt von old nach new: was unter old ankam, im neuen Ordner suchen – erst an derselben Stelle (Ordner
 /// verschoben/kopiert), sonst über die Prüfsumme (Fotos) irgendwo darin. apply = Einträge umschreiben; sonst nur zählen.
 pub fn remap(c: &Connection, old: &Path, new: &Path, apply: bool) -> Result<Remap> {
+    remap_dev(c, old, new, apply, None)
+}
+
+/// 1.2.6: wie remap, mit device nur die Einträge dieses Handys (eigenes Ziel eines Handys, move_phone)
+pub fn remap_dev(c: &Connection, old: &Path, new: &Path, apply: bool, device: Option<&str>) -> Result<Remap> {
     let ob = norm(old);
     let mut out = Remap::default();
     if ob == norm(new) {
@@ -268,15 +273,15 @@ pub fn remap(c: &Connection, old: &Path, new: &Path, apply: bool) -> Result<Rema
     }
     // Fotos (received): Zeile, Hash, Rest unter old
     let rec: Vec<(i64, String, String)> = c
-        .prepare("SELECT rowid, hash, path FROM received")?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+        .prepare("SELECT rowid, hash, path FROM received WHERE ?1 IS NULL OR device=?1")?
+        .query_map([device], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
         .filter_map(|r| r.ok())
         .filter_map(|(id, h, p)| under(&ob, &p).map(|rest| (id, h, rest)))
         .collect();
     // Regeln (sync_file): Zeile, Größe, Prüfsumme, Rest unter old
     let rul: Vec<(i64, i64, String, String)> = c
-        .prepare("SELECT rowid, size, hash, pc_path FROM sync_file WHERE owner LIKE 'rule:%'")?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+        .prepare("SELECT rowid, size, hash, pc_path FROM sync_file WHERE owner LIKE 'rule:%' AND (?1 IS NULL OR device=?1)")?
+        .query_map([device], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
         .filter_map(|r| r.ok())
         .filter_map(|(id, s, h, p)| under(&ob, &p).map(|rest| (id, s, h, rest)))
         .collect();
@@ -408,8 +413,58 @@ pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bo
             None => {
                 crate::syncrules::move_rule_targets(c, &old, new)?;
                 db::setting_set(c, "syncTarget", &serde_json::json!(path))?;
+                // 1.2.6: festgehaltene Handy-Ziele (phoneBase:) am alten Ort ziehen mit
+                let pins: Vec<String> = c
+                    .prepare("SELECT key, value FROM setting WHERE key LIKE 'phoneBase:%'")?
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .filter_map(|x| x.ok())
+                    .filter(|(_, v)| serde_json::from_str::<String>(v).is_ok_and(|p| norm(Path::new(&p)) == norm(&old)))
+                    .map(|(k, _)| k)
+                    .collect();
+                for k in pins {
+                    db::setting_set(c, &k, &serde_json::json!(path))?;
+                }
             }
         }
+        recheck(c)?;
+    }
+    Ok(res)
+}
+
+/// 1.2.6: eigenes Ziel EINES Handys (phoneBase:<Gerät>) – Mitglied für sein Handy, Verwalter für das Handy eines
+/// Kontos. Das globale syncTarget und andere Handys bleiben; umgestellt werden nur Einträge und Regeln dieses Handys.
+pub fn move_phone(c: &Connection, device: &str, new: &Path, apply: bool) -> Result<Remap> {
+    if in_data_dir(c, new) {
+        anyhow::bail!(IN_DATA);
+    }
+    let key = format!("phoneBase:{device}");
+    let path = new.to_string_lossy().to_string();
+    let Some(old) = crate::syncwire::base_of(c, device)?.filter(|o| o.is_absolute() && norm(o) != norm(new)) else {
+        if apply {
+            db::setting_set(c, &key, &serde_json::json!(path))?;
+        }
+        return Ok(Default::default());
+    };
+    // Ziel lag im Datenordner: nur der Ordner dieses Handys zieht mit
+    let from_data = in_data_dir(c, &old);
+    if apply && from_data {
+        let f = crate::syncwire::safe_name(&crate::syncwire::peer_folder(c, device).unwrap_or_default());
+        if !f.is_empty() && old.join(&f).is_dir() {
+            migrate(&old.join(&f), &new.join(&f))?;
+        }
+    }
+    let mut res = remap_dev(c, &old, new, apply, Some(device))?;
+    if !apply && from_data {
+        res.here = res.total;
+        res.fresh = 0;
+    }
+    if apply {
+        res.old = old.to_string_lossy().into();
+        std::fs::create_dir_all(new)?;
+        mark(c, new);
+        clear(c, new)?;
+        crate::syncrules::move_rule_targets_dev(c, &old, new, Some(device))?;
+        db::setting_set(c, &key, &serde_json::json!(path))?;
         recheck(c)?;
     }
     Ok(res)
