@@ -549,7 +549,15 @@ fn handle(srv: &Srv, mut req: Request) {
             return;
         };
         let cmd = cmd.to_string();
-        let resp = match run_cmd(srv, scope, &cmd, args) {
+        let t0 = std::time::Instant::now();
+        let r = run_cmd(srv, scope, &cmd, args);
+        // 1.2.5: langsame Befehle ins Protokoll (nur Name und Dauer) – zeigt, ob die Oberfläche auf die Datenbank
+        // oder die Rechenlast wartet; events/Hochladen laufen oben getrennt
+        let ms = t0.elapsed().as_millis();
+        if ms >= 2000 {
+            uf_core::uflog!("server", "langsam: {cmd} {ms} ms");
+        }
+        let resp = match r {
             Ok(v) => json_resp(&v),
             Err(e) => text(400, &e),
         };
