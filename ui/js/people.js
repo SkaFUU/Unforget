@@ -354,7 +354,7 @@ const People = (() => {
     closeMenu();
     const p = view;
     const info = document.getElementById('pplInfo');
-    if (!p) { box.replaceChildren(h('div', { class: 'hint pad' }, T('Lade …'))); reload(); return; }
+    if (!p) { box.replaceChildren(h('div', { class: 'hint pad loading' }, T('Lade …'))); reload(); return; }
     faceById = new Map();
     for (const g of p.groups) for (const f of g.faces) faceById.set(f.id, f);
     for (const f of p.unassigned) faceById.set(f.id, f);
@@ -659,7 +659,7 @@ const People = (() => {
           await Api.invoke('people_birth', { name: g.name, birth: v }).then(() => reload(), err => { Ask.alert(T(String(err))); e.target.value = g.birth || ''; });
         } }),
         h('span', { class: 'hint' }, T('Hilft, Kinder über die Jahre richtig zuzuordnen. Bei Erwachsenen nicht nötig.'))),
-      tl ? grid : h('div', { class: 'hint pad' }, T('Lade …')));
+      tl ? grid : h('div', { class: 'hint pad loading' }, T('Lade …')));
     box.scrollTop = 0;
   }
 
@@ -694,8 +694,9 @@ const People = (() => {
   }
   // beim Wechsel in den Bereich: aktuellen Stand holen
   const show = () => { ghosts.clear(); seen.clear(); taken.clear(); if (view) render(); reload(); };
-  // Bibliothek hat sich geaendert (Indexlauf): nur neu laden, wenn sichtbar
-  const changed = () => { if (App.view === 'people' && !document.querySelector('.quiz')) reload(); else view = null; };
+  // Bibliothek hat sich geaendert (Indexlauf): nur neu laden, wenn sichtbar. 1.2.6 A3: versteckt bleibt der alte Stand
+  // stehen – show() zeichnet ihn sofort und tauscht nach reload (statt „Lade …“ beim Zurückkehren)
+  const changed = () => { if (App.view === 'people' && !document.querySelector('.quiz')) reload(); };
 
   return { init, show, changed, reload, render, byYear, nameMenu: showMenu, toast, cover, get view() { return view; } };
 })();
