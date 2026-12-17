@@ -120,6 +120,10 @@ button.li:hover:not(:disabled) { background:var(--tabh); }
 .note.lost { background:color-mix(in srgb, var(--danger-fill) 13%, var(--panel)); border:1px solid var(--danger-fill); flex:none; }
 .note.lost > .ic { color:var(--danger-fill); }
 .note .pbar { margin-top:6px; }
+/* 1.2.5: „Wohin sichern?“ – Vorschlag mit Pfad, Knöpfe rechts */
+.note .sub { margin-top:2px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.note .sub .path { font-family:ui-monospace, Consolas, monospace; }
+.note .row-btns { display:flex; gap:8px; flex:none; flex-wrap:wrap; justify-content:flex-end; }
 /* Fortschrittsbalken */
 .pbar { height:4px; border-radius:2px; background:var(--btn); overflow:hidden; }
 .pbar i { display:block; height:100%; width:0; background:var(--brand); transition:width .3s; }
@@ -1564,7 +1568,7 @@ html .set-sec .field.check > .hint { grid-column:1 / -1; }
 .ph-line.ok .ic { color:var(--ok); } .ph-line.warn .ic { color:var(--warn-ink); }
 .ph-line .ic { width:18px; height:18px; }
 .ph-target b { color:var(--fg); }
-.ph-dlg { display:flex; flex-direction:column; gap:8px; min-width:min(520px, 80vw); }
+.ph-dlg { display:flex; flex-direction:column; gap:8px; min-width:min(472px, 80vw); }
 .ph-dlg p { margin:0; }
 /* Einfach */
 .sf-simple { flex:none; }
