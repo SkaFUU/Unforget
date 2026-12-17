@@ -8,11 +8,11 @@ if (App.mobile) document.documentElement.classList.add('mobile');
   // Aufbau (docs/konzept-bedienung.md): oben ansehen (Fotos, Alben, Karte, Dokumente, Personen), darunter verwalten
   // (Ordner, Handys; ab 0.4 Speicher), unten Papierkorb und Einstellungen. „tools“ hat keinen Menüpunkt mehr: Ordnen,
   // Exportieren und Verlauf öffnen sich aus „Ordner“. Handy: Fotos · Alben · Dateien · Sichern · Mehr (0.4).
-  const VIEWS = ['photos', 'albums', 'map', 'docs', 'people', 'files', 'folders', 'phones', 'backup', 'shares', 'users', 'tools', 'trash', 'settings'];
+  const VIEWS = ['photos', 'albums', 'map', 'docs', 'people', 'files', 'folders', 'phones', 'backup', 'shares', 'users', 'audit', 'tools', 'trash', 'settings'];
   // nur für Verwalter am Server (Menüpunkte .srv-admin)
   const ADMIN_VIEWS = ['shares', 'users'];
   // Handy: diese Bereiche liegen hinter „Mehr“
-  const MORE = ['map', 'people', 'folders', 'tools', 'trash', 'settings', 'shares', 'users'];
+  const MORE = ['map', 'people', 'folders', 'tools', 'trash', 'settings', 'shares', 'users', 'audit'];
   // welcher Menüpunkt leuchtet (Unterseiten gehören zu ihrem Bereich)
   // 0.4: „Ordner“ heißt „Dateien“; Ordnen/Exportieren und die Fotos-Ordneransicht öffnen sich aus „Dateien“
   const NAV_OF = { tools: 'files', folders: 'files' };
@@ -21,6 +21,8 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     if (!VIEWS.includes(v)) v = 'photos';
     // M9: Verwalter-Ansichten nur für Verwalter – auch nicht über die gemerkte Ansicht eines anderen Kontos im selben Browser
     if (Api.server && App.role !== 'admin' && ADMIN_VIEWS.includes(v)) v = 'photos';
+    // 1.2.7 Protokoll gibt es nur am Server (jedes Konto: seine Freigaben)
+    if (v === 'audit' && !Api.server) v = 'photos';
     // „Sichern“ gibt es nur am Handy, „Handys“ nur an PC und Server
     if (v === 'backup' && (!App.mobile || Api.server)) v = 'phones';
     if (v === 'phones' && App.mobile && !Api.server) v = 'backup';
@@ -53,6 +55,7 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     if (v === 'files') FileMan.show();
     if (v === 'shares') Nas.shares();
     if (v === 'users') Nas.users();
+    if (v === 'audit') Audit.page();
     if (v === 'phones') Phones.page();
     if (v === 'docs') Docs.show();
     if (v === 'tools') Tools.show();
