@@ -614,7 +614,12 @@ pub fn safe_name(s: &str) -> String {
 /// folder = fester Ordner des Geraets (peer_folder)
 /// Ziel eines Handys ohne den Handy-Ordner: 0.4 die eigene Freigabe des Besitzers (Server, Konto), sonst der
 /// Sicherungsordner (syncTarget). None = nichts eingestellt.
+/// 1.2.6: zuerst ein festgehaltenes Ziel (phoneBase:<Gerät>, gesetzt, als die eigene Freigabe nachträglich markiert
+/// oder aufgehoben wurde – ein bestätigtes Ziel wechselt nicht still).
 pub fn base_of(c: &Connection, device: &str) -> Result<Option<PathBuf>> {
+    if let Some(p) = db::setting_get(c, &format!("phoneBase:{device}"))?.and_then(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)) {
+        return Ok(Some(p));
+    }
     if let Some(sh) = crate::nas::phone_owner(c, device)?.map(|a| crate::nas::personal_share(c, a)).transpose()?.flatten() {
         return Ok(Some(PathBuf::from(sh.path)));
     }
