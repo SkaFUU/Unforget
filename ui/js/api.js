@@ -8,7 +8,7 @@ const Api = (() => {
   const tauri = (location.hostname === 'tauri.localhost' || location.protocol === 'tauri:') ? window.__TAURI__ : null;
   const server = !tauri;
   // Befehle, die es nur mit Tauri gibt (Fenster, Updater)
-  const NATIVE = new Set(['update_check', 'update_install', 'share_files', 'tray_status', 'bg_apply', 'autostart_get', 'autostart_set']);
+  const NATIVE = new Set(['update_check', 'update_install', 'share_files', 'tray_status', 'bg_apply', 'autostart_get', 'autostart_set', 'test_build']);
   let invoke, listen;
   // Verbindung zum Server (nur Browser): Hinweisband oben, solange er nicht antwortet (M06), bzw. nach einem Update
   // „Neue Version – neu laden“ (M05). Ein Band, kein Fenster: die Seite bleibt bedienbar.
