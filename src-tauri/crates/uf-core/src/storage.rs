@@ -170,6 +170,7 @@ pub fn apply_restore(data_dir: &Path) -> Result<bool> {
         return Ok(false);
     }
     let db = data_dir.join(DB_FILE);
+    crate::db::let_go(&db);
     if db.exists() {
         let keep = data_dir.join("unforget.vor-wiederherstellung.db");
         let _ = fs::remove_file(&keep);
