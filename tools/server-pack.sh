@@ -13,7 +13,8 @@ sed -n "/^  cat >\"\$1\" <<'UPD'\$/,/^UPD\$/p" proxmox/unforget.sh | sed '1d;$d'
   || { echo "Proxmox-Script: eingebetteter Updater veraltet – node tools/sync-updater.mjs" >&2; exit 1; }
 mkdir -p "${1:-src-tauri/target}"
 T=$(cd "${1:-src-tauri/target}" && pwd)
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+# 1.2.7 H-d: Quellen mit CRLF (Windows-Checkout) – sonst endet der Ordnername auf \r
+V=$(tr -d '\r' < src-tauri/Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
 N="unforget-server-$V"
 W=$(mktemp -d)
 P="$W/$N"
