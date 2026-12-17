@@ -491,11 +491,22 @@ const Tools = (() => {
   async function renderHistory(body) {
     const intro = h('div', { class: 'hint' }, T('Jeder Lauf von „Ordnen“ lässt sich zurücknehmen.'), ' ',
       Util.info(T('Kopien werden entfernt (nur wenn sie noch genau dem Original gleichen), verschobene Dateien kommen an ihren alten Platz.')));
-    const list = h('div', { class: 'jr-list list' }, h('div', { class: 'li hint' }, T('Lade …')));
-    body.append(intro, list);
-    journals = await Api.invoke('journal_list').catch(() => []);
+    // 1.2.6 A3: erst laden, dann tauschen – der zuletzt geholte Verlauf steht sofort da, der neue ersetzt ihn
+    const wrap = h('div', {});
+    body.append(wrap);
     const mode = m => ({ copy: T('Kopiert'), move: T('Verschoben'), inplace: T('Umsortiert') }[m] || m);
-    if (!journals.length) { intro.remove(); list.replaceWith(Util.blank('i-undo', T('Noch nichts geordnet'), T('Hier steht jeder Lauf von „Ordnen“ – und lässt sich zurücknehmen.'))); return; }
+    if (journals) drawHistory(wrap, intro, mode);
+    else wrap.append(h('div', { class: 'jr-list list' }, h('div', { class: 'li hint loading' }, T('Lade …'))));
+    const old = JSON.stringify(journals);
+    const fresh = await Api.invoke('journal_list').catch(() => []);
+    if (!wrap.isConnected || (journals && JSON.stringify(fresh) === old)) return;
+    journals = fresh;
+    drawHistory(wrap, intro, mode);
+  }
+  function drawHistory(wrap, intro, mode) {
+    if (!journals.length) { wrap.replaceChildren(Util.blank('i-undo', T('Noch nichts geordnet'), T('Hier steht jeder Lauf von „Ordnen“ – und lässt sich zurücknehmen.'))); return; }
+    const list = h('div', { class: 'jr-list list' });
+    wrap.replaceChildren(intro, list);
     list.replaceChildren(...(journals.map(j => h('div', { class: 'jr li' },
       h('div', { class: 'jr-main grow' },
         h('b', {}, mode(j.mode)), ' · ', Util.fmtDateTime(new Date(j.created)),
@@ -512,14 +523,28 @@ const Tools = (() => {
   // ---------- Papierkorb ----------
   // zwei Quellen: Fotos/Dokumente der Bibliothek (trash_*, mit Vorschau) und übrige Dateien aus „Dateien“ bzw. dem
   // Explorer (fm_trash_*, 0.4: Papierkorb je Freigabe). Eine Leiste für beide; ohne Auswahl wirkt sie auf alles.
-  let trashSel = new Set(), fileSel = new Set();
+  // 1.2.6 A3: erst laden, dann tauschen – der zuletzt geholte Stand steht sofort da; Antippen zur Auswahl zeichnet nur
+  // Kachel und Leiste neu (kein Neuladen, die Scrollstelle bleibt)
+  let trashSel = new Set(), fileSel = new Set(), trashData = null;
   async function renderTrash(body) {
-    const box = h('div', {}, h('div', { class: 'hint' }, T('Lade …')));
+    const box = h('div', {});
     body.append(box);
+    if (trashData) drawTrash(box);
+    else box.append(h('div', { class: 'hint loading' }, T('Lade …')));
+    const old = JSON.stringify(trashData);
+    let err = null;
     const [items, files] = await Promise.all([
-      Api.invoke('trash_list').catch(e => { box.textContent = I18n.msg(String(e)); return null; }),
+      Api.invoke('trash_list').catch(e => { err = I18n.msg(String(e)); return null; }),
       Api.invoke('fm_trash_list').catch(() => [])]);
-    if (!items) return;
+    if (!box.isConnected) return;
+    if (!items) { trashData = null; box.replaceChildren(h('div', { class: 'hint' }, err)); return; }
+    const fresh = { items, files };
+    if (JSON.stringify(fresh) === old) return;
+    trashData = fresh;
+    drawTrash(box);
+  }
+  function drawTrash(box) {
+    const { items, files } = trashData;
     const ids = new Set(items.map(x => x.id));
     trashSel = new Set([...trashSel].filter(id => ids.has(id)));
     const fps = new Set(files.map(x => x.path));
@@ -538,25 +563,44 @@ const Tools = (() => {
         }
         if (failed.length) Ask.alert(T('{0} Dateien:', failed.length) + '\n' + failed.slice(0, 15).join('\n'));
       } catch (e) { Ask.alert(T(String(e))); }
+      // 1.2.6 A4: Erledigtes gleich weg (nicht erst nach dem Neuladen); Fehlgeschlagenes bringt der frische Stand zurück
+      if (trashData) trashData = all ? { items: [], files: [] }
+        : { items: items.filter(x => !trashSel.has(x.id)), files: files.filter(x => !fileSel.has(x.path)) };
       trashSel.clear(); fileSel.clear();
       render();
     };
-    const n = trashSel.size + fileSel.size, total = items.length + files.length;
-    const bar = h('div', { class: 'row trash-bar' },
-      h('b', {}, n ? T('{0} ausgewählt', nf(n)) : T('{0} Dateien · {1}', nf(total), Util.fmtBytes(size))),
-      Util.info(T('Antippen wählt aus. Gelöschtes liegt im Ordner „.unforget-papierkorb“ seines Bibliotheksordners. „Wiederherstellen“ legt es an den alten Platz zurück, „Endgültig löschen“ entfernt es (auf lokalen Laufwerken über den Windows-Papierkorb).\n\n„Sicherung“ = das Original eines gedrehten oder zugeschnittenen Fotos. Wiederherstellen macht die Bearbeitung rückgängig; endgültig löschen behält die bearbeitete Version.')),
-      n ? h('button', { onclick: () => { trashSel.clear(); fileSel.clear(); render(); } }, T('Auswahl aufheben')) : null,
-      h('div', { class: 'grow' }),
-      h('button', { class: 'primary', onclick: () => run(false) }, n ? T('Wiederherstellen') : T('Alle wiederherstellen')),
-      h('button', { class: 'danger', onclick: () => run(true, n ? T('{0} Dateien endgültig löschen?', nf(n)) : T('Papierkorb leeren? Alle {0} Dateien werden endgültig gelöscht.', nf(total))) },
-        n ? T('Endgültig löschen') : T('Papierkorb leeren')));
+    const total = items.length + files.length;
+    const mkBar = () => {
+      const n = trashSel.size + fileSel.size;
+      return h('div', { class: 'row trash-bar' },
+        h('b', {}, n ? T('{0} ausgewählt', nf(n)) : T('{0} Dateien · {1}', nf(total), Util.fmtBytes(size))),
+        Util.info(T('Antippen wählt aus. Gelöschtes liegt im Ordner „.unforget-papierkorb“ seines Bibliotheksordners. „Wiederherstellen“ legt es an den alten Platz zurück, „Endgültig löschen“ entfernt es (auf lokalen Laufwerken über den Windows-Papierkorb).\n\n„Sicherung“ = das Original eines gedrehten oder zugeschnittenen Fotos. Wiederherstellen macht die Bearbeitung rückgängig; endgültig löschen behält die bearbeitete Version.')),
+        n ? h('button', { onclick: clearSel }, T('Auswahl aufheben')) : null,
+        h('div', { class: 'grow' }),
+        h('button', { class: 'primary', onclick: () => run(false) }, n ? T('Wiederherstellen') : T('Alle wiederherstellen')),
+        h('button', { class: 'danger', onclick: () => run(true, n ? T('{0} Dateien endgültig löschen?', nf(n)) : T('Papierkorb leeren? Alle {0} Dateien werden endgültig gelöscht.', nf(total))) },
+          n ? T('Endgültig löschen') : T('Papierkorb leeren')));
+    };
+    let bar = mkBar();
+    const reBar = () => { const b = mkBar(); bar.replaceWith(b); bar = b; };
+    function clearSel() {
+      trashSel.clear(); fileSel.clear();
+      box.querySelectorAll('.tile.sel').forEach(t => t.classList.remove('sel'));
+      box.querySelectorAll('.fm-item.on').forEach(t => { t.classList.remove('on'); t.setAttribute('aria-selected', 'false'); });
+      reBar();
+    }
     // übrige Dateien als Liste (wie „Dateien“); Antippen wählt aus
     const fileList = files.length ? h('div', {},
       items.length ? h('h3', { class: 'trash-sub' }, T('Weitere Dateien')) : null,
       h('div', { class: 'fm-list list' }, files.map(x => h('div', {
         class: 'fm-item' + (fileSel.has(x.path) ? ' on' : ''), role: 'option', tabindex: '0', 'aria-selected': String(fileSel.has(x.path)),
         title: `${T('Alter Ort')}: ${x.orig}\n${T('Gelöscht')}: ${Util.fmtDateTime(new Date(x.deleted))}`,
-        onclick: () => { fileSel.has(x.path) ? fileSel.delete(x.path) : fileSel.add(x.path); render(); },
+        onclick: e => {
+          const on = !fileSel.has(x.path);
+          on ? fileSel.add(x.path) : fileSel.delete(x.path);
+          e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-selected', String(on));
+          reBar();
+        },
         onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } },
       }, h('span', { class: 'fm-ic' }, Util.icon(x.dir ? 'i-folders' : 'i-file')),
         h('span', { class: 'fm-name ell' }, x.name, h('span', { class: 'hint' }, ' · ' + x.orig.replace(/[\\/][^\\/]*$/, ''))),
@@ -567,7 +611,12 @@ const Tools = (() => {
       title: x.kind === 'backup'
         ? `${x.path}\n${T('Sicherung des Originals vor dem Bearbeiten – „Wiederherstellen“ ersetzt die bearbeitete Version wieder durch das Original.')}`
         : `${x.path}\n${T('Gelöscht')}: ${Util.fmtDateTime(new Date(x.deleted))}`,
-      onclick: () => { trashSel.has(x.id) ? trashSel.delete(x.id) : trashSel.add(x.id); render(); },
+      onclick: e => {
+        const on = !trashSel.has(x.id);
+        on ? trashSel.add(x.id) : trashSel.delete(x.id);
+        e.currentTarget.classList.toggle('sel', on);
+        reBar();
+      },
     }, h('img', { 'data-src': Api.thumb(x.asset_id), draggable: 'false', onerror: e => e.target.parentNode.classList.add('broken') }),
       h('span', { class: 'chk' }),
       x.kind === 'backup' ? h('span', { class: 'tbadge' }, T('Sicherung')) : null)));
@@ -619,7 +668,7 @@ const Tools = (() => {
     return { files, bytes };
   }
   async function renderDups(body) {
-    if (!dups && !dupErr) { body.append(h('div', { class: 'hint' }, T('Lade …'))); await loadDups(); if (tab === 'dups' && App.view === 'tools') render(); return; }
+    if (!dups && !dupErr) { body.append(h('div', { class: 'hint loading' }, T('Lade …'))); await loadDups(); if (tab === 'dups' && App.view === 'tools') render(); return; }
     if (dupErr) { body.append(h('div', { class: 'warn' }, dupErr)); return; }
     if (!dups.groups.length) {
       body.append(Util.blank('i-check', T('Keine doppelten Dateien'), T('Jede Datei liegt nur einmal in der Bibliothek.')));
