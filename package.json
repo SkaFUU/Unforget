@@ -1,6 +1,6 @@
 {
   "name": "unforget",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "private": true,
   "description": "Unforget – photos, videos and documents on your phone, PC and own server, without the cloud. Successor of Sort My Pictures.",
   "scripts": {
