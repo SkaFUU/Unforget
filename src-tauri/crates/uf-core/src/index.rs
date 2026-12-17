@@ -300,7 +300,7 @@ struct Stats {
 
 fn write_batch(c: &mut Connection, root: &Root, batch: Vec<(Entry, Result<(String, Meta)>)>, old: &HashMap<String, Existing>, cfg: &DateCfg, st: &Stats) -> Result<()> {
     let root_id = root.id;
-    let tx = c.transaction()?;
+    let (tx, t_tx) = crate::db::tx_begin(c, "Einlesen")?;
     for (e, r) in batch {
         let area = asset_area(root.area.as_str(), &e.ext);
         let (hash, m) = match r {
@@ -362,8 +362,7 @@ fn write_batch(c: &mut Connection, root: &Root, batch: Vec<(Entry, Result<(Strin
             }
         }
     }
-    tx.commit()?;
-    Ok(())
+    crate::db::tx_end(tx, "Einlesen", t_tx)
 }
 
 /// Messung je Einlese-Lauf (0.3.0, Handy schlank): Zeit je Schritt, ueber alle Threads summiert (CPU-Zeit-artig)
@@ -590,7 +589,6 @@ struct MediaJob {
 
 struct MediaResult {
     id: i64,
-    hash: String,
     thumb: Option<bool>,
     faces: Option<Result<Vec<Face>, String>>,
 }
@@ -606,7 +604,7 @@ fn media_one(j: &MediaJob, cache: &Cache, opts: &Opts, det: &mut Option<Result<D
 }
 
 fn media_one_(j: &MediaJob, cache: &Cache, opts: &Opts, det: &mut Option<Result<Detector, String>>) -> MediaResult {
-    let mut r = MediaResult { id: j.id, hash: j.hash.clone(), thumb: None, faces: None };
+    let mut r = MediaResult { id: j.id, thumb: None, faces: None };
     let dst = cache.thumb_path(&j.hash);
     if j.need_faces {
         let fo = opts.faces.as_ref().unwrap();
@@ -634,6 +632,16 @@ fn media_one_(j: &MediaJob, cache: &Cache, opts: &Opts, det: &mut Option<Result<
     } else if j.need_thumb {
         r.thumb = Some(dst.exists() || thumbs::make_thumb(&j.path, j.video, &dst, opts.engine).is_ok());
     }
+    // 1.2.6: Gesichtsausschnitte hier schreiben, nicht in der Transaktion (Datei-I/O hielt die Schreibsperre)
+    if let Some(Ok(fs)) = &r.faces {
+        for (i, f) in fs.iter().enumerate() {
+            let p = cache.face_path(&j.hash, i);
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(&p, &f.crop);
+        }
+    }
     r
 }
 
@@ -655,7 +663,8 @@ pub fn blob_to_emb(b: &[u8]) -> Vec<f32> {
 }
 
 /// Gesichter eines Assets speichern. Namen von frueher erkannten Gesichtern an derselben Stelle bleiben erhalten.
-fn store_faces(tx: &Connection, cache: &Cache, id: i64, hash: &str, faces: &[Face]) -> Result<()> {
+/// (Die Ausschnitte schreibt schon media_one_ – hier nur Datenbank, die Schreibsperre bleibt kurz.)
+fn store_faces(tx: &Connection, id: i64, faces: &[Face]) -> Result<()> {
     // bisherige Zuordnungen merken
     // (auch Gesichter, die nur „sicher nicht diese Person“ haben)
     let mut prev: Vec<([f64; 4], Option<i64>, Option<String>, Vec<i64>)> = Vec::new();
@@ -681,11 +690,6 @@ fn store_faces(tx: &Connection, cache: &Cache, id: i64, hash: &str, faces: &[Fac
             params![id, i as i64, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3], f.score, f.q, emb_to_blob(&f.emb), faces::MODEL_VER],
         )?;
         ids.push(tx.last_insert_rowid());
-        let p = cache.face_path(hash, i);
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(&p, &f.crop);
     }
     // Zuordnungen auf das Gesicht an derselben Stelle uebertragen
     let now = db::now_ms();
@@ -781,7 +785,7 @@ fn make_media(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress
         // Schreiben in Paketen (eine Transaktion je ~32 Ergebnisse)
         let mut batch = Vec::new();
         let mut flush = |batch: &mut Vec<MediaResult>, p: &mut Progress| -> Result<()> {
-            let tx = c.transaction()?;
+            let (tx, t_tx) = crate::db::tx_begin(&mut c, "Vorschau/Gesichter")?;
             for r in batch.drain(..) {
                 if let Some(ok) = r.thumb {
                     tx.execute("UPDATE asset SET thumb=? WHERE id=?", (if ok { 1 } else { -1 }, r.id))?;
@@ -791,7 +795,7 @@ fn make_media(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress
                 }
                 match &r.faces {
                     Some(Ok(fs)) => {
-                        store_faces(&tx, cache, r.id, &r.hash, fs)?;
+                        store_faces(&tx, r.id, fs)?;
                         tx.execute("INSERT OR REPLACE INTO job(asset_id, step, ver, state, err) VALUES(?, 'faces', ?, 1, NULL)", (r.id, faces::MODEL_VER))?;
                     }
                     Some(Err(e)) => {
@@ -802,8 +806,7 @@ fn make_media(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress
                 }
                 p.done += 1;
             }
-            tx.commit()?;
-            Ok(())
+            crate::db::tx_end(tx, "Vorschau/Gesichter", t_tx)
         };
         for r in rx {
             batch.push(r);
@@ -860,7 +863,7 @@ fn make_clip(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress,
         });
         let ok: Vec<Vec<f32>> = prep.iter().flatten().cloned().collect();
         let mut embs = if ok.is_empty() { Vec::new() } else { vis.embed(&ok)? }.into_iter();
-        let tx = c.transaction()?;
+        let (tx, t_tx) = crate::db::tx_begin(&mut c, "Inhaltssuche")?;
         for ((id, _), pr) in chunk.iter().zip(&prep) {
             let blob = if pr.is_some() { embs.next().map(|e| crate::clip::to_blob(&e)) } else { None };
             if blob.is_none() {
@@ -868,7 +871,7 @@ fn make_clip(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress,
             }
             tx.execute("INSERT OR REPLACE INTO clip(asset_id, model, emb) VALUES(?1, ?2, ?3)", params![id, spec.id, blob])?;
         }
-        tx.commit()?;
+        crate::db::tx_end(tx, "Inhaltssuche", t_tx)?;
         p.done += chunk.len() as u64;
         p.secs = t0.elapsed().as_secs_f64();
         report(p, false);
@@ -998,7 +1001,7 @@ fn make_docs(db: &Db, cache: &Cache, opts: &Opts, cfg: &DateCfg, ctrl: &Ctrl, p:
                 })
                 .collect()
         });
-        let tx = c.transaction()?;
+        let (tx, t_tx) = crate::db::tx_begin(&mut c, "Dokumenttext")?;
         for (j, r) in chunk.iter().zip(res) {
             match r {
                 Ok(ex) => {
@@ -1030,7 +1033,7 @@ fn make_docs(db: &Db, cache: &Cache, opts: &Opts, cfg: &DateCfg, ctrl: &Ctrl, p:
                 }
             }
         }
-        tx.commit()?;
+        crate::db::tx_end(tx, "Dokumenttext", t_tx)?;
         p.done += chunk.len() as u64;
         p.secs = t0.elapsed().as_secs_f64();
         report(p, false);
