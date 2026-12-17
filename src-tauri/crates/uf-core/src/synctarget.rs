@@ -53,6 +53,26 @@ fn norm(p: &Path) -> String {
     crate::library::norm_path(&p.to_string_lossy())
 }
 
+/// 1.2.5: Meldung, wenn ein Sicherungsziel im Datenordner von Unforget liegt (am Server meist die Systemplatte)
+pub const IN_DATA: &str = "Sicherungsziel liegt im Datenordner von Unforget – bitte einen Ordner auf dem Datenlaufwerk wählen (z. B. die eigene Freigabe)";
+
+static DATA_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Datenordner von Unforget (Ordner der Datenbank) – setzt die App beim Start; ohne (Tests, Werkzeuge) keine Prüfung
+pub fn set_data_dir(dir: &Path) {
+    let _ = DATA_DIR.set(norm(dir));
+}
+
+/// 1.2.5: Liegt der Pfad im Datenordner von Unforget? Dort nie Handyfotos ablegen: am Server ist das /var/lib/unforget
+/// auf der Systemplatte, die vollläuft; Sicherungen gehören auf das Datenlaufwerk.
+pub fn in_data_dir(_c: &Connection, p: &Path) -> bool {
+    DATA_DIR.get().is_some_and(|d| inside(d, &norm(p)))
+}
+
+fn inside(d: &str, x: &str) -> bool {
+    !d.is_empty() && (x == d || (x.len() > d.len() && x.starts_with(d) && x.as_bytes()[d.len()] == b'/'))
+}
+
 /// base + rel (mit „/“) als Pfad mit den Trennzeichen des Systems
 fn join_rel(base: &Path, rel: &str) -> PathBuf {
     let mut p = base.to_path_buf();
@@ -343,6 +363,9 @@ pub fn adopt(c: &Connection, old: Option<&Path>, new: &Path) -> Result<()> {
 /// Ziel wechseln – für den Sicherungsordner (rule None) und jede Regel (Some((Gerät, Regel))), ob verloren oder nicht:
 /// zählen (apply false); mit apply Pfade umschreiben, Kennung setzen, Einstellung bzw. Regel umstellen
 pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bool) -> Result<Remap> {
+    if in_data_dir(c, new) {
+        anyhow::bail!(IN_DATA);
+    }
     let rl = match rule {
         Some((dev, uid)) => Some(crate::syncrules::rule(c, dev, uid)?.ok_or_else(|| anyhow::anyhow!("Regel unbekannt"))?),
         None => None,
@@ -364,7 +387,17 @@ pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bo
         }
         return Ok(Default::default());
     };
+    // 1.2.5: Ziel lag im Datenordner (alter Standard am Server) -> Dateien ziehen mit um, doppelte werden übersprungen
+    let from_data = in_data_dir(c, &old);
+    if apply && from_data {
+        migrate(&old, new)?;
+    }
     let mut res = remap(c, &old, new, apply)?;
+    if !apply && from_data {
+        // was noch im alten Ordner liegt, wird mitgenommen – kommt also nicht neu
+        res.here = res.total;
+        res.fresh = 0;
+    }
     if apply {
         res.old = old.to_string_lossy().into();
         adopt(c, Some(&old), new)?;
@@ -380,6 +413,42 @@ pub fn move_to(c: &Connection, rule: Option<(&str, &str)>, new: &Path, apply: bo
         recheck(c)?;
     }
     Ok(res)
+}
+
+/// 1.2.5: Dateien aus dem alten Ziel (im Datenordner) an dieselbe Stelle im neuen verschieben. Liegt dort schon
+/// dieselbe Datei (ganzer Inhalt gleich), fällt die alte weg; liegt dort eine andere, bleibt die alte, wo sie ist.
+/// Ordner mit Punkt (Eingang, Papierkorb, Kennung) bleiben zurück.
+fn migrate(old: &Path, new: &Path) -> Result<()> {
+    let (mut moved, mut dup, mut kept) = (0usize, 0usize, 0usize);
+    for f in crate::syncrules::list_files(old) {
+        let src = join_rel(old, &f.rel);
+        let dst = join_rel(new, &f.rel);
+        if dst.exists() {
+            let same = matches!((full_hash(&src), full_hash(&dst)), (Ok(a), Ok(b)) if a == b);
+            if same {
+                std::fs::remove_file(&src)?;
+                dup += 1;
+            } else {
+                crate::uflog!("abgleich", "Umzug: {} liegt am neuen Ziel schon mit anderem Inhalt – bleibt im alten Ordner", f.rel);
+                kept += 1;
+            }
+            continue;
+        }
+        if let Some(p) = dst.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        if std::fs::rename(&src, &dst).is_err() {
+            // anderes Laufwerk: kopieren, Zeit übernehmen, dann löschen
+            std::fs::copy(&src, &dst)?;
+            if let Ok(t) = std::fs::metadata(&src).and_then(|m| m.modified()) {
+                let _ = std::fs::File::options().write(true).open(&dst).and_then(|h| h.set_modified(t));
+            }
+            std::fs::remove_file(&src)?;
+        }
+        moved += 1;
+    }
+    crate::uflog!("abgleich", "Umzug aus dem Datenordner: {moved} verschoben, {dup} doppelt übersprungen, {kept} behalten");
+    Ok(())
 }
 
 /// 1.2.2: Der alte Ordner nach „Ziel ändern“ enthält nur Kopien – so viele Dateien, so viele Bytes
@@ -531,6 +600,18 @@ mod tests {
         // alter Ordner weg: nichts
         assert!(old_copies(&dir.join("gibts-nicht"), &new).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1.2.5: Datenordner selbst und darunter zählt, ein Nachbar mit gleichem Anfang nicht
+    #[test]
+    fn data_dir_inside() {
+        let d = norm(Path::new("/var/lib/unforget"));
+        assert!(inside(&d, &norm(Path::new("/var/lib/unforget"))));
+        assert!(inside(&d, &norm(Path::new("/var/lib/unforget/Handys/A"))));
+        assert!(inside(&d, &norm(Path::new("/var/lib/unforget/"))));
+        assert!(!inside(&d, &norm(Path::new("/var/lib/unforget2/Handys"))));
+        assert!(!inside(&d, &norm(Path::new("/srv/fotos"))));
+        assert!(!inside("", "/x"));
     }
 
     /// neu / ok / verloren / alter Ordner ohne Kennung / missing bei „verloren“ / Wechsel mit Prüfsummen-Abgleich
@@ -693,6 +774,53 @@ mod tests {
         // dasselbe Ziel noch einmal: nichts zu tun
         assert_eq!(move_to(&c, Some(("ph", &uid)), &neu, false).unwrap().total, 0);
         assert!(move_to(&c, Some(("ph", "gibtsnicht")), &neu, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1.2.5: Ziel lag im Datenordner, neues Ziel hat schon Dateien aus einer früheren PC-Sicherung: Dateien ziehen
+    /// mit um (doppelte fallen weg), Regel landet wieder unter <Ziel>/<Handy>/Kamera, nichts kommt neu oder als „(2)“
+    #[test]
+    fn move_from_data_dir_with_existing() {
+        use crate::syncrules::{fput, need, save_rule, FPut, FileInfo};
+        let dir = std::env::temp_dir().join(format!("uf-tgtd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let db = db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        add_peer(&c, "ph", "Handy", "phone", &[0u8; 32], None, "mine").unwrap();
+        let alt = data.join("Handys");
+        db::setting_set(&c, "syncTarget", &serde_json::json!(alt.to_string_lossy())).unwrap();
+        let uid = save_rule(&c, "ph", None, "/storage/emulated/0/DCIM/Camera", &alt.join("Handy").join("Kamera").to_string_lossy(), "Kamera", true).unwrap();
+        let owner = format!("rule:{uid}");
+        let put = |rel: &str, d: &[u8]| {
+            let h = FPut { owner: owner.clone(), rel: rel.into(), size: d.len() as u64, mtime: 5, offset: 0 };
+            fput(&c, "ph", &h, d).unwrap().unwrap();
+        };
+        put("a.jpg", b"foto a");
+        put("b.jpg", b"foto b");
+        // ab hier gilt der Datenordner (wie am Server nach dem Start)
+        set_data_dir(&data);
+        let neu = dir.join("share").join("HandySync");
+        let kam = neu.join("Handy").join("Kamera");
+        std::fs::create_dir_all(&kam).unwrap();
+        std::fs::write(kam.join("a.jpg"), b"foto a").unwrap();
+        std::fs::write(kam.join("c.jpg"), b"foto c").unwrap();
+        assert!(move_to(&c, None, &data.join("x"), false).is_err(), "Datenordner als Ziel abgelehnt");
+        let r = move_to(&c, None, &neu, false).unwrap();
+        assert_eq!((r.total, r.fresh), (2, 0), "Vorschau: nichts kommt neu");
+        move_to(&c, None, &neu, true).unwrap();
+        assert_eq!(PathBuf::from(crate::syncrules::rule(&c, "ph", &uid).unwrap().unwrap().pc), kam, "Regel ohne Zusatzordner");
+        assert!(kam.join("b.jpg").is_file(), "b.jpg mit umgezogen");
+        assert!(!alt.join("Handy").join("Kamera").join("a.jpg").exists(), "doppelte a.jpg im alten Ordner weg");
+        assert!(!alt.join("Handy").join("Kamera").join("b.jpg").exists());
+        let fi = |rel: &str| {
+            let p = kam.join(rel);
+            FileInfo { rel: rel.into(), size: std::fs::metadata(&p).unwrap().len(), mtime: 5, qh: Some(crate::hash::quick_hash(&p).unwrap().0) }
+        };
+        let all = [fi("a.jpg"), fi("b.jpg"), fi("c.jpg")];
+        assert!(need(&c, "ph", &owner, &all, true).unwrap().is_empty(), "nichts doppelt holen, auch c.jpg aus der alten Sicherung");
+        let names: Vec<String> = std::fs::read_dir(&kam).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into()).collect();
+        assert!(names.iter().all(|n| !n.contains(" (")), "keine (2)-Kopien: {names:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
