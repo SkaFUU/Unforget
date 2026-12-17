@@ -221,6 +221,8 @@ const Update = (() => {
   // Beim Start: erst fragen, dann (wenn erlaubt) nach einer kurzen Pause nachsehen
   async function start() {
     if (Api.server) return srvStart();
+    // 1.2.7 S-1: der Testbuild aktualisiert nie (Rust sperrt es), also auch nicht danach fragen
+    if (await Api.invoke('test_build').catch(() => false)) return;
     await ask();
     if (App.settings.updateAuto) setTimeout(() => check(false), 15000);
   }
