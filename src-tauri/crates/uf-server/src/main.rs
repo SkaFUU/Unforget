@@ -56,7 +56,9 @@ impl Host for ServerHost {
                 Some(sc) => json!({ "event": event, "payload": guard::event_for(sc, event, &payload) }).to_string(),
                 None => all.clone(),
             };
-            !matches!(s.try_send(msg), Err(mpsc::TrySendError::Disconnected(_)))
+            // 1.2.6 A2: auch bei voller Warteschlange weg – sonst gingen Ereignisse still verloren; so endet der Strom,
+            // der Browser verbindet neu und gleicht ab
+            s.try_send(msg).is_ok()
         });
     }
     fn app_data_dir(&self) -> std::io::Result<PathBuf> {
@@ -231,6 +233,11 @@ fn main() -> anyhow::Result<()> {
         uf_core::nas::set_accounts(Box::new(move |id| {
             let srv = s.upgrade()?;
             srv.auth.get(id).filter(|a| !a.disabled).map(|a| a.role == auth::Role::Admin)
+        }));
+        let s = Arc::downgrade(&srv);
+        uf_core::nas::set_account_names(Box::new(move |id| {
+            let Some(srv) = s.upgrade() else { return vec![] };
+            srv.auth.get(id).map(|a| vec![a.user, a.smb]).unwrap_or_default()
         }));
     }
     // 1.2: halbe Konten aus 1.1 (Systemname wie „backup“) bekommen einen freien Explorer-Namen; nichts wird gelöscht
@@ -1047,7 +1054,24 @@ fn nas_op(srv: &Srv, me: &auth::Info, a: &Value) -> Result<Value, String> {
                 uf_core::nas::valid_name(&arg_str(a, "name")).map_err(e)?;
                 samba::mkdir(path.trim())?;
             }
-            let new = uf_core::nas::save_share(&c, id, &arg_str(a, "name"), &path, show, b("trash", true), b("net", true), personal).map_err(e)?;
+            // 1.2.6: eigene Freigabe markiert/aufgehoben – bestätigte Handy-Ziele der betroffenen Konten bleiben, wo sie sind
+            let was = id.and_then(|i| uf_core::nas::share(&c, i).ok().flatten()).and_then(|s| s.personal);
+            let tx = c.unchecked_transaction().map_err(|x| x.to_string())?;
+            if was != personal {
+                if let Some(o) = was {
+                    let st = uf_core::syncwire::sync_target(&tx).map_err(e)?;
+                    uf_core::nas::pin_phone_bases(&tx, o, st.as_deref()).map_err(e)?;
+                }
+                if let Some(n) = personal {
+                    uf_core::nas::pin_phone_bases(&tx, n, Some(std::path::Path::new(path.trim()))).map_err(e)?;
+                }
+            }
+            let new = uf_core::nas::save_share(&tx, id, &arg_str(a, "name"), &path, show, b("trash", true), b("net", true), personal).map_err(e)?;
+            // eigene Freigabe: das Konto darf darin schreiben
+            if let Some(n) = personal.filter(|_| was != personal) {
+                uf_core::nas::set_right(&tx, new, n, uf_core::nas::WRITE).map_err(e)?;
+            }
+            tx.commit().map_err(|x| x.to_string())?;
             // 1.2: Vorgängerversionen (fehlt der Wert – ältere Oberfläche –, bleibt die Einstellung)
             if let Some(on) = a.get("snapshots").and_then(Value::as_bool) {
                 uf_core::nas::set_snapshots(&c, new, on).map_err(e)?;
@@ -1286,7 +1310,8 @@ fn events(srv: &Srv, req: Request, scope: Option<Arc<uf_core::nas::Scope>>) {
     loop {
         let chunk = match rx.recv_timeout(Duration::from_secs(20)) {
             Ok(m) => format!("data: {m}\n\n"),
-            Err(mpsc::RecvTimeoutError::Timeout) => ": .\n\n".into(),
+            // 1.2.6 A2: Lebenszeichen als echtes Ereignis – der Wachhund im Browser sieht nur Daten, keine Kommentare
+            Err(mpsc::RecvTimeoutError::Timeout) => "data: {\"event\":\"_ping\"}\n\n".into(),
             Err(_) => return,
         };
         if w.write_all(chunk.as_bytes()).and_then(|_| w.flush()).is_err() {
