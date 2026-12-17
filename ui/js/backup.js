@@ -138,22 +138,29 @@ const Backup = (() => {
     };
     const sz = sizeOf(xs);
     const pending = xs.reduce((s, x) => s + (x.r?.progress?.pending || 0), 0);
+    // 1.2.7: was die Regel wirklich lesen kann (ohne „Alle Dateien“ evtl. weniger, als hier gezählt) – dann nicht „gesichert“
+    const seen = mode === 'rule' && !auto && xs.every(x => x.r?.progress?.files != null) ? xs.reduce((s, x) => s + x.r.progress.files, 0) : null;
+    const unread = seen != null && sz.files > seen ? sz.files - seen : 0;
+    // vom PC abgelehnt (z. B. dort kein Sicherungsordner gewählt, oder älterer PC): sagen, statt still nichts zu tun
+    // 1.2.7 H-1: bei „Laufend“ zählt nur der Fehler der Regel, nicht der eines alten Einmal-Auftrags
+    const failed = xs.map(x => (!on(x) && x.j?.progress?.state === 'error' && x.j.progress.error) || (on(x) && x.r.progress?.error) || null).find(Boolean);
     const x0 = xs[0];
     const state = mode === 'once' ? T('wird einmal übertragen')
       : mode === 'rule' && pending ? T('noch {0} offen', n(pending))
-        : mode === 'rule' && auto ? T('frühere Fotosicherung')
-          : mode === 'rule' && xs.some(x => x.r?.progress) ? T('gesichert')
-            : x0.j && x0.j.progress?.state === 'done' ? T('übertragen am {0}', Util.fmtDate(new Date(x0.j.progress.at))) : '';
+        : unread ? T('{0} nicht lesbar', n(unread))
+          : failed ? ''
+            : mode === 'rule' && auto ? T('frühere Fotosicherung')
+              : mode === 'rule' && xs.some(x => x.r?.progress) ? T('gesichert')
+                : x0.j && x0.j.progress?.state === 'done' ? T('übertragen am {0}', Util.fmtDate(new Date(x0.j.progress.at))) : '';
     const label = { off: T('Aus'), rule: T('Laufend'), once: T('Einmal') }[mode];
     const chip = h('button', { class: 'chip bk-sel' + (mode === 'off' ? '' : ' on'), disabled: d.pcState === 'old', 'aria-haspopup': 'menu', 'aria-label': T('Sichern: {0}', name) + ' – ' + label, onclick: () => Util.menu(chip, [
       { ic: mode === 'off' ? 'i-check' : null, label: T('Aus') , fn: () => set('off') },
       { ic: mode === 'rule' ? 'i-check' : null, label: T('Laufend sichern'), sub: T('Neues kommt von selbst'), fn: () => set('rule') },
       { ic: mode === 'once' ? 'i-check' : null, label: T('Einmal übertragen'), sub: T('jetzt einmal, danach nichts mehr'), fn: () => set('once') },
     ]) }, label, Util.icon('i-down'));
-    // vom PC abgelehnt (z. B. dort kein Sicherungsordner gewählt, oder älterer PC): sagen, statt still nichts zu tun
-    const failed = xs.map(x => (x.j?.progress?.state === 'error' && x.j.progress.error) || (on(x) && x.r.progress?.error) || null).find(Boolean);
     const warn = xs.map(x => x.r?.conflict ? T('wird schon über „{0}“ gesichert', x.r.conflict) : null).find(Boolean)
-      || (failed ? T('Nicht übertragen: {0}', T(failed)) : null);
+      || (failed ? T('Nicht übertragen: {0}', T(failed)) : null)
+      || (unread ? T('{0} Dateien hier kann Unforget nicht lesen – dafür „Zugriff auf alle Dateien“ erlauben.', n(unread)) : null);
     return h('div', { class: 'li' }, h('div', { class: 'grow' }, h('b', {}, name), isNew ? h('span', { class: 'tag new' }, T('neu')) : null,
       h('div', { class: 'sub' }, [sz.files ? T('{0} Dateien', n(sz.files)) : rel(x0.phone), state].filter(Boolean).join(' · ')),
       warn ? h('div', { class: 'hint warn' }, warn) : null), chip);
@@ -176,6 +183,16 @@ const Backup = (() => {
     return h('div', { class: 'list' }, ...rows, ...fresh, ...others, add);
   }
 
+  // gleiche Bedingung wie die Fehlerzeile in row(): Auftrag mit Fehler oder eingeschaltete Regel mit Fehler
+  const ruleOn = src => (d?.rules || []).some(r => r.on && !r.conflict && low(r.phone) === low(src));
+  const failedAny = () => (d?.jobs || []).some(j => j.progress?.state === 'error' && j.progress.error && !(j.dir === 'up' && ruleOn(j.src)))
+    || (d?.rules || []).some(r => r.on && !r.conflict && r.progress?.error);
+  // 1.2.7 H-1: offene Dateien laufender Regeln – dann nicht „alles gesichert“
+  const pendingAll = () => (d?.rules || []).filter(r => r.on && !r.conflict).reduce((s, r) => s + (r.progress?.pending || 0), 0);
+  // 1.2.7: Dateien, die eine laufende Regel nicht lesen kann (gleiche Rechnung wie „nicht lesbar“ in row())
+  const unreadAll = () => !d?.tree ? 0 : (d?.rules || []).filter(r => r.on && !r.conflict && r.progress?.files != null)
+    .reduce((s, r) => s + Math.max(0, sizeOf([{ phone: r.phone }]).files - r.progress.files), 0);
+
   // ---------- Karte: Verbindung und Fortschritt ----------
   function card() {
     const pc = pcPeer();
@@ -187,6 +204,10 @@ const Backup = (() => {
     else if (last && !last.ok) { cls = 'warn'; line = /^PC nicht erreichbar/.test(last.error) ? T('PC nicht erreicht – ist das Handy im selben WLAN und der PC an?') : T('Nicht erreicht: {0}', T(last.error)); sub = T('Es wird jede Minute neu versucht.'); }
     // nichts gewählt (keine Regel an, keine frühere Fotosicherung, nichts unterwegs): nicht „Fertig“ behaupten
     else if (r?.folders === 'setup' && !App.settings.syncSetupDone && !(d?.rules || []).some(x => x.on) && !(d?.jobs || []).some(jobOpen)) { line = T('Noch nichts ausgewählt'); sub = T('Wähle unten, was gesichert wird.'); }
+    // 1.2.7 H-1: steht unten bei einem Ordner „Nicht übertragen …“, nicht „alles gesichert“ behaupten
+    else if (tx?.ok && failedAny()) { line = T('Fertig – nicht alles übertragen'); cls = 'warn'; sub = T('Siehe die markierten Ordner unten.'); }
+    else if (tx?.ok && pendingAll()) { line = T('Fertig – nicht alles übertragen'); cls = 'warn'; sub = T('noch {0} offen', n(pendingAll())); }
+    else if (tx?.ok && unreadAll()) { line = T('Fertig – nicht alles übertragen'); cls = 'warn'; sub = T('Siehe die markierten Ordner unten.'); }
     else if (tx?.ok) { line = T('Fertig – alles gesichert'); cls = 'ok'; sub = T('Zuletzt abgeglichen {0}', when(last?.at || pc.seen)); }
     else line = T('Zuletzt abgeglichen {0}', when(last?.at || pc.seen));
     return h('div', { class: 'card ph-card' },
