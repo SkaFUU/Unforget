@@ -391,7 +391,21 @@ pub(crate) fn start_index_only(app: &AppHandle, only: Option<Vec<String>>) {
             if cfg!(mobile) && p.added > 0 {
                 syncnet::wake(&app);
             }
-            if p.added + p.changed + p.removed > 0 || p.phase == "done" {
+            // 1.2.7: ein Lauf ohne Änderungen macht die Personen nur neu, wenn die Gesichtserkennung neue Gesichter
+            // gebracht hat – sonst rechnete jeder Lauf (am Server alle paar Minuten) die ganze Einteilung neu und
+            // people_names/albums_list warteten minutenlang auf die Sperre
+            static FACE_STAMP: parking_lot::Mutex<Option<(i64, i64)>> = parking_lot::const_mutex(None);
+            let faces_changed = || {
+                let now = state.db.conn().ok().and_then(|c| c.query_row("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM face", [], |r| Ok((r.get(0)?, r.get(1)?))).ok());
+                let mut last = FACE_STAMP.lock();
+                let changed = now.is_none() || *last != now;
+                *last = now;
+                changed
+            };
+            if p.added + p.changed + p.removed > 0 {
+                let _ = faces_changed();
+                state.people.lock().dirty = true;
+            } else if p.phase == "done" && faces_changed() {
                 state.people.lock().dirty = true;
             }
             let (ov, _, _, frac) = overview(&app, &state);
