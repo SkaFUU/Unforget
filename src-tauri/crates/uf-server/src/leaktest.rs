@@ -345,6 +345,43 @@ fn no_leaks_between_accounts() {
         assert!(uf_core::fileman::upload_target(&c(), &p("Familie"), "x.txt").is_err(), "Familie nur lesen");
         assert!(uf_core::fileman::upload_target(&c(), &p("Ben"), "x.txt").is_ok());
     }
+    // 1.2.7 Protokoll: Mitglieder sehen nur Freigaben mit Recht, nie IP oder Rechner; Wiederherstellen nur Eigenes
+    {
+        {
+            let _act = uf_core::audit::act(Some(crate::protokoll::actor_for(&anna, "192.0.2.10")));
+            let r = run_cmd(&srv, sa.clone(), "fm_trash", serde_json::json!({ "paths": [p("Anna/anna-geheim-1.jpg")] })).unwrap();
+            assert_eq!(r["done"], 1, "{r}");
+        }
+        let smb = uf_core::audit::Actor { source: "smb", account: Some(ben_id), smb_user: "ben".into(), ip: "192.0.2.11".into(), host: "BENPC".into() };
+        assert!(uf_core::audit::record_path(&c(), &smb, "del", &p("Ben/ben-geheim-2.jpg"), None, uf_core::audit::now_ms()).unwrap());
+        let list = |me: &auth::Info, s: &Option<Arc<uf_core::nas::Scope>>| crate::protokoll::op(&srv, me, s.clone(), &serde_json::json!({ "op": "list" })).unwrap();
+        let la = list(&anna, &sa);
+        let rows = la["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "Anna: nur ihr Eintrag {la}");
+        assert_eq!((rows[0]["op"].as_str(), rows[0]["restorable"].as_bool(), rows[0]["account"].as_i64()), (Some("del"), Some(true), Some(anna_id)), "{la}");
+        let ta = la.to_string();
+        assert!(!ta.contains("192.0.2.") && !ta.contains("BENPC") && !ta.contains("ben-geheim"), "Anna sieht IP/Rechner/Fremdes: {ta}");
+        assert!(!ta.contains("\"Ben\""), "Anna sieht Bens Namen/Freigabe: {ta}");
+        let lb = list(&ben, &sb);
+        assert!(!lb.to_string().contains("192.0.2.") && !lb.to_string().contains("anna-geheim") && !lb.to_string().contains("\"Anna\""), "Ben: {lb}");
+        assert_eq!(lb["rows"].as_array().unwrap().len(), 1);
+        let who_b = crate::protokoll::op(&srv, &ben, sb.clone(), &serde_json::json!({ "op": "who" })).unwrap();
+        assert!(!who_b.to_string().contains("Anna"), "Ben: who {who_b}");
+        assert!(crate::protokoll::op(&srv, &anna, sa.clone(), &serde_json::json!({ "op": "set_days", "days": 5 })).is_err());
+        // Verwalter (E1: ohne Recht auf Annas/Bens Freigabe) sieht deren Einträge nicht – Familie wäre sichtbar
+        let ladm = list(&admin, &sadm);
+        assert_eq!(ladm["admin"], true);
+        // Papierkorb: „gelöscht von“ (Namen wie in main)
+        uf_core::nas::set_account_names(Box::new(move |id| if id == anna_id { vec!["Anna".into(), "anna".into()] } else { vec![] }));
+        let tl = run_cmd(&srv, sa.clone(), "fm_trash_list", serde_json::json!({})).unwrap();
+        assert!(tl.as_array().unwrap().iter().any(|e| e["by"] == "Anna"), "{tl}");
+        // Ben kann Annas Eintrag nicht wiederherstellen, Anna schon
+        let id = rows[0]["id"].as_i64().unwrap();
+        assert!(crate::protokoll::op(&srv, &ben, sb.clone(), &serde_json::json!({ "op": "restore", "id": id })).is_err());
+        let r = crate::protokoll::op(&srv, &anna, sa.clone(), &serde_json::json!({ "op": "restore", "id": id })).unwrap();
+        assert_eq!(r["done"], 1, "{r}");
+        assert!(nas.join("Anna/anna-geheim-1.jpg").is_file());
+    }
     // Handys (0.4 Abschnitt 5): Anna sieht/richtet nur ihr eigenes Handy ein; Ziele nur, wo sie schreiben darf
     uf_core::syncwire::add_peer(&c(), "ph-anna", "Annas Handy", "phone", &[1u8; 32], None, "mine").unwrap();
     uf_core::syncwire::add_peer(&c(), "ph-ben", "Bens Handy", "phone", &[2u8; 32], None, "mine").unwrap();
