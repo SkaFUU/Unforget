@@ -44,10 +44,16 @@ pub fn peer_versions(app: &AppHandle, c: &Connection) -> anyhow::Result<Vec<Valu
     let cur = db::setting_get(c, "syncPcId")?.and_then(|v| v.as_str().map(String::from));
     for p in w::peers(c)?.into_iter().filter(|p| p.paired) {
         let seen = w::peer_app(c, &p.device)?;
+        // 1.2.5: Ein Handy ist nur „älter“, wenn ihm Funktionen fehlen (Funktionsstufe) – die Handy-App erscheint
+        // nicht mit jeder PC-/Server-Version, eine kleinere Nummer heißt nicht, dass es ein Update gibt. Umgekehrt
+        // sagt die Handy-App „neuer“ nur bei höherer Funktionsstufe; PC und Server kennen zu jeder Version ein Update.
+        let feat = |a: &Option<w::AppInfo>| a.as_ref().map_or(0, |x| x.features);
         let state = match &seen {
             None => "unknown",
             Some(a) => match w::compare(&me, a.as_ref()) {
+                std::cmp::Ordering::Less if p.role == "phone" && a.is_some() && feat(a) >= me.features => "same",
                 std::cmp::Ordering::Less => "older",
+                std::cmp::Ordering::Greater if cfg!(any(target_os = "android", target_os = "ios")) && feat(a) <= me.features => "same",
                 std::cmp::Ordering::Greater => "newer",
                 std::cmp::Ordering::Equal => "same",
             },
