@@ -249,11 +249,18 @@ pub async fn job_add_files(app: AppHandle, state: State<'_, AppState>, device: S
         return Err("Zu viele einzelne Dateien – bitte den Ordner uebertragen".into());
     }
     let c = state.db.conn().map_err(err)?;
+    // 1.2.6: am Server Ziel am PC nur mit Schreibrecht, Quellen am PC mit Leserecht
+    if dir == "up" && std::path::Path::new(dst.trim()).is_absolute() {
+        uf_core::fileman::allow_share_write(dst.trim()).map_err(err)?;
+    }
     let mut n = 0;
     for f in &files {
         let name = f.replace('\\', "/").rsplit('/').next().unwrap_or_default().to_string();
         if name.is_empty() {
             continue;
+        }
+        if dir == "down" {
+            uf_core::fileman::allow_share(f.trim(), false).map_err(err)?;
         }
         r::add_job(&c, &device, &dir, f, &dst, &name).map_err(err)?;
         n += 1;
