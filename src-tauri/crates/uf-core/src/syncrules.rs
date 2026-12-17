@@ -587,6 +587,10 @@ fn up_target(c: &Connection, device: &str, owner: &str) -> Result<(PathBuf, bool
     if !p.is_absolute() {
         bail!("Kein Zielordner am PC eingestellt");
     }
+    // 1.2.5: nie in den Datenordner (Server: Systemplatte) – wartet wie ein fehlendes Ziel, bis eines gewählt ist
+    if crate::synctarget::in_data_dir(c, &p) {
+        bail!(crate::synctarget::IN_DATA);
+    }
     // 0.4: Handy eines Kontos schreibt nur, wo der Besitzer schreiben darf (Regeln kommen auch per Abgleich)
     if let Some(s) = crate::nas::current() {
         if !s.writes(&p.to_string_lossy()) {
@@ -610,6 +614,19 @@ pub fn in_trash(c: &Connection, path: &Path) -> Result<bool> {
         .filter_map(|r| r.ok())
         .any(|(root, rel)| norm_path(&crate::library::abs_path(&root, &rel).to_string_lossy()) == want);
     Ok(hit)
+}
+
+/// 1.2.5: Ist die Datei am Ziel dieselbe wie die am Handy? Größe gleich und Inhalts-Hash (falls das Handy einen
+/// meldet) bzw. Änderungszeit (±2 s, Dateisysteme runden) gleich
+fn same_file(p: &Path, f: &FileInfo) -> bool {
+    let Ok(m) = std::fs::metadata(p) else { return false };
+    if !m.is_file() || m.len() != f.size {
+        return false;
+    }
+    match f.qh.as_deref() {
+        Some(q) => crate::hash::quick_hash(p).map(|(x, _)| x == q).unwrap_or(false),
+        None => f.mtime > 0 && (mtime_ms(&m) - f.mtime).abs() <= 2000,
+    }
 }
 
 /// Wo liegt ein Foto (Inhalts-Hash) am PC als Datei? (empfangen oder in der Bibliothek)
@@ -650,8 +667,19 @@ pub fn need(c: &Connection, device: &str, owner: &str, files: &[FileInfo], first
         let known: Option<(i64, i64, String)> = s.query_row(params![device, owner, f.rel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
         let want = match &known {
             None => {
+                // 1.2.5: dieselbe Datei liegt schon am Ziel (z. B. aus einer früheren Sicherung in diesen Ordner, deren
+                // Einträge ein anderer PC hat): übernehmen statt neu holen – gleiche Größe und gleicher Inhalts-Hash, ohne
+                // Hash gleiche Änderungszeit (die Sicherung setzt sie auf die des Handys)
+                let here = safe_join(&base, &f.rel).ok().filter(|p| same_file(p, f));
+                if let Some(p) = here {
+                    let hash = f.qh.as_deref().map(|q| format!("qh:{q}")).unwrap_or_default();
+                    c.execute(
+                        "INSERT OR REPLACE INTO sync_file(device, owner, rel, size, mtime, hash, pc_path, at) VALUES(?,?,?,?,?,?,?,?)",
+                        params![device, owner, f.rel, f.size as i64, f.mtime, hash, p.to_string_lossy(), db::now_ms()],
+                    )?;
+                    false
                 // Foto, das der PC schon hat (bisherige Fotosicherung): nicht doppelt, nur merken
-                if let Some(p) = f.qh.as_deref().map(|h| present_path(c, h)).transpose()?.flatten() {
+                } else if let Some(p) = f.qh.as_deref().map(|h| present_path(c, h)).transpose()?.flatten() {
                     c.execute(
                         "INSERT OR REPLACE INTO sync_file(device, owner, rel, size, mtime, hash, pc_path, at) VALUES(?,?,?,?,?,?,?,?)",
                         params![device, owner, f.rel, f.size as i64, f.mtime, format!("qh:{}", f.qh.as_deref().unwrap_or_default()), p.to_string_lossy(), db::now_ms()],
