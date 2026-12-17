@@ -146,9 +146,27 @@ fn ufapp(app: &tauri::AppHandle) -> uf_app::AppHandle {
     app.state::<uf_app::AppHandle>().inner().clone()
 }
 
+// 1.2.6 PC-Schlussprüfung: ein Testbuild mit eigener Kennung (tauri build --no-bundle --config
+// {"identifier":"com.skafuu.unforget.test"}) hat eigene Daten, eigenes WebView2-Profil und eigene Einzelinstanz.
+// Was trotzdem systemweit ist, fasst er nie an: Autostart-Eintrag (HKCU\…\Run „Unforget“), Update-Installer,
+// Netzlaufwerke (Laufwerke, Anmeldedaten, Beschriftung). „Öffnen mit“ und Verknüpfungen schreibt nur der Installer.
+const REAL_ID: &str = "com.skafuu.unforget";
+const TEST_BLOCKED: &[&str] = &["wmap_connect", "wmap_disconnect"];
+
+fn is_test_id(id: &str) -> bool {
+    id != REAL_ID
+}
+
+fn test_build(app: &tauri::AppHandle) -> bool {
+    is_test_id(&app.config().identifier)
+}
+
 /// Alle Befehle der Oberflaeche (ausser den Tauri-eigenen unten)
 #[tauri::command]
 async fn uf(app: tauri::AppHandle, cmd: String, args: Option<Value>) -> R<Value> {
+    if TEST_BLOCKED.contains(&cmd.as_str()) && test_build(&app) {
+        return Err("Testbuild: keine Netzlaufwerke".into());
+    }
     let a = ufapp(&app);
     match uf_app::dispatch(a, &cmd, args.unwrap_or(Value::Null)) {
         Some(f) => f.await,
@@ -181,6 +199,9 @@ struct UpdateInfo {
 #[cfg(desktop)]
 #[tauri::command]
 async fn update_check(app: tauri::AppHandle) -> R<Option<UpdateInfo>> {
+    if test_build(&app) {
+        return Ok(None);
+    }
     let u = updater(&app)?.check().await.map_err(|e| format!("Update-Prüfung fehlgeschlagen: {e}"))?;
     Ok(u.map(|u| UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
 }
@@ -189,6 +210,9 @@ async fn update_check(app: tauri::AppHandle) -> R<Option<UpdateInfo>> {
 #[cfg(desktop)]
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> R<()> {
+    if test_build(&app) {
+        return Err("Testbuild: kein Update".into());
+    }
     let Some(u) = updater(&app)?.check().await.map_err(err)? else { return Err("Kein Update gefunden.".into()) };
     let done = std::sync::atomic::AtomicU64::new(0);
     let a = app.clone();
@@ -328,7 +352,11 @@ async fn bg_apply(app: tauri::AppHandle, hide: bool) -> R<()> {
 }
 
 #[tauri::command]
-async fn autostart_get() -> R<bool> {
+async fn autostart_get(app: tauri::AppHandle) -> R<bool> {
+    // Testbuild: der Eintrag gehört der echten App
+    if test_build(&app) {
+        return Ok(false);
+    }
     #[cfg(desktop)]
     return Ok(tray::autostart_get());
     #[allow(unreachable_code)]
@@ -336,7 +364,10 @@ async fn autostart_get() -> R<bool> {
 }
 
 #[tauri::command]
-async fn autostart_set(on: bool) -> R<()> {
+async fn autostart_set(app: tauri::AppHandle, on: bool) -> R<()> {
+    if test_build(&app) {
+        return Err("Testbuild: kein Autostart".into());
+    }
     #[cfg(desktop)]
     return tray::autostart_set(on);
     #[allow(unreachable_code)]
