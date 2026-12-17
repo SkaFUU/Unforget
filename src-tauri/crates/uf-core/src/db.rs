@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Stufe der Datenbank, die diese Version anlegt (steht in der Tabelle uf_schema, ab 17).
-const VERSION: i64 = 21;
+const VERSION: i64 = 22;
 /// Stufe, die eine ältere Unforget-Version mindestens kennen muss, um die Datenbank zu öffnen – steht in
 /// PRAGMA user_version (0.3.0 prüft nur diesen Wert und lehnt alles über 16 ab, die App startet dann nicht).
 /// Regel: Schritte, die nur neue Tabellen anlegen, erhöhen nur VERSION; ältere Versionen lesen die Datenbank weiter.
@@ -613,6 +613,38 @@ fn migrate_until(c: &Connection, max: i64) -> Result<()> {
              ALTER TABLE nas_share ADD COLUMN snapshots INTEGER NOT NULL DEFAULT 0;
              CREATE TABLE IF NOT EXISTS uf_schema(id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL);
              INSERT INTO uf_schema(id, level) VALUES(1, 21) ON CONFLICT(id) DO UPDATE SET level = max(level, 21);
+             COMMIT;",
+        )?;
+    }
+    if v < 22 && max >= 22 {
+        // 1.2.7: Protokoll (audit.rs) – wer hat in Freigaben gelöscht, umbenannt, verschoben; Lesezeiger im Journal.
+        // Nur neue Tabellen (COMPAT bleibt).
+        c.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS audit(
+               id       INTEGER PRIMARY KEY,
+               at       INTEGER NOT NULL,
+               last     INTEGER NOT NULL,
+               source   TEXT    NOT NULL,
+               account  INTEGER,
+               smb_user TEXT    NOT NULL DEFAULT '',
+               ip       TEXT    NOT NULL DEFAULT '',
+               host     TEXT    NOT NULL DEFAULT '',
+               op       TEXT    NOT NULL,
+               share_id INTEGER NOT NULL,
+               dir      TEXT    NOT NULL,
+               dir2     TEXT    NOT NULL DEFAULT '',
+               path     TEXT    NOT NULL,
+               path2    TEXT,
+               n        INTEGER NOT NULL DEFAULT 1
+             );
+             CREATE INDEX IF NOT EXISTS audit_last ON audit(last);
+             CREATE INDEX IF NOT EXISTS audit_share ON audit(share_id, id);
+             CREATE INDEX IF NOT EXISTS audit_path ON audit(path);
+             CREATE INDEX IF NOT EXISTS audit_dir ON audit(dir, last);
+             CREATE TABLE IF NOT EXISTS audit_cursor(id INTEGER PRIMARY KEY CHECK(id = 1), cursor TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS uf_schema(id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL);
+             INSERT INTO uf_schema(id, level) VALUES(1, 22) ON CONFLICT(id) DO UPDATE SET level = max(level, 22);
              COMMIT;",
         )?;
     }
