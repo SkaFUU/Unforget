@@ -594,7 +594,7 @@ const Tools = (() => {
       items.length ? h('h3', { class: 'trash-sub' }, T('Weitere Dateien')) : null,
       h('div', { class: 'fm-list list' }, files.map(x => h('div', {
         class: 'fm-item' + (fileSel.has(x.path) ? ' on' : ''), role: 'option', tabindex: '0', 'aria-selected': String(fileSel.has(x.path)),
-        title: `${T('Alter Ort')}: ${x.orig}\n${T('Gelöscht')}: ${Util.fmtDateTime(new Date(x.deleted))}`,
+        title: `${T('Alter Ort')}: ${x.orig}\n${T('Gelöscht')}: ${Util.fmtDateTime(new Date(x.deleted))}${x.by ? '\n' + T('gelöscht von {0}', x.by) : ''}`,
         onclick: e => {
           const on = !fileSel.has(x.path);
           on ? fileSel.add(x.path) : fileSel.delete(x.path);
@@ -603,7 +603,8 @@ const Tools = (() => {
         },
         onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } },
       }, h('span', { class: 'fm-ic' }, Util.icon(x.dir ? 'i-folders' : 'i-file')),
-        h('span', { class: 'fm-name ell' }, x.name, h('span', { class: 'hint' }, ' · ' + x.orig.replace(/[\\/][^\\/]*$/, ''))),
+        // 1.2.7: wer gelöscht hat (Server-Protokoll)
+        h('span', { class: 'fm-name ell' }, x.name, h('span', { class: 'hint' }, ' · ' + x.orig.replace(/[\\/][^\\/]*$/, '') + (x.by ? ' · ' + T('gelöscht von {0}', x.by) : ''))),
         h('span', { class: 'fm-size hint' }, x.dir ? '' : Util.fmtBytes(x.size)),
         h('span', { class: 'fm-date hint' }, Util.fmtDate(new Date(x.deleted))))))) : null;
     const grid = h('div', { class: 'pgrid' }, items.map(x => h('div', {
