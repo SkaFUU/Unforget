@@ -54,8 +54,10 @@ const SettingsView = (() => {
     App.settings = { ...DEFAULTS, ...(await Api.invoke('settings_get').catch(() => ({}))) };
   }
   const set = async (key, value) => {
+    const old = App.settings[key];
     App.settings[key] = value;
-    try { await Api.invoke('settings_set', { key, value }); } catch (e) { Ask.alert(String(e)); }
+    // 1.2.6: abgelehnt (z. B. Sicherungsziel im Datenordner) -> alten Wert behalten, Grund zeigen
+    try { await Api.invoke('settings_set', { key, value }); } catch (e) { App.settings[key] = old; Ask.alert(I18n.msg(String(e))); return false; }
     // „Wann einlesen“: Uhrzeiten ein-/ausblenden, Karte in „Fotos“ nachziehen
     if (key.startsWith('idx')) { setTimeout(() => { render(); Onboard.refresh(); }, 600); }
     if (key === 'ocr') render();
