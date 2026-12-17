@@ -269,6 +269,13 @@ const Nas = (() => {
         : T('Keine Snapshots gefunden – dafür muss der Ordner auf einem ZFS-Dataset mit sanoid liegen (Server-Anleitung).');
     });
     if (snap && !snap.input.checked) snap.input.disabled = true; // bis „where“ antwortet
+    // 1.2.6: eigene Freigabe eines Kontos (Ziel seiner Handys); je Konto höchstens eine
+    const ownOf = a => data.shares.find(x => x.personal === a.id && x.id !== s?.id);
+    const ownSel = h('select', {}, h('option', { value: '' }, T('Niemand (gemeinsame Freigabe)')),
+      ...(data.accounts || []).map(a => { const o = ownOf(a); return h('option', { value: String(a.id), disabled: !!o }, o ? T('{0} (hat schon „{1}“)', a.user, o.name) : a.user); }));
+    ownSel.value = s?.personal != null ? String(s.personal) : '';
+    const own = { el: h('label', { class: 'field' }, h('span', { class: 'fl' }, T('Eigene Freigabe von')), ownSel,
+      h('span', { class: 'hint' }, T('Handys dieses Kontos sichern hierhin. Ein schon bestätigtes Ziel eines Handys bleibt, wie es ist.'))) };
     if (!s && !preset.path) name.input.addEventListener('input', () => { if (!path.input.dataset.touched) { path.input.value = autoPath(name.value()); where(); } });
     path.input.addEventListener('input', () => { path.input.dataset.touched = '1'; where(); });
     where();
@@ -278,7 +285,7 @@ const Nas = (() => {
       check('show', T('In Fotos und Dokumenten zeigen'), s ? s.show : preset.show ?? true, T('Aus = reine Dateiablage: nur unter „Dateien“ und im Explorer, Unforget liest sie nicht ein.')),
       check('trash', T('Papierkorb'), s ? s.trash : true, T('Gelöschtes kommt in den Ordner .unforget-papierkorb und wird nach 30 Tagen geleert.')),
       check('net', T('Im Netzwerk sichtbar'), s ? s.net : true, T('Aus = erscheint nicht unter „Netzwerk“; erreichbar nur, wer den Namen kennt ({0}).', '\\\\' + location.hostname + '\\' + (s?.name || T('Name')))),
-      snap,
+      snap, own,
       // mit Datenlaufwerk: „Erweitert“ (nur der Ordner) am Ende, aufklappbar
       base ? pathBox : null,
       s ? null : note(h('div', { class: 'hint' }, T('Danach legst du fest, wer lesen oder schreiben darf. Am Anfang darfst nur du.')))].filter(Boolean);
@@ -295,7 +302,7 @@ const Nas = (() => {
           h('p', {}, T('Die Dateien in „{0}“ wandern nicht mit – sie bleiben dort. Die Freigabe zeigt danach „{1}“; Rechte und Windows-Netz ziehen mit.', s.path, v.path))),
           { ok: T('Wechseln') })) throw T('Nicht gewechselt.');
       }
-      saved = await call({ op: 'save', id: s?.id ?? null, personal: s?.personal ?? null, ...v });
+      saved = await call({ op: 'save', id: s?.id ?? null, personal: ownSel.value === '' ? null : +ownSel.value, ...v });
     });
     if (v) { oldDirToast(saved?.oldDir); shares(); }
   }
