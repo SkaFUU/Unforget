@@ -104,6 +104,11 @@ const Phones = (() => {
     Ask.alert(h('div', {}, h('b', {}, T('Ausgelassene Fotos')), SyncUI.skipList(x?.report?.skipped, true)), { kind: 'wide' });
   }
 
+  // 1.2.7 H-1: Fehler eines alten Einmal-Auftrags zählt nicht mehr, wenn der Ordner inzwischen laufend gesichert wird
+  const ruleOn = src => (d?.rules || []).some(r => r.on && !r.conflict && String(r.phone).toLowerCase() === String(src).toLowerCase());
+  const failedErr = () => (d?.jobs || []).map(j => j.progress?.state === 'error' && !(j.dir === 'up' && ruleOn(j.src)) && j.progress.error).find(Boolean)
+    || (d?.rules || []).map(r => r.on && !r.conflict && r.progress?.error).find(Boolean) || null;
+
   // ---------- Karte: Fortschritt und Sicherungsordner ----------
   function statusCard() {
     const p = peer();
@@ -116,7 +121,11 @@ const Phones = (() => {
     else if (tx && !tx.ok) { line = tx.text; bar = tx.busy || tx.warn ? tx : null; cls = tx.warn ? 'warn' : ''; sub = tx.busy ? T('„Fertig“ steht hier erst, wenn nichts mehr offen ist.') : tx.wait && !d?.live ? T('Unforget am Handy öffnen, dann geht es gleich weiter.') : null; }
     else if (jobsOpen) { line = T('{0} Übertragungen warten auf den nächsten Abgleich des Handys.', jobsOpen); }
     // noch nichts gewählt: nicht „Fertig – alles gesichert“ behaupten
+    // 1.2.7: nach erneutem Verbinden sind Regeln schon an – dann nur noch „Übernehmen“ offen, nicht „nichts ausgewählt“
+    else if (d?.pending && p.owner === 'mine' && (d.rules || []).some(r => r.on)) { line = T('Wartet auf „Übernehmen“'); sub = T('Das Handy sendet erst, wenn du unten übernimmst.'); }
     else if (d?.pending && p.owner === 'mine') { line = T('Noch nichts ausgewählt'); sub = T('Wähle unten, was gesichert wird.'); }
+    // 1.2.7 H-1: Auftrag oder Regel mit Fehler – nicht „alles gesichert“ behaupten, den ersten Fehler nennen
+    else if (tx?.ok && failedErr()) { line = T('Fertig – nicht alles übertragen'); cls = 'warn'; sub = T('Fehler: {0}', T(failedErr())); }
     else if (tx?.ok) { line = T('Fertig – alles gesichert'); cls = 'ok'; sub = T('Zuletzt abgeglichen {0}', ago(p.seen)); }
     else { line = p.seen ? T('Zuletzt abgeglichen {0}', ago(p.seen)) : T('Noch nicht abgeglichen'); }
     if (d?.live && !sub && p.paired !== false) sub = T('Unforget ist am Handy gerade offen – Änderungen wirken sofort.');
@@ -128,7 +137,8 @@ const Phones = (() => {
       h('div', { class: 'ph-target hint' }, mine ? T('Sicherungsordner') + ': ' : T('Fotos von {0} liegen in', p.name) + ': ',
         tgtLabel(d?.target || (App.role === 'member' ? '' : App.settings.syncTarget) || ''),
         mine ? [' · ', (d?.layout || App.settings.syncLayout || 'date') === 'date' ? T('Unterordner Jahr / Monat') : T('Unterordner wie am Handy')] : null,
-        ' · ', h('button', { class: 'link', onclick: target }, T('Ändern …'))),
+        // 1.2.7: Mitglied ohne Ziel – „Wohin sichern?“ unten sagt, was zu tun ist; hier kein leerer Ordner-Dialog
+        App.role === 'member' && !d?.target ? null : [' · ', h('button', { class: 'link', onclick: target }, T('Ändern …'))]),
       // 0.4: Speicher des Handys (meldet es beim Abgleich, mit „Zugriff auf alle Dateien“)
       storageBox());
   }
@@ -237,7 +247,8 @@ const Phones = (() => {
     const btns = h('div', { class: 'row-btns' });
     const card = h('div', { class: 'note warn' }, Util.icon('i-warn'), box, btns);
     Api.invoke('sync_default_target').then(tg => {
-      if (tg.own && !tg.suggest) { box.append(h('div', { class: 'sub' }, T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.'))); return; }
+      // A4-1: Mitglied ohne Freigabe (own=false, noShare) kann weder anlegen noch wählen
+      if ((tg.own || (App.role === 'member' && tg.noShare)) && !tg.suggest) { box.append(h('div', { class: 'sub' }, T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.'))); return; }
       const use = async (p) => {
         // 1.2.6: Ziel nur dieses Handys (Mitglied u. a.) – das globale Ziel bleibt
         if (d.baseKind === 'phone') { if (await moveTo({ kind: 'phone', device: dev }, p)) reload(); return; }
@@ -815,7 +826,8 @@ const Phones = (() => {
         h('div', { class: 'wiz-text' },
           h('p', {}, h('b', {}, '1. '), T('Unforget am Handy öffnen.')),
           h('p', {}, h('b', {}, '2. '), T('Dort „Sichern“ → „Mit PC verbinden“ antippen und diesen Code scannen.')),
-          h('div', { class: 'card wiz-target' }, h('div', { class: 'hint' }, whose === 'mine' ? T('Die Fotos kommen nach') : T('Die Fotos dieses Geräts kommen getrennt nach')),
+          // 1.2.7: ohne eigene Freigabe nur der Hinweis, nicht „Die Fotos kommen nach Du hast …“
+          h('div', { class: 'card wiz-target' }, !targetDir && (tg.own || App.role === 'member') ? null : h('div', { class: 'hint' }, whose === 'mine' ? T('Die Fotos kommen nach') : T('Die Fotos dieses Geräts kommen getrennt nach')),
             h('b', {}, targetDir ? Util.baseName(targetDir) : tg.own || App.role === 'member' ? T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.') : T('noch keiner gewählt')), ' ',
             (App.settings.syncTarget && !tg.inData) || tg.own || App.role === 'member' ? null : h('button', { class: 'link', onclick: async () => { const x = await Api.pickFolder(targetDir); if (x) { targetDir = x; picked = true; drawQr(inv); } } }, T('Ändern …')),
             targetDir ? h('div', { class: 'hint path' }, targetDir) : null,
