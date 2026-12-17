@@ -245,9 +245,17 @@ pub fn rehome(c: &Connection, device: &str) -> Result<usize> {
 /// 1.2.1: Sicherungsordner gewechselt (alter weg, z. B. NAS-Umzug): Regeln mit festem Ziel unter dem alten Ordner
 /// zeigen danach auf dieselbe Stelle unter dem neuen („~/…“ folgt von selbst). Liefert die Zahl der Regeln.
 pub fn move_rule_targets(c: &Connection, old: &Path, new: &Path) -> Result<usize> {
+    move_rule_targets_dev(c, old, new, None)
+}
+
+/// 1.2.6: wie move_rule_targets, mit device nur die Regeln dieses Handys
+pub fn move_rule_targets_dev(c: &Connection, old: &Path, new: &Path, device: Option<&str>) -> Result<usize> {
     let o = norm_path(&old.to_string_lossy());
     let mut n = 0;
     for (k, _, v) in rows(c, "sync_rule")? {
+        if device.is_some_and(|d| split_key(&k).is_none_or(|(dev, _)| dev != d)) {
+            continue;
+        }
         let pc = v.get("pc").and_then(Value::as_str).unwrap_or_default().replace('\\', "/");
         if pc.starts_with("~/") || !norm_path(&pc).starts_with(&format!("{o}/")) {
             continue;
