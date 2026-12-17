@@ -1,0 +1,16 @@
+<en-US>
+New in 1.2.7:
+• More honest backup status: if something was not transferred, the phone no longer says "all backed up" but shows what is missing and why
+• Shows when the phone is waiting for "Apply"
+• Members choose the backup destination for their phone in their own shares
+• No more false "older version" notice
+• Smaller fixes and translations
+</en-US>
+<de-DE>
+Neu in 1.2.7:
+• Ehrlicher beim Sichern: Wurde etwas nicht übertragen, steht nicht mehr „alles gesichert“, sondern was fehlt und warum
+• Zeigt an, wenn das Handy auf „Übernehmen“ wartet
+• Mitglieder wählen das Sicherungsziel ihres Handys in den eigenen Freigaben
+• Kein falscher Hinweis „ältere Version“ mehr
+• Kleinere Fehlerbehebungen und Übersetzungen
+</de-DE>
