@@ -61,6 +61,20 @@ struct FGetHead {
     total: u64,
 }
 
+/// Ziel kurz fürs Handy: in einer Freigabe „Name › Unterordner …“, sonst die letzten zwei Ordner (kein voller Pfad)
+fn target_show(c: &Connection, p: &Path) -> String {
+    let full = p.to_string_lossy().replace('\\', "/");
+    let parts = |s: &str| s.split('/').filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    if let Ok(Some(s)) = uf_core::nas::share_containing(c, &full) {
+        let root = parts(&s.path.replace('\\', "/")).len();
+        let mut v = vec![s.name];
+        v.extend(parts(&full).into_iter().skip(root));
+        return v.join(" › ");
+    }
+    let v = parts(&full);
+    v[v.len().saturating_sub(2)..].join(" › ")
+}
+
 // ---------- PC: Anfragen annehmen ----------
 pub fn handle(app: &AppHandle, dev: &str, op: &str, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
     let state = app.state::<AppState>();
@@ -81,8 +95,10 @@ pub fn handle(app: &AppHandle, dev: &str, op: &str, plain: &[u8]) -> anyhow::Res
             let photos_on = db::setting_get(&c, &format!("photosOn:{dev}"))?.and_then(|v| v.as_bool()) != Some(false);
             // 1.2.5: Ziel am PC/Server bestätigt (gesetzt, nicht im Datenordner)? Das Handy kann sonst „Ziel am Server noch
             // nicht bestätigt“ zeigen (freiwilliges Feld)
-            let target = w::phone_base(&c, dev)?.is_some_and(|p| !uf_core::synctarget::in_data_dir(&c, &p));
-            serde_json::json!({ "done": true, "pending": pending, "photosOn": photos_on, "target": target })
+            let base = w::phone_base(&c, dev)?.filter(|p| !uf_core::synctarget::in_data_dir(&c, p));
+            // 1.2.6: wohin, kurz und ohne vollen Pfad („Freigabe › Handys › Gerät“) – das Handy zeigt es im Reiter „Sichern“
+            let show = base.as_deref().map(|p| target_show(&c, p));
+            serde_json::json!({ "done": true, "pending": pending, "photosOn": photos_on, "target": base.is_some(), "targetShow": show })
         }
         "need" => {
             let m: NeedMsg = serde_json::from_slice(plain)?;
@@ -376,6 +392,10 @@ pub fn phone_step(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &
             if let Some(on) = v.as_ref().and_then(|v| v.get("photosOn").and_then(Value::as_bool)) {
                 db::setting_set(c, "syncPhotosPc", &serde_json::json!(on))?;
             }
+            // 1.2.6: Ziel am PC/Server (ab 1.2.5 „target“, ab 1.2.6 „targetShow“); älterer PC sagt nichts → nichts zeigen
+            let ok = v.as_ref().and_then(|v| v.get("target").and_then(Value::as_bool));
+            let show = v.as_ref().and_then(|v| v.get("targetShow").and_then(Value::as_str)).map(str::to_string);
+            db::setting_set(c, "syncTargetPc", &serde_json::json!(ok.map(|ok| serde_json::json!({ "ok": ok, "show": show }))))?;
         }
         Err(e) if e.to_string().contains("unbekannte Anfrage") => {
             uf_core::uflog!("abgleich", "Ordner: PC kennt keine Ordner-Regeln (aeltere Version)");
@@ -404,7 +424,12 @@ pub fn phone_step(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &
         let mut plans: Vec<DirPlan> = vec![];
         for rule in &rules {
             let owner = format!("rule:{}", rule.uid);
-            match need_dir(c, me, key, host, &owner, &rule.phone, true, !plugged) {
+            let res = need_dir(c, me, key, host, &owner, &rule.phone, true, !plugged);
+            // 1.2.6: PC/Server nimmt die Regel wieder an – alten Ablehnungsgrund an der Regel löschen
+            if res.is_ok() {
+                clear_error(c, me, &owner)?;
+            }
+            match res {
                 Ok(Some(p)) => plans.push(p),
                 Ok(None) => {}
                 Err(e) if conn_lost(&e) => return Err(e),
@@ -484,6 +509,15 @@ pub fn phone_step(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &
         note = Some("setup".into());
     }
     Ok((sent, note, left))
+}
+
+/// 1.2.6: Ablehnungsgrund an einer Regel löschen (nur schreiben, wenn einer da ist)
+fn clear_error(c: &Connection, me: &str, owner: &str) -> anyhow::Result<()> {
+    if let Some(mut p) = r::progress(c, me, owner)?.filter(|p| p.error.is_some()) {
+        p.error = None;
+        r::set_progress(c, me, owner, &p)?;
+    }
+    Ok(())
 }
 
 fn job_done(c: &Connection, me: &str, owner: &str) -> anyhow::Result<()> {
@@ -864,10 +898,24 @@ pub async fn folders_view(state: State<'_, AppState>, device: Option<String>) ->
             "newDirs": uf_core::phonedirs::pending(&c, &me, &media_dirs_all()).map(|u| uf_core::phonedirs::for_pc(&u)).unwrap_or(Value::Null),
         });
     }
-    let base = w::phone_base(&c, &dev).map_err(err)?;
+    // 1.2.6: Mitglied – ein Ziel ohne sein Schreibrecht (z. B. das globale Ziel des Verwalters) gilt als keins: dort
+    // würde nichts übertragen; „Wohin sichern?“ bietet seine beschreibbaren Freigaben an
+    let member = uf_core::nas::current().filter(|s| !s.admin);
+    let writable = |p: &PathBuf| member.as_ref().is_none_or(|s| s.writes(&p.to_string_lossy()));
+    let base = w::phone_base(&c, &dev).map_err(err)?.filter(writable);
     // 1.2.5: Ziel im Datenordner – dort wird nicht gesichert, die Oberfläche fordert ein anderes an
     let target_in_data = base.as_deref().is_some_and(|p| uf_core::synctarget::in_data_dir(&c, p));
+    // 1.2.6 G: Anzeige „Freigabe › Unterordner“ (auch für Handys anderer Konten, deren Freigabe der Verwalter nicht listet)
+    let target_show_txt = base.as_deref().map(|p| target_show(&c, p));
     let target = base.map(|t| t.to_string_lossy().to_string());
+    // 1.2.6: Grundziel dieses Handys (ohne Handy-Ordner) und ob „Ändern“ nur dieses Handy betrifft (kind „phone“):
+    // festgehalten, eigene Freigabe des Besitzers, Mitglied, oder (Verwalter) Handy eines anderen Kontos
+    let own_base = w::base_of(&c, &dev).map_err(err)?.filter(writable);
+    let base_show = own_base.as_deref().map(|p| target_show(&c, p));
+    let owner = uf_core::nas::phone_owner(&c, &dev).map_err(err)?;
+    let per_phone = db::setting_get(&c, &format!("phoneBase:{dev}")).map_err(err)?.is_some()
+        || owner.map(|a| uf_core::nas::personal_share(&c, a)).transpose().map_err(err)?.flatten().is_some()
+        || uf_core::nas::current().is_some_and(|s| !s.admin || owner.is_some_and(|a| a != s.account));
     // vorhanden = der Ordner selbst oder ein Unterordner steht in der Liste (ohne „Alle Dateien“ meldet das Handy nur
     // Ordner mit Fotos, z. B. …/WhatsApp/Media/WhatsApp Images, nicht …/Media selbst)
     let has = |p: &str| {
@@ -920,9 +968,12 @@ pub async fn folders_view(state: State<'_, AppState>, device: Option<String>) ->
         .collect();
     let flag = |k: String| db::setting_get(&c, &k).ok().flatten().and_then(|v| v.as_bool());
     Ok(serde_json::json!({
-        "device": dev, "rules": rules, "jobs": jobs, "tree": tree, "treeAt": tree_at, "caps": caps, "target": target, "targetInData": target_in_data,
+        "device": dev, "rules": rules, "jobs": jobs, "tree": tree, "treeAt": tree_at, "caps": caps, "target": target, "targetShow": target_show_txt, "targetInData": target_in_data,
+        "base": own_base.map(|b| b.to_string_lossy().to_string()), "baseShow": base_show, "baseKind": if per_phone { "phone" } else { "photos" },
         "suggestions": suggestions, "newDirs": new_dirs, "pcState": db::setting_get(&c, "syncRulesPc").ok().flatten(),
         "pending": flag(format!("setupPending:{dev}")) == Some(true),
+        // 1.2.6: am Handy: wohin der PC/Server sichert ({ok, show}, null = unbekannt)
+        "pcTarget": if own && cfg!(mobile) { db::setting_get(&c, "syncTargetPc").ok().flatten() } else { None },
         // am Handy selbst: frühere Fotosicherung an, wenn hier „Fotos senden“ an ist und der PC sie für dieses Handy nicht
         // abgewählt hat (der PC sagt es beim Abgleich; ein älterer PC ohne Ordner-Regeln sichert alles)
         "photosOn": if own && cfg!(mobile) {
@@ -999,7 +1050,14 @@ pub async fn rule_save(app: AppHandle, state: State<'_, AppState>, device: Optio
     let dev = me_or(&c, device)?;
     let name = rule_name(&phone, &name);
     let pc = match pc.filter(|p| !p.trim().is_empty()) {
-        Some(p) => p,
+        Some(p) => {
+            // 1.2.6: am Server ein neues/geändertes Ziel nur in Freigaben mit Schreibrecht (Ein/Aus einer alten Regel bleibt)
+            let old = uid.as_deref().and_then(|u| r::rule(&c, &dev, u).ok().flatten()).map(|x| library::norm_path(&x.pc));
+            if Path::new(p.trim()).is_absolute() && old.as_deref() != Some(library::norm_path(p.trim()).as_str()) {
+                uf_core::fileman::allow_share_write(p.trim()).map_err(err)?;
+            }
+            p
+        }
         None => default_target(&c, &dev, &name)?,
     };
     let id = r::save_rule(&c, &dev, uid.as_deref(), &phone, &pc, &name, on).map_err(err)?;
@@ -1038,6 +1096,16 @@ pub async fn rule_hint(state: State<'_, AppState>, device: Option<String>, phone
 pub async fn job_add(app: AppHandle, state: State<'_, AppState>, device: Option<String>, dir: String, src: String, dst: String, name: Option<String>) -> R<String> {
     let c = state.db.conn().map_err(err)?;
     let dev = me_or(&c, device)?;
+    // 1.2.6: am Server Ziel am PC nur mit Schreibrecht, Quelle am PC mit Leserecht (Freigaben des Kontos)
+    match dir.as_str() {
+        "up" if Path::new(dst.trim()).is_absolute() => {
+            uf_core::fileman::allow_share_write(dst.trim()).map_err(err)?;
+        }
+        "down" => {
+            uf_core::fileman::allow_share(src.trim(), false).map_err(err)?;
+        }
+        _ => {}
+    }
     let id = r::add_job(&c, &dev, &dir, &src, &dst, name.as_deref().unwrap_or_default()).map_err(err)?;
     tell(&app, &dev);
     let _ = app.emit("sync-folders", ());
@@ -1081,16 +1149,16 @@ pub async fn job_estimate(state: State<'_, AppState>, device: Option<String>, di
 #[uf_cmd::command]
 pub async fn pc_dirs(state: State<'_, AppState>, path: Option<String>) -> R<Value> {
     let c = state.db.conn().map_err(err)?;
-    // 0.4 Server, Mitglied: nur die eigenen Freigaben (Startpunkte) und Ordner darin
-    let member = uf_core::nas::current().is_some_and(|s| !s.admin);
-    if member {
+    // 0.4 Server, Mitglied: nur die eigenen Freigaben (Startpunkte) und Ordner darin.
+    // 1.2.6: auch Verwalter – am Server nie „/“, Datenordner oder Bibliotheksordner außerhalb der Freigaben
+    if uf_core::nas::current().is_some() {
         match path.as_deref().filter(|p| !p.trim().is_empty()) {
             None => {
-                let starts: Vec<Value> = uf_core::fileman::places(&c).map_err(err)?.into_iter().map(|p| serde_json::json!({ "name": p.name, "path": p.path, "kind": "share" })).collect();
+                let starts: Vec<Value> = uf_core::fileman::server_shares(false).into_iter().map(|p| serde_json::json!({ "name": p.name, "path": p.path, "kind": "share", "write": p.level >= uf_core::nas::WRITE })).collect();
                 return Ok(serde_json::json!({ "path": null, "dirs": starts }));
             }
             Some(p) => {
-                uf_core::fileman::allow(&c, p, false).map_err(err)?;
+                uf_core::fileman::allow_share(p, false).map_err(err)?;
             }
         }
     }
@@ -1159,13 +1227,13 @@ pub async fn sync_default_target(app: AppHandle, state: State<'_, AppState>) -> 
     // 0.4 Server, Konto: Handys sichern in die eigene Freigabe (Mitglieder waehlen keinen anderen Ordner)
     if let Some(s) = uf_core::nas::current() {
         if let Some(sh) = uf_core::nas::personal_share(&c, s.account).map_err(err)? {
-            return Ok(serde_json::json!({ "current": sh.path, "suggest": sh.path, "own": true }));
-        }
-        if !s.admin {
-            return Ok(serde_json::json!({ "current": null, "suggest": null, "own": true }));
+            return Ok(serde_json::json!({ "current": sh.path, "suggest": sh.path, "suggestShow": sh.name, "own": true }));
         }
     }
-    let cur = w::sync_target(&c).map_err(err)?;
+    // 1.2.6: Mitglied ohne eigene Freigabe wählt unter seinen beschreibbaren Freigaben (Ziel nur für das eigene Handy);
+    // das globale Ziel bekommt es nicht zu sehen
+    let member = uf_core::nas::current().is_some_and(|s| !s.admin);
+    let cur = if member { None } else { w::sync_target(&c).map_err(err)? };
     // 1.2.5: Ziel im Datenordner (früherer Vorschlag am Server) melden – dort wird nicht mehr gesichert
     let in_data = cur.as_deref().is_some_and(|p| uf_core::synctarget::in_data_dir(&c, p));
     let current = cur.map(|t| t.to_string_lossy().to_string());
@@ -1174,22 +1242,36 @@ pub async fn sync_default_target(app: AppHandle, state: State<'_, AppState>) -> 
         let Some(s) = uf_core::nas::current() else {
             return Ok(serde_json::json!({ "current": current, "suggest": null, "inData": in_data, "noShare": true }));
         };
-        let pick = s
+        // 1.2.6 F: beschreibbare Freigaben, die keinem anderen Konto gehören und nicht im Datenordner liegen.
+        // Reihenfolge: Freigabe heißt wie das Konto → genau eine → mehrere: zur Wahl (choices), kein Vorschlag
+        let ok: Vec<&uf_core::nas::Share> = s
             .mine
             .iter()
             .filter(|(sh, l)| *l >= uf_core::nas::WRITE && sh.personal.is_none_or(|a| a == s.account))
-            .map(|(sh, _)| PathBuf::from(&sh.path))
-            .find(|p| p.is_absolute() && !uf_core::synctarget::in_data_dir(&c, p));
-        match pick {
-            Some(p) => p.join("Handys"),
-            None => return Ok(serde_json::json!({ "current": current, "suggest": null, "inData": in_data, "noShare": true })),
+            .map(|(sh, _)| sh)
+            .filter(|sh| Path::new(&sh.path).is_absolute() && !uf_core::synctarget::in_data_dir(&c, Path::new(&sh.path)))
+            .collect();
+        let names = uf_core::nas::account_names(s.account);
+        let named = ok.iter().find(|sh| names.iter().any(|n| !n.is_empty() && n.eq_ignore_ascii_case(&sh.name)));
+        match (named, ok.len()) {
+            (Some(sh), _) => PathBuf::from(&sh.path).join("Handys"),
+            (None, 1) => PathBuf::from(&ok[0].path).join("Handys"),
+            (None, 0) => return Ok(serde_json::json!({ "current": current, "suggest": null, "inData": in_data, "noShare": true })),
+            (None, _) => {
+                let choices: Vec<Value> = ok
+                    .iter()
+                    .map(|sh| serde_json::json!({ "name": sh.name, "path": PathBuf::from(&sh.path).join("Handys").to_string_lossy() }))
+                    .collect();
+                return Ok(serde_json::json!({ "current": current, "suggest": null, "inData": in_data, "choices": choices }));
+            }
         }
     } else {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
         let pics = if home.join("Pictures").is_dir() { home.join("Pictures") } else { home };
         pics.join("Unforget").join("Handys")
     };
-    Ok(serde_json::json!({ "current": current, "suggest": suggest.to_string_lossy(), "inData": in_data }))
+    let show = if app.host().headless() { Some(target_show(&c, &suggest)) } else { None };
+    Ok(serde_json::json!({ "current": current, "suggest": suggest.to_string_lossy(), "suggestShow": show, "inData": in_data }))
 }
 
 /// 1.2.1 „Sicherungsziel fehlt“: Ziele, die fehlen (Karte am PC). recheck = jedes neu prüfen („Erneut prüfen“)
@@ -1218,18 +1300,55 @@ pub async fn target_recreate(app: AppHandle, state: State<'_, AppState>, path: S
     Ok(())
 }
 
+/// 1.2.6 Server: mit wessen Rechten das Ziel eines Handys geprüft wird – mit denen des Eigentümers (sonst sähe ein
+/// Mitglied seine eigenen Fotos nicht). Der Verwalter darf das für jedes Handy, ein Mitglied nur für das eigene.
+/// Ohne Anmeldung (PC/Handy) und für Handys ohne Eigentümer: der jetzige Sichtbereich.
+pub(crate) fn phone_write_scope(c: &Connection, device: &str) -> R<Option<std::sync::Arc<uf_core::nas::Scope>>> {
+    let Some(me) = uf_core::nas::current() else { return Ok(None) };
+    // erst nur den Eigentümer vergleichen (eigenes Handy braucht kein Nachladen des Kontos)
+    match uf_core::nas::phone_owner(c, device).map_err(err)? {
+        Some(acc) if acc != me.account => {
+            if !me.admin {
+                return Err("Das ist nicht dein Handy.".into());
+            }
+            Ok(Some(uf_core::nas::phone_scope(c, device).map_err(err)?.unwrap_or(me)))
+        }
+        _ => Ok(Some(me)),
+    }
+}
+
 /// Ziel wechseln (Sicherungsordner: kind „photos“; Regel: kind „rule“ mit device und rule). Erst mit apply=false
 /// zählen („X von Y schon da, Z kommen neu“), dann mit apply=true umstellen: Einträge auf den neuen Ort, Kennung, Ziel.
 #[uf_cmd::command]
 pub async fn target_move(app: AppHandle, kind: String, device: Option<String>, rule: Option<String>, path: String, apply: bool) -> R<Value> {
-    let path = path.trim().to_string();
+    // ohne \\?\ speichern, sonst passt das Ziel zu keiner Freigabe mehr
+    let path = uf_core::fileman::plain(Path::new(path.trim()));
     if !Path::new(&path).is_absolute() {
         return Err("Bitte einen ganzen Pfad angeben".into());
     }
+    // 1.2.6 F: am Server nur Ordner in Freigaben mit Schreibrecht – beim Ziel eines Handys die des Eigentümers
+    if kind == "phone" {
+        let c = app.state::<AppState>().db.conn().map_err(err)?;
+        let sc = phone_write_scope(&c, device.as_deref().unwrap_or_default())?;
+        let _g = uf_core::nas::enter(sc);
+        uf_core::fileman::allow_share_write(&path).map_err(err)?;
+    } else {
+        uf_core::fileman::allow_share_write(&path).map_err(err)?;
+    }
+    // 1.2.6: Mitglieder nur das eigene Ziel ihres Handys (kind „phone“; dass es ihr Handy ist, prüft guard.rs)
+    if uf_core::nas::current().is_some_and(|s| !s.admin) && kind != "phone" {
+        return Err("Das darf nur ein Verwalter.".into());
+    }
+    if kind == "phone" && device.as_deref().is_none_or(|d| d.trim().is_empty()) {
+        return Err("Handy fehlt".into());
+    }
     let app2 = app.clone();
-    let res = crate::async_runtime::spawn_blocking(move || -> anyhow::Result<uf_core::synctarget::Remap> {
+    let res =crate::async_runtime::spawn_blocking(move || -> anyhow::Result<uf_core::synctarget::Remap> {
         let c = app2.state::<AppState>().db.conn()?;
         let (dev, uid) = (device.unwrap_or_default(), rule.unwrap_or_default());
+        if kind == "phone" {
+            return uf_core::synctarget::move_phone(&c, &dev, Path::new(&path), apply);
+        }
         let rl = (kind == "rule").then_some((dev.as_str(), uid.as_str()));
         uf_core::synctarget::move_to(&c, rl, Path::new(&path), apply)
     })
@@ -1251,6 +1370,8 @@ pub async fn target_old(app: AppHandle, kind: String, device: Option<String>, ru
         let new = if kind == "rule" {
             let (dev, uid) = (device.unwrap_or_default(), rule.unwrap_or_default());
             uf_core::syncrules::rule(&c, &dev, &uid)?.map(|r| std::path::PathBuf::from(r.pc))
+        } else if kind == "phone" {
+            uf_core::syncwire::base_of(&c, &device.unwrap_or_default())?
         } else {
             uf_core::syncwire::sync_target(&c)?
         };
@@ -1283,4 +1404,43 @@ pub fn startup(app: &AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_error_after_success() {
+        let d = std::env::temp_dir().join(format!("uf-sf-ce-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let db = uf_core::db::Db::open(&d.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        // ohne Eintrag: nichts schreiben
+        clear_error(&c, "me", "rule1").unwrap();
+        assert!(r::progress(&c, "me", "rule1").unwrap().is_none());
+        let mut p = Progress::default();
+        p.error = Some("Nicht übertragen: x".into());
+        r::set_progress(&c, "me", "rule1", &p).unwrap();
+        clear_error(&c, "me", "rule1").unwrap();
+        assert!(r::progress(&c, "me", "rule1").unwrap().unwrap().error.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn target_show_short() {
+        let d = std::env::temp_dir().join(format!("uf-sf-ts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let db = uf_core::db::Db::open(&d.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        let share = d.join("tank").join("Anna");
+        // ohne Freigabe: letzte zwei Ordner
+        assert_eq!(target_show(&c, &share.join("Handys").join("Pixel")), "Handys › Pixel");
+        uf_core::nas::save_share(&c, None, "Anna", &share.to_string_lossy(), true, false, true, None).unwrap();
+        assert_eq!(target_show(&c, &share.join("Handys").join("Pixel")), "Anna › Handys › Pixel");
+        assert_eq!(target_show(&c, &share), "Anna");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
