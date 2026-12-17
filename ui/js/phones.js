@@ -126,14 +126,21 @@ const Phones = (() => {
       bar ? h('div', { class: 'pbar' + (bar.warn ? ' warn' : '') }, h('i', { style: `width:${Math.round(100 * Math.min(1, bar.pct || 0))}%` })) : null,
       sub ? h('div', { class: 'hint' }, sub) : null,
       h('div', { class: 'ph-target hint' }, mine ? T('Sicherungsordner') + ': ' : T('Fotos von {0} liegen in', p.name) + ': ',
-        d?.target || App.settings.syncTarget ? h('b', Util.tipped({}, d?.target || App.settings.syncTarget), Util.baseName(d?.target || App.settings.syncTarget)) : h('span', { class: 'warn' }, T('noch keiner gewählt')),
-        // 1.2.1: in Klammern der Ordner, in dem das Ziel wirklich liegt (am Server: eigener Bereich des Kontos),
-        // nicht die allgemeine Einstellung syncTarget
-        (up => up ? h('span', {}, ' (' + up + ')') : null)((d?.target || '').replace(/[\\/]+$/, '').replace(/[\\/]?[^\\/]*$/, '')),
+        tgtLabel(d?.target || (App.role === 'member' ? '' : App.settings.syncTarget) || ''),
         mine ? [' · ', (d?.layout || App.settings.syncLayout || 'date') === 'date' ? T('Unterordner Jahr / Monat') : T('Unterordner wie am Handy')] : null,
         ' · ', h('button', { class: 'link', onclick: target }, T('Ändern …'))),
       // 0.4: Speicher des Handys (meldet es beim Abgleich, mit „Zugriff auf alle Dateien“)
       storageBox());
+  }
+  // Ziel in der Kartenzeile. Server: „Freigabe › Unterordner“; liegt es nicht in einer eigenen Freigabe (z. B. Handy
+  // eines Mitglieds beim Verwalter) wie bisher: Ordnername und in Klammern der Ordner, in dem er liegt (1.2.1)
+  function tgtLabel(t) {
+    if (!t) return h('span', { class: 'warn' }, T('noch keiner gewählt'));
+    const s = !Api.server ? '' : t === d?.target && d?.targetShow ? d.targetShow : shareShow(t, d?.baseKind === 'phone' ? dev : '');
+    if (s) return h('b', Util.tipped({}, t), s);
+    const b = h('b', Util.tipped({}, t), Util.baseName(t));
+    const up = s === null ? '' : t.replace(/[\\/]+$/, '').replace(/[\\/]?[^\\/]*$/, '');
+    return up ? [b, h('span', {}, ' (' + up + ')')] : b;
   }
   function storageBox() {
     const u = d?.caps?.storage;
@@ -155,26 +162,71 @@ const Phones = (() => {
     old.replaceWith(neu);
   }
 
+  // 1.2.6 G: Server – Ziel als „Freigabe › Unterordner“. Das Ziel gibt es evtl. noch nicht (entsteht beim ersten
+  // Abgleich): beim nächsten vorhandenen Elternordner fragen. '' = liegt nicht in einer eigenen Freigabe
+  // device: eigenes Ziel dieses Handys – in den Freigaben seines Eigentümers nachsehen
+  async function shareShowOf(p, device) {
+    let up = String(p || '').replace(/[\\/]+$/, ''), rest = [];
+    while (up) {
+      try {
+        const d = await Api.invoke('dirs_list', device ? { path: up, device } : { path: up });
+        return d.show ? [d.show, ...rest].join(' › ') : '';
+      } catch { const i = Math.max(up.lastIndexOf('/'), up.lastIndexOf('\\')); rest.unshift(up.slice(i + 1)); up = i > 0 ? up.slice(0, i) : ''; }
+    }
+    return '';
+  }
+  // für die Statuskarte (wird oft neu gezeichnet und per outerHTML verglichen): Ergebnis merken; null = wird geholt
+  const shareShown = new Map();
+  function shareShow(p, device) {
+    const k = (device || '') + '|' + p;
+    if (shareShown.has(k)) return shareShown.get(k);
+    shareShown.set(k, null);
+    shareShowOf(p, device).then(s => { shareShown.set(k, s); drawStatus(); });
+    return null;
+  }
+
   // Sicherungsordner und Aufteilung – das einzige Zuhause dieser beiden Einstellungen
   async function target() {
-    const cur = App.settings.syncTarget || '';
+    // 1.2.6: eigenes Ziel dieses Handys (Mitglied, eigene Freigabe, Handy eines anderen Kontos) – nur dieses Handy
+    const perPhone = d?.baseKind === 'phone';
+    const member = App.role === 'member';
+    const cur = (perPhone ? d?.base : App.settings.syncTarget) || '';
     const lay = App.settings.syncLayout || 'date';
     let layNow = lay;
-    const inp = h('input', { type: 'text', value: cur, 'aria-label': T('Sicherungsordner'), placeholder: T('z. B. ein Ordner am NAS') });
-    const seg = h('div', { class: 'seg' });
+    // 1.2.6 G: am Server nur Freigaben mit Schreibrecht – Feld zeigt „Freigabe › Unterordner“, gewählt wird per Liste
+    const srv = !!Api.server;
+    let val = cur;
+    const inp = h('input', { type: 'text', value: srv ? '' : cur, ...(srv ? { readonly: '' } : {}),'aria-label': T('Sicherungsordner'), placeholder: srv ? T('Noch kein Ordner gewählt') : T('z. B. ein Ordner am NAS') });
+    const showSrv = async p => {
+      inp.value = p || '';
+      if (!p) return;
+      const s = await shareShowOf(p, perPhone ? dev : '');
+      if (val === p && s) inp.value = s;
+    };
+    // Ziel des Handys: Anzeige vom Server (der Verwalter kann die Freigabe eines Mitglieds evtl. nicht auflisten)
+    if (srv && perPhone && cur && d?.baseShow) inp.value = d.baseShow;
+    else if (srv) showSrv(cur);
+    const seg = h('div', { class: 'seg seg-full' });
     const drawSeg = () => seg.replaceChildren(...[['date', T('Jahr / Monat')], ['phone', T('Wie am Handy')]].map(([k, l]) =>
       h('button', { class: layNow === k ? 'on' : '', onclick: () => { layNow = k; drawSeg(); } }, l)));
     drawSeg();
-    const ok = await Ask.confirm(h('div', { class: 'ph-dlg' }, h('b', {}, T('Sicherungsordner')),
-      h('p', { class: 'hint' }, T('Hierher kommen die Fotos und Ordner aller Handys, je Handy in einen eigenen Ordner. Gern auch ein Netzlaufwerk.')),
-      h('div', { class: 'org-in' }, inp, h('button', { onclick: async () => { const x = await Api.pickFolder(); if (x) inp.value = x; } }, T('Wählen …'))),
-      h('div', { class: 'field' }, h('span', {}, T('Fotos ohne eigene Zeile ablegen nach')), seg),
+    const ok = await Ask.confirm(h('div', { class: 'ph-dlg tg-dlg' }, h('b', {}, T('Sicherungsordner')),
+      h('p', { class: 'hint' }, perPhone ? T('Hierher kommen die Fotos und Ordner dieses Handys, in einen eigenen Ordner. Andere Handys bleiben, wo sie sind.')
+        : srv ? T('Hierher kommen die Fotos und Ordner aller Handys, je Handy in einen eigenen Ordner.') : T('Hierher kommen die Fotos und Ordner aller Handys, je Handy in einen eigenen Ordner. Gern auch ein Netzlaufwerk.')),
+      h('div', { class: 'org-in' }, inp, h('button', { onclick: async () => {
+        const x = await Api.pickFolder(srv ? val : inp.value, perPhone ? dev : undefined);
+        if (!x) return;
+        if (srv) { val = x; showSrv(x); } else inp.value = x;
+      } }, T('Wählen …'))),
+      // Aufteilung gilt für alle Handys – Einstellung des Verwalters
+      member ? null : h('div', { class: 'tg-lay' }, h('span', {}, T('Fotos ohne eigene Zeile ablegen nach')), seg),
       h('p', { class: 'hint' }, T('Schon Gesichertes bleibt, wo es ist. Der neue Ordner gilt ab dem nächsten Abgleich.'))), { ok: T('Übernehmen') });
     if (!ok) return;
-    const nv = inp.value.trim();
+    const nv = (srv ? val : inp.value).trim();
     // 1.2.1: neuer Ordner – erst abgleichen, was dort schon liegt (nichts doppelt holen)
-    if (nv !== cur) { if (nv && cur) { if (!await moveTo({ kind: 'photos' }, nv)) return; } else await SettingsView.set('syncTarget', nv); }
-    if (layNow !== lay) await SettingsView.set('syncLayout', layNow);
+    if (perPhone) { if (nv && nv !== cur && !await moveTo({ kind: 'phone', device: dev }, nv)) return; }
+    else if (nv !== cur) { if (nv && cur) { if (!await moveTo({ kind: 'photos' }, nv)) return; } else await SettingsView.set('syncTarget', nv); }
+    if (!member && layNow !== lay) await SettingsView.set('syncLayout', layNow);
     reload();
   }
 
@@ -186,13 +238,21 @@ const Phones = (() => {
     const card = h('div', { class: 'note warn' }, Util.icon('i-warn'), box, btns);
     Api.invoke('sync_default_target').then(tg => {
       if (tg.own && !tg.suggest) { box.append(h('div', { class: 'sub' }, T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.'))); return; }
+      const use = async (p) => {
+        // 1.2.6: Ziel nur dieses Handys (Mitglied u. a.) – das globale Ziel bleibt
+        if (d.baseKind === 'phone') { if (await moveTo({ kind: 'phone', device: dev }, p)) reload(); return; }
+        const cur = App.settings.syncTarget || '';
+        if (cur && cur !== p) { if (!await moveTo({ kind: 'photos' }, p)) return; } else await SettingsView.set('syncTarget', p);
+        reload();
+      };
       if (tg.suggest) {
-        box.append(h('div', { class: 'sub' }, T('Vorschlag:'), ' ', h('span', { class: 'path' }, tg.suggest)));
-        btns.append(h('button', { class: 'primary', onclick: async () => {
-          const cur = App.settings.syncTarget || '';
-          if (cur && cur !== tg.suggest) { if (!await moveTo({ kind: 'photos' }, tg.suggest)) return; } else await SettingsView.set('syncTarget', tg.suggest);
-          reload();
-        } }, T('Hierhin sichern')));
+        // 1.2.6 G: am Server „Freigabe › Unterordner“ statt des vollen Pfads
+        box.append(h('div', { class: 'sub' }, T('Vorschlag:'), ' ', h('span', Util.tipped({ class: 'path' }, tg.suggest), tg.suggestShow || tg.suggest)));
+        btns.append(h('button', { class: 'primary', onclick: () => use(tg.suggest) }, T('Hierhin sichern')));
+      } else if (tg.choices?.length) {
+        // 1.2.6 F: mehrere Freigaben mit Schreibrecht – keine raten, zur Wahl stellen
+        box.append(h('div', { class: 'sub' }, T('In welche Freigabe sichern?')));
+        btns.append(...tg.choices.map(c => h('button', { onclick: () => use(c.path) }, c.name + ' › Handys')));
       } else if (tg.noShare) box.append(h('div', { class: 'sub' }, T('Keine Freigabe zum Sichern gefunden – unter „Freigaben“ eine anlegen oder einen Ordner wählen.')));
       if (!tg.own) btns.append(h('button', { class: 'txt', onclick: target }, tg.suggest ? T('Anderer Ordner …') : T('Wählen …')));
     }).catch(() => btns.append(h('button', { class: 'txt', onclick: target }, T('Wählen …'))));
@@ -213,7 +273,8 @@ const Phones = (() => {
     try { r = await Api.invoke('target_move', { ...args, path, apply: true }); } catch (e) { Ask.alert(T(String(e))); return false; }
     if (args.kind === 'photos') App.settings.syncTarget = path;
     if (r.total) Files.toast(said(r));
-    if (r.old) offerOld(args, r.old);
+    // alten Ordner prüfen/aufräumen darf nur der Verwalter
+    if (r.old && App.role !== 'member') offerOld(args, r.old);
     return true;
   }
   // 1.2.2: alter Ordner enthält nur Kopien (Größe + Inhalt mit dem neuen Ziel verglichen) -> Papierkorb anbieten,
@@ -250,7 +311,7 @@ const Phones = (() => {
     reload();
   }
   async function change(l) {
-    const x = await Api.pickFolder();
+    const x = await Api.pickFolder(l.path);
     if (x && await moveTo(l.kind === 'rule' ? { kind: 'rule', device: l.device, rule: l.rule } : { kind: 'photos' }, x)) reload();
   }
   // bewusst schwer erreichbar und nur mit Rückfrage samt Zahl der Dateien, die dann noch einmal kommen
@@ -275,7 +336,7 @@ const Phones = (() => {
   }
   // Regel-Ziel ändern (Liste und Ordnerzeile): wie „Ziel ändern“ auf der roten Karte – zählen, fragen, umschreiben
   async function ruleTarget(r) {
-    const dir = await Api.pickFolder();
+    const dir = await Api.pickFolder(r.pc);
     if (dir && await moveTo({ kind: 'rule', device: dev, rule: r.uid }, dir)) reload();
   }
   async function saveRule(args) {
@@ -289,7 +350,7 @@ const Phones = (() => {
   }
   // Ziel als kurzer Text: unter dem Sicherungsordner „Handy › Kamera“, sonst der Ordnername (voller Pfad als Hinweis)
   function targetText(pc) {
-    const base = App.settings.syncTarget || '';
+    const base = d?.base || (App.role === 'member' ? '' : App.settings.syncTarget) || '';
     if (base && low(pc).startsWith(low(base))) return pc.slice(base.length).replace(/^[\\/]+/, '').split(/[\\/]/).join(' › ');
     if (pc.startsWith('~/')) return pc.slice(2);
     return Util.baseName(pc);
@@ -738,7 +799,7 @@ const Phones = (() => {
       if (fresh) {
         // verbunden: selbst gewählten Sicherungsordner übernehmen; ein bloßer Vorschlag wird auf der Handy-Seite bestätigt
         // (1.2.5: nie still – am Server landete so alles im Datenordner auf der Systemplatte)
-        if (!tg.own && picked && targetDir) await SettingsView.set('syncTarget', targetDir);
+        if (!tg.own && App.role !== 'member' && picked && targetDir) await SettingsView.set('syncTarget', targetDir);
         await close(false);
         Files.toast(T('Verbunden mit {0}.', fresh.name));
         return page(fresh.device);
@@ -755,11 +816,11 @@ const Phones = (() => {
           h('p', {}, h('b', {}, '1. '), T('Unforget am Handy öffnen.')),
           h('p', {}, h('b', {}, '2. '), T('Dort „Sichern“ → „Mit PC verbinden“ antippen und diesen Code scannen.')),
           h('div', { class: 'card wiz-target' }, h('div', { class: 'hint' }, whose === 'mine' ? T('Die Fotos kommen nach') : T('Die Fotos dieses Geräts kommen getrennt nach')),
-            h('b', {}, targetDir ? Util.baseName(targetDir) : tg.own ? T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.') : T('noch keiner gewählt')), ' ',
-            (App.settings.syncTarget && !tg.inData) || tg.own ? null : h('button', { class: 'link', onclick: async () => { const x = await Api.pickFolder(); if (x) { targetDir = x; picked = true; drawQr(inv); } } }, T('Ändern …')),
+            h('b', {}, targetDir ? Util.baseName(targetDir) : tg.own || App.role === 'member' ? T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.') : T('noch keiner gewählt')), ' ',
+            (App.settings.syncTarget && !tg.inData) || tg.own || App.role === 'member' ? null : h('button', { class: 'link', onclick: async () => { const x = await Api.pickFolder(targetDir); if (x) { targetDir = x; picked = true; drawQr(inv); } } }, T('Ändern …')),
             targetDir ? h('div', { class: 'hint path' }, targetDir) : null,
             tg.inData && !picked ? h('div', { class: 'hint warn' }, T('Der bisherige Sicherungsordner liegt im Datenordner von Unforget – dort wird nicht gesichert.')) : null,
-            !targetDir && tg.noShare ? h('div', { class: 'hint' }, T('Keine Freigabe zum Sichern gefunden – unter „Freigaben“ eine anlegen oder einen Ordner wählen.')) : null,
+            !targetDir && tg.noShare && App.role !== 'member' ? h('div', { class: 'hint' }, T('Keine Freigabe zum Sichern gefunden – unter „Freigaben“ eine anlegen oder einen Ordner wählen.')) : null,
             targetDir && !picked && !App.settings.syncTarget ? h('div', { class: 'hint' }, T('Vorschlag – nach dem Verbinden fragt Unforget, ob es hierhin sichern soll.')) : null),
           h('p', { class: 'hint' }, T('Gültig noch {0} Minuten.', inv.minutes), ' ', Api.server ? '' : T('Fragt Windows nach dem Netzwerk: „Zulassen“.'), ' ',
             Util.info(T('Adresse: {0}\n\nOhne Kamera: am Handy „Code einfügen“ wählen und diesen Text eingeben:\n{1}\n\nJeder Windows-Benutzer hat in Unforget eine eigene Bibliothek mit eigenen Handys und Namen.', inv.hosts.join(', '), inv.text))),
@@ -792,13 +853,11 @@ const Phones = (() => {
     } else {
       body.append(statusCard());
       // Versionsabgleich (M08): Handy älter oder neuer als diese App
-      const vn = h('div', { class: 'ver-notes' });
-      body.append(vn);
-      Util.versionNotes(x => x.device === p.device).then(n => vn.replaceChildren(...n));
+      body.append(Util.versionBox(s.querySelector('.ver-notes'), p.device, x => x.device === p.device));
       if (p.owner !== 'mine') {
         body.append(h('div', { class: 'note plain' }, Util.icon('i-user'), h('div', { class: 'grow' }, T('Dieses Handy gehört jemand anderem: Seine Fotos werden hier gesichert und stehen unter Alben als eigenes Album. Was gesichert wird, stellt der Besitzer am Handy ein.'))));
       } else if (!d) {
-        body.append(h('p', { class: 'hint' }, T('Lade …')));
+        body.append(h('p', { class: 'hint loading' }, T('Lade …')));
       } else {
         // 1.2.5: ohne bestätigtes Ziel (oder Ziel im Datenordner) zuerst „Wohin sichern?“ – nie still ein Vorschlag
         const noTarget = !d.target || d.targetInData;
