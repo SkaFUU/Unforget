@@ -96,12 +96,30 @@ pub async fn stats(state: State<'_, AppState>) -> R<library::Stats> {
 
 #[uf_cmd::command]
 pub async fn settings_get(state: State<'_, AppState>) -> R<serde_json::Map<String, Value>> {
-    db::settings_all(&state.db.conn().map_err(err)?).map_err(err)
+    let mut all = db::settings_all(&state.db.conn().map_err(err)?).map_err(err)?;
+    // 1.2.6 A4: Mitglieder bekommen nur, was ihre Oberfläche liest – keine Pfade, Kennungen, Sitzungen, Namen
+    if uf_core::nas::current().is_some_and(|s| !s.admin) {
+        all.retain(|k, _| MEMBER_SETTINGS.contains(&k.as_str()));
+    }
+    Ok(all)
 }
+
+/// Einstellungen, die ein Mitglied am Server lesen darf (Anzeige: Ortsnamen, Kategorien, Dokumente, Karte, Personen)
+pub const MEMBER_SETTINGS: &[&str] = &["lang", "geocode", "customCats", "docScan", "ocr", "clip", "faces", "tiles", "faceMinGroup", "syncLayout"];
 
 /// Einstellung speichern; Datums-Einstellungen bestimmen das Aufnahmedatum neu
 #[uf_cmd::command]
 pub async fn settings_set(app: AppHandle, state: State<'_, AppState>, key: String, value: Value) -> R<()> {
+    // 1.2.6: Sicherungsziel nie in den Datenordner von Unforget
+    if key == "syncTarget" {
+        if let Some(p) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if uf_core::synctarget::in_data_dir(&state.db.conn().map_err(err)?, std::path::Path::new(p)) {
+                return Err(uf_core::synctarget::IN_DATA.into());
+            }
+            // 1.2.6 F: am Server nur Ordner in Freigaben mit Schreibrecht
+            uf_core::fileman::allow_share_write(p).map_err(err)?;
+        }
+    }
     db::setting_set(&state.db.conn().map_err(err)?, &key, &value).map_err(err)?;
     // Sichern im Hintergrund (Handy): Planung bei Android anpassen
     crate::bg::setting_changed(&app, &key);
