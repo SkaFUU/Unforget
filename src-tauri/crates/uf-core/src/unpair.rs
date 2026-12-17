@@ -181,6 +181,8 @@ fn unpair_with(c: &mut Connection, device: &str, level: Level, keep_people: bool
         tx.execute(sql, [device])?;
     }
     tx.execute("DELETE FROM setting WHERE key=?", [format!("syncReport:{device}")])?;
+    // 1.2.6: festgehaltenes Ziel (eigene Freigabe später markiert) fällt mit der Kopplung weg
+    tx.execute("DELETE FROM setting WHERE key=?", [format!("phoneBase:{device}")])?;
     if !keep_people {
         // Personen ohne ein einziges Foto mit Datei (samt Training) – Namen sonst bleiben (gemeinsame Bibliothek)
         let gone: Vec<i64> = tx
