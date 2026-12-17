@@ -5,6 +5,7 @@ pub use image;
 pub use rusqlite;
 pub mod albums;
 pub mod analyze;
+pub mod audit;
 pub mod cachegc;
 pub mod changes;
 pub mod clip;
