@@ -9,8 +9,11 @@ use uf_core::fileman;
 async fn job<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&uf_core::rusqlite::Connection) -> anyhow::Result<T> + Send + 'static) -> R<T> {
     let db = app.state::<AppState>().db.clone();
     let scope = uf_core::nas::current();
+    // 1.2.7 Protokoll: wer handelt, gilt wie der Sichtbereich je Thread
+    let actor = uf_core::audit::actor();
     crate::async_runtime::spawn_blocking(move || {
         let _g = uf_core::nas::enter(scope);
+        let _a = uf_core::audit::act(actor);
         f(&db.conn()?)
     })
     .await
