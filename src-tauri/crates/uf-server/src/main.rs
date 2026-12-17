@@ -16,6 +16,7 @@ mod guard;
 #[cfg(test)]
 mod leaktest;
 mod net;
+mod protokoll;
 mod samba;
 #[allow(dead_code)]
 mod samba_conf;
@@ -266,6 +267,8 @@ fn main() -> anyhow::Result<()> {
             std::thread::sleep(Duration::from_secs(6 * 3600));
         });
     }
+    // 1.2.7 Protokoll: Samba-Zeilen holen, alte Einträge entfernen
+    protokoll::start(&srv);
     println!("Unforget-Server {} laeuft: http://{listen} (Daten {})", env!("CARGO_PKG_VERSION"), data.display());
     uf_core::uflog!("server", "gestartet, Oberflaeche auf Port {}", listen.rsplit(':').next().unwrap_or("?"));
     for req in http.incoming_requests() {
@@ -397,6 +400,8 @@ fn handle(srv: &Srv, mut req: Request) {
         return;
     }
     let ipk = ip.map(|i| i.to_string()).unwrap_or_default();
+    // 1.2.7 Protokoll: Adresse des Rechners (hinter einem Proxy auf diesem Rechner aus X-Forwarded-For)
+    let client = protokoll::client_ip(ip, req.headers().iter().find(|h| h.field.equiv("X-Forwarded-For")).map(|h| h.value.as_str()));
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').map(|(p, q)| (p.to_string(), Some(q.to_string()))).unwrap_or((url.clone(), None));
     // 0.4.3: unforget-update prüft nach dem Austausch, ob der Dienst antwortet – nur von diesem Rechner selbst
@@ -491,6 +496,18 @@ fn handle(srv: &Srv, mut req: Request) {
         });
         return;
     }
+    // 1.2.7 Protokoll der Freigaben (Mitglieder: nur Freigaben mit Recht, ohne IP und Rechner)
+    if path == "/api/audit" {
+        let r = match json_body(&mut req, 16 * 1024) {
+            Some(a) => protokoll::op(srv, &me, scope, &a),
+            None => Err("application/json".to_string()),
+        };
+        let _ = req.respond(match r {
+            Ok(v) => json_resp(&v),
+            Err(e) => text(400, &e),
+        });
+        return;
+    }
     // 0.4.3 Update: nur Verwalter (Hinweis, Einstellungen, „Jetzt aktualisieren“); andere sehen nichts
     if path == "/api/update" {
         let Some(a) = json_body(&mut req, 16 * 1024) else {
@@ -557,6 +574,8 @@ fn handle(srv: &Srv, mut req: Request) {
         };
         let cmd = cmd.to_string();
         let t0 = std::time::Instant::now();
+        // 1.2.7 Protokoll: wer löscht/umbenennt/verschiebt (fileman zeichnet auf)
+        let _act = uf_core::audit::act(Some(protokoll::actor_for(&me, &client)));
         let r = run_cmd(srv, scope, &cmd, args);
         // 1.2.5: langsame Befehle ins Protokoll (nur Name und Dauer) – zeigt, ob die Oberfläche auf die Datenbank
         // oder die Rechenlast wartet; events/Hochladen laufen oben getrennt
