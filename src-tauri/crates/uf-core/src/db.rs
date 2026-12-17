@@ -13,6 +13,36 @@ const VERSION: i64 = 21;
 /// (auch neue Spalten ohne Vorgabewert, da alte INSERTs sie nicht kennen).
 const COMPAT: i64 = 16;
 
+/// 1.2.6: Schreibsperre im Hintergrund kurz halten (die Oberfläche wartet sonst). Wer länger als 200 ms schreibt
+/// oder wartet, kommt ins Protokoll – höchstens 30 Mal je Start, damit es klein bleibt.
+/// Hintergrund-Transaktion beginnen. Das Warten auf die Sperre (ein anderer hält sie) zählt nicht als
+/// eigene Sperrzeit; ab 200 ms Warten eine eigene Zeile im Protokoll. Ende mit tx_end.
+pub fn tx_begin<'a>(c: &'a mut Connection, what: &str) -> Result<(rusqlite::Transaction<'a>, std::time::Instant)> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let t0 = std::time::Instant::now();
+    let tx = c.transaction()?;
+    let ms = t0.elapsed().as_millis();
+    if ms >= 200 && N.fetch_add(1, Ordering::Relaxed) < 30 {
+        crate::uflog!("db", "lange auf Schreibsperre gewartet: {what} {ms} ms");
+    }
+    Ok((tx, std::time::Instant::now()))
+}
+
+/// 1.2.6: Transaktion aus tx_begin abschließen; ist sie lang, steht im Protokoll auch, wie viel davon das
+/// Abschließen (commit) war
+pub fn tx_end(tx: rusqlite::Transaction<'_>, what: &str, t0: std::time::Instant) -> Result<()> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let body = t0.elapsed().as_millis();
+    tx.commit()?;
+    let ms = t0.elapsed().as_millis();
+    if ms >= 200 && N.fetch_add(1, Ordering::Relaxed) < 30 {
+        crate::uflog!("db", "lange Schreibsperre: {what} {ms} ms (davon Abschluss {} ms)", ms - body);
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct Db {
     path: PathBuf,
@@ -25,16 +55,22 @@ impl Db {
         }
         let db = Db { path: path.to_path_buf() };
         let c = db.conn()?;
+        // WAL bleibt in der Datei gespeichert; einmal beim Öffnen reicht. In conn() wartete es auf jede
+        // Schreibsperre (gemessen bis 1,2 s) – auch reine Lesebefehle hingen dann.
+        c.pragma_update(None, "journal_mode", "WAL")?;
         migrate(&c)?;
+        checkpointer(&db.path);
         Ok(db)
     }
 
     pub fn conn(&self) -> Result<Connection> {
         let mut c = Connection::open(&self.path)?;
         c.busy_timeout(Duration::from_secs(15))?;
-        c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "NORMAL")?;
         c.pragma_update(None, "foreign_keys", "ON")?;
+        // 1.2.6: das Übertragen aus dem WAL in die Datenbank macht ein eigener Faden (checkpointer) – sonst trifft es
+        // den, der gerade schreibt, z. B. einen Klick in der Oberfläche (gemessen bis 0,8 s). Hier nur als Notbremse.
+        c.pragma_update(None, "wal_autocheckpoint", 20000)?;
         // Transaktionen holen die Schreibsperre gleich am Anfang: sonst bricht eine Transaktion, die erst liest
         // und dann schreibt, sofort mit „database is locked“ ab, wenn das Einlesen gerade schreibt (busy_timeout
         // greift dann nicht) – am Handy z. B. zweimal schnell drehen
@@ -45,6 +81,90 @@ impl Db {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// 1.2.6: WAL im Hintergrund in die Datenbank übertragen (PASSIVE: wartet auf niemanden, hält keine
+/// Schreibsperre). Einmal je Datenbank; endet, wenn die Datei weg ist (Tests).
+/// Nicht zu oft: ist die WAL ganz übertragen, fängt der nächste Schreiber sie von vorn an und schreibt sie dabei
+/// fest auf die Platte (fsync) – unter Sperre, beim Einlesen gemessen bis 0,9 s. Darum während des Schreibens
+/// höchstens alle 30 s, sonst sobald 6 s lang nichts geschrieben wurde (das Einlesen pausiert oft ein paar Sekunden).
+/// Solange geschrieben wird, bleibt seine Verbindung offen: schließt die letzte Verbindung, überträgt SQLite die
+/// ganze WAL und löscht sie – ebenfalls unter Sperre (das Einlesen öffnet und schließt laufend). Ist 6 s lang
+/// nichts geschrieben worden, schließt er sie, damit die Datei nicht gesperrt bleibt.
+fn checkpointer(path: &Path) {
+    static STARTED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    {
+        let mut s = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if s.iter().any(|p| p == path) {
+            return;
+        }
+        s.push(path.to_path_buf());
+    }
+    let path = path.to_path_buf();
+    let _ = std::thread::Builder::new().name("db-checkpoint".into()).spawn(move || {
+        let mut last_ckpt = std::time::Instant::now();
+        // In Ruhe: Größe und Zeitstempel der -wal beim Schließen. Erst wenn sich die ändern, wird wieder geöffnet –
+        // sonst hielte das Nachsehen selbst die Datei immer wieder offen.
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        let wal_sig = || std::fs::metadata(&wal).ok().map(|m| (m.len(), m.modified().ok()));
+        let mut rest: Option<Option<(u64, Option<std::time::SystemTime>)>> = None;
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            // die ganze Runde unter KEEP: let_go wartet sie ab und findet die Verbindung danach sicher
+            let mut keep = KEEP.lock().unwrap_or_else(|e| e.into_inner());
+            if !path.exists() {
+                keep.retain(|k| k.0 != path);
+                STARTED.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != &path);
+                return;
+            }
+            let held = keep.iter().position(|k| k.0 == path);
+            if held.is_none() && rest.as_ref().is_some_and(|s| *s == wal_sig()) {
+                continue;
+            }
+            rest = None;
+            let (c, last, quiet) = match held {
+                Some(i) => {
+                    let k = keep.swap_remove(i);
+                    (k.1, k.2, k.3)
+                }
+                None => match Connection::open(&path) {
+                    Ok(c) => {
+                        let _ = c.busy_timeout(Duration::from_millis(100));
+                        (c, -1, 0)
+                    }
+                    Err(_) => continue,
+                },
+            };
+            let ver: i64 = c.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap_or(-2);
+            let quiet = if ver == last { quiet + 1 } else { 0 };
+            let idle = quiet >= 3;
+            if idle || last_ckpt.elapsed() >= Duration::from_secs(30) {
+                let t0 = std::time::Instant::now();
+                let _ = c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
+                last_ckpt = std::time::Instant::now();
+                let ms = t0.elapsed().as_millis();
+                if ms >= 1000 {
+                    crate::uflog!("db", "WAL übertragen: {ms} ms (im Hintergrund)");
+                }
+            }
+            if !idle {
+                keep.push((path.clone(), c, ver, quiet));
+            } else {
+                drop(c);
+                rest = Some(wal_sig());
+            }
+        }
+    });
+}
+
+/// Vom checkpointer offen gehaltene Verbindungen: Datei, Verbindung, ihr letzter Stand (data_version ändert sich,
+/// wenn andere Verbindungen schreiben) und wie viele Runden schon nichts geschrieben wurde
+static KEEP: std::sync::Mutex<Vec<(PathBuf, Connection, i64, u32)>> = std::sync::Mutex::new(Vec::new());
+
+/// Gehaltene Verbindung sofort schließen – vor dem Umbenennen oder Löschen der Datenbank (Windows sperrt offene
+/// Dateien). Der checkpointer öffnet sie erst wieder, wenn die Datei noch da ist.
+pub fn let_go(path: &Path) {
+    KEEP.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| k.0 != path);
 }
 
 fn migrate(c: &Connection) -> Result<()> {
