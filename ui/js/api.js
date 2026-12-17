@@ -90,21 +90,68 @@ const Api = (() => {
     };
     // ein gemeinsamer Ereignis-Strom; je Name die Empfaenger
     const subs = new Map();
-    let es = null;
-    const open = () => {
-      es = new EventSource('api/events', { withCredentials: true });
-      // Strom bricht ab (Server aus/Neustart): Hinweis; kommt er wieder, kurz nachfragen (Version, Sitzung)
-      es.onerror = () => { Conn.down(); };
-      es.onopen = () => { if (Conn.isDown()) invoke('app_version').catch(() => {}); };
-      es.onmessage = m => {
-        let e; try { e = JSON.parse(m.data); } catch { return; }
-        for (const fn of subs.get(e.event) || []) { try { fn(e.payload); } catch (err) { console.error(err); } }
-      };
+    // 1.2.6 A2: Der Browser hält je Server nur 6 Verbindungen; jeder offene Strom belegt eine. Darum:
+    // – versteckte Tabs schließen ihren Strom (nach kurzer Gnadenfrist) und öffnen ihn beim Wiedersichtbarwerden,
+    // – ein endgültig geschlossener Strom (401, 502/503 beim Neustart) wird selbst neu geöffnet (Backoff 1–30 s,
+    //   vorher Sitzung/Version prüfen: 401 → Anmeldung),
+    // – Wachhund: der Server schickt alle 20 s „_ping“; 45 s Stille (Ruhezustand, tote Verbindung) → neu öffnen,
+    // – nach jedem Wiederöffnen Abgleich: verpasste Ereignisse einmal ohne Inhalt auslösen.
+    const RESYNC = ['library-changed', 'libraries-changed', 'sync-changed', 'phone-list', 'files-changed'];
+    let es = null, started = false, ever = false, last = 0, wd = null, retry = 0, retryT = null, hideT = null;
+    const fire = (ev, p) => { for (const fn of subs.get(ev) || []) { try { fn(p); } catch (err) { console.error(err); } } };
+    const close = () => {
+      es?.close(); es = null;
+      clearInterval(wd); wd = null; clearTimeout(retryT); retryT = null;
     };
+    const again = () => {
+      clearTimeout(retryT);
+      const ms = Math.min(30000, 1000 * 2 ** retry++);
+      retryT = setTimeout(async () => {
+        retryT = null;
+        if (document.hidden || es) return;
+        try { await invoke('app_version'); } catch { return again(); }
+        open();
+      }, ms);
+    };
+    const open = () => {
+      if (!started || es || document.hidden) return;
+      const me = es = new EventSource('api/events', { withCredentials: true });
+      last = Date.now();
+      me.onopen = () => {
+        if (es !== me) return;
+        retry = 0; last = Date.now();
+        if (Conn.isDown()) invoke('app_version').catch(() => {});
+        if (ever) RESYNC.forEach(ev => fire(ev, null));
+        ever = true;
+      };
+      me.onerror = () => {
+        if (es !== me) return;
+        Conn.down();
+        // CONNECTING: der Browser versucht es selbst weiter; CLOSED: er gibt auf – dann selbst
+        if (me.readyState === EventSource.CLOSED) { close(); again(); }
+      };
+      me.onmessage = m => {
+        if (es !== me) return;
+        last = Date.now();
+        let e; try { e = JSON.parse(m.data); } catch { return; }
+        if (e.event !== '_ping') fire(e.event, e.payload);
+      };
+      wd = setInterval(() => {
+        if (es === me && Date.now() - last > 45000) { close(); Conn.down(); open(); }
+      }, 5000);
+    };
+    const shown = () => { clearTimeout(hideT); hideT = null; if (!document.hidden) open(); };
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) return shown();
+      // kurzer Tab-Wechsel: Strom behalten (kein unnötiger Abgleich)
+      if (!hideT) hideT = setTimeout(() => { hideT = null; if (document.hidden) close(); }, 15000);
+    });
+    addEventListener('pagehide', () => { clearTimeout(hideT); hideT = null; close(); });
+    addEventListener('pageshow', shown);
     listen = (ev, fn) => {
-      if (!es) open();
       if (!subs.has(ev)) subs.set(ev, new Set());
       subs.get(ev).add(fn);
+      if (!started) { started = true; open(); }
       return Promise.resolve(() => subs.get(ev).delete(fn));
     };
   }
@@ -151,6 +198,8 @@ const Api = (() => {
     faceCtx: id => `${base}facectx/${id}`,
     // Handy und Server: eigene Ordnerliste (Android gibt bei der Auswahl keine Pfade heraus, der Browser kennt die
     // Ordner des Servers nicht)
-    pickFolder: () => server || /Android/i.test(navigator.userAgent) ? Ask.folder() : tauri.dialog.open({ directory: true, multiple: false, title: T('Ordner wählen') }),
+    // start: aktueller Ordner (1.2.6), der Wähler beginnt dort
+    // device (Server): Ziel dieses Handys wählen – in den Freigaben seines Eigentümers
+    pickFolder: (start, device) => server || /Android/i.test(navigator.userAgent) ? Ask.folder(undefined, start, server ? device : '') : tauri.dialog.open({ directory: true, multiple: false, title: T('Ordner wählen'), ...(start ? { defaultPath: start } : {}) }),
   };
 })();
