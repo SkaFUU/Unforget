@@ -63,6 +63,9 @@ pub struct TrashEntry {
     pub size: u64,
     /// geloescht am (ms)
     pub deleted: i64,
+    /// 1.2.7 geloescht von (Konto bzw. Samba-Benutzer, aus dem Protokoll)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -584,6 +587,7 @@ pub fn rename(c: &Connection, path: &str, name: &str) -> Result<String> {
     } else {
         fsops::rename_noreplace(&src, &dst).or_else(|_| if src.is_dir() { fs::rename(&src, &dst) } else { Err(std::io::Error::other("Umbenennen")) })?;
     }
+    crate::audit::note(c, "ren", &src, Some(&dst));
     Ok(plain(&dst))
 }
 
@@ -747,7 +751,12 @@ pub fn transfer(c: &Connection, paths: &[String], dest: &str, mv: bool) -> Resul
                 return Ok(src); // liegt schon dort
             }
             let dst = free_in(&dir, &name);
-            if mv { move_tree(&src, &dst)? } else { copy_tree(&src, &dst)? }
+            if mv {
+                move_tree(&src, &dst)?;
+                crate::audit::note(c, "move", &src, Some(&dst));
+            } else {
+                copy_tree(&src, &dst)?
+            }
             Ok(dst)
         })();
         match r {
@@ -816,6 +825,7 @@ pub fn trash_in(c: &Connection, bases: &Bases, paths: &[String]) -> Result<Outco
             let dst = free_in(&dst_dir, &src.file_name().unwrap().to_string_lossy());
             move_tree(&src, &dst)?;
             touch_deleted(&dst);
+            crate::audit::note(c, "del", &src, None);
             Ok(dst)
         })();
         match r {
@@ -833,8 +843,9 @@ fn deleted_at(p: &Path) -> i64 {
     fs::metadata(p).and_then(|m| m.accessed().or_else(|_| m.modified())).map(ms).unwrap_or(0)
 }
 
-/// Inhalt der Papierkoerbe aller sichtbaren Orte (oberste Eintraege je geloeschtem Ordner bzw. Datei)
-pub fn trash_list(c: &Connection) -> Result<Vec<TrashEntry>> {
+/// Inhalt der Papierkoerbe aller sichtbaren Orte (oberste Eintraege je geloeschtem Ordner bzw. Datei), ohne
+/// „gelöscht von“ (1.2.7 H-b: Wiederherstellen/Leeren brauchen es nicht)
+pub fn trash_list_plain(c: &Connection) -> Result<Vec<TrashEntry>> {
     let mut out = vec![];
     let mut seen = std::collections::HashSet::new();
     let mut roots: Vec<PathBuf> = vec![];
@@ -877,6 +888,20 @@ pub fn trash_list(c: &Connection) -> Result<Vec<TrashEntry>> {
     Ok(out)
 }
 
+/// Wie trash_list_plain, dazu „gelöscht von“ aus dem Protokoll (nur für die Anzeige des Papierkorbs)
+pub fn trash_list(c: &Connection) -> Result<Vec<TrashEntry>> {
+    let mut out = trash_list_plain(c)?;
+    if crate::audit::any(c) {
+        let by = crate::audit::deleted_by_all(c, &out);
+        for (e, b) in out.iter_mut().zip(by) {
+            e.by = b
+                .map(|(acc, smb)| acc.and_then(|a| nas::account_names(a).into_iter().next()).filter(|n| !n.is_empty()).unwrap_or(smb))
+                .filter(|n| !n.is_empty());
+        }
+    }
+    Ok(out)
+}
+
 /// Eintraege sammeln: Dateien einzeln; ein Ordner, der als Ganzes geloescht wurde, erscheint als ein Eintrag
 /// (erkennbar daran, dass am alten Ort kein Ordner gleichen Namens mehr existiert)
 fn walk_trash(dir: &Path, root: &Path, base: &Path, out: &mut Vec<TrashEntry>, depth: usize) {
@@ -891,7 +916,7 @@ fn walk_trash(dir: &Path, root: &Path, base: &Path, out: &mut Vec<TrashEntry>, d
             continue;
         }
         let size = if is_dir { dir_size(&p) } else { fs::metadata(&p).map(|m| m.len()).unwrap_or(0) };
-        out.push(TrashEntry { name: e.file_name().to_string_lossy().to_string(), path: plain(&p), orig: plain(&orig), dir: is_dir, size, deleted: deleted_at(&p) });
+        out.push(TrashEntry { name: e.file_name().to_string_lossy().to_string(), path: plain(&p), orig: plain(&orig), dir: is_dir, size, deleted: deleted_at(&p), by: None });
     }
 }
 
@@ -903,7 +928,7 @@ fn dir_size(p: &Path) -> u64 {
 /// Einmal je Aufruf laden (1.0 M20: vorher je Datei die ganze Liste – Zurückholen wuchs quadratisch, am Handy
 /// ~25 Dateien/min bei 8 000 Einträgen)
 fn trash_index(c: &Connection) -> Result<std::collections::HashMap<String, (PathBuf, PathBuf)>> {
-    Ok(trash_list(c)?.into_iter().map(|e| (norm_path(&e.path), (PathBuf::from(&e.path), PathBuf::from(&e.orig)))).collect())
+    Ok(trash_list_plain(c)?.into_iter().map(|e| (norm_path(&e.path), (PathBuf::from(&e.path), PathBuf::from(&e.orig)))).collect())
 }
 fn trash_item(idx: &std::collections::HashMap<String, (PathBuf, PathBuf)>, path: &str) -> Result<(PathBuf, PathBuf)> {
     idx.get(&norm_path(path)).cloned().ok_or_else(|| anyhow!("Nicht im Papierkorb."))
@@ -937,7 +962,7 @@ pub fn trash_restore(c: &Connection, paths: &[String]) -> Result<Outcome> {
 pub fn trash_purge(c: &Connection, paths: Option<&[String]>) -> Result<Outcome> {
     let items: Vec<String> = match paths {
         Some(p) => p.to_vec(),
-        None => trash_list(c)?.into_iter().map(|e| e.path).collect(),
+        None => trash_list_plain(c)?.into_iter().map(|e| e.path).collect(),
     };
     let mut out = Outcome::default();
     let idx = trash_index(c)?;
@@ -977,7 +1002,7 @@ pub fn purge_old(c: &Connection, now: SystemTime) -> Result<usize> {
     let limit = ms(now - Duration::from_secs(KEEP_DAYS * 24 * 3600));
     let _g = nas::enter(Some(std::sync::Arc::new(nas::Scope::system(c)?)));
     let mut n = 0;
-    for e in trash_list(c)? {
+    for e in trash_list_plain(c)? {
         if nas::share_containing(c, &e.path)?.is_none() {
             continue;
         }
