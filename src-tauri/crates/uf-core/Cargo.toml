@@ -5,6 +5,10 @@ edition = "2021"
 license = "AGPL-3.0-only"
 description = "Unforget core: library, index, metadata, thumbnails, database (no UI)"
 
+[features]
+# nur Abnahme-Testpakete: UF_TEST_PEOPLE_DELAY_MS verlängert jedes Gruppieren (im Release ohne Wirkung)
+test-delay = []
+
 [dependencies]
 # Raster-Vorschau aus grossen JPEGs: beim Entpacken verkleinern (DCT-Skalierung 1/2..1/8), 0.3.0
 jpeg-decoder = { version = "0.3", default-features = false }
