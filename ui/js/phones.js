@@ -347,6 +347,11 @@ const Phones = (() => {
   }
   // Regel-Ziel ändern (Liste und Ordnerzeile): wie „Ziel ändern“ auf der roten Karte – zählen, fragen, umschreiben
   async function ruleTarget(r) {
+    // 1.2.8: Mitglied ohne Freigabe – derselbe Hinweis wie auf der Karte statt eines leeren Auswahldialogs
+    if (App.role === 'member') {
+      const tg = await Api.invoke('sync_default_target').catch(() => null);
+      if (tg && (tg.own || tg.noShare) && !tg.suggest) return Ask.alert(T('Du hast noch keine eigene Freigabe – bitte den Verwalter fragen.'));
+    }
     const dir = await Api.pickFolder(r.pc);
     if (dir && await moveTo({ kind: 'rule', device: dev, rule: r.uid }, dir)) reload();
   }
