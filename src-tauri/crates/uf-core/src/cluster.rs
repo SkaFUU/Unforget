@@ -69,6 +69,26 @@ pub struct Group {
     fixed: Vec<usize>,
 }
 
+/// 1.2.10: gespeicherte Einteilung (people.snap), Gesichter per Kennung
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Snap {
+    pub groups: Vec<SGroup>,
+    pub ignored_groups: Vec<Vec<i64>>,
+    pub min_sim: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SGroup {
+    id: String,
+    name: Option<String>,
+    /// (Gesicht, automatisch, Sicherheit)
+    faces: Vec<(i64, bool, Option<f64>)>,
+    suggest: Option<(String, f64)>,
+    p: Vec<Vec<f32>>,
+    c: Option<Vec<f32>>,
+    fixed: Vec<i64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Clustering {
     pub groups: Vec<Group>,
@@ -951,6 +971,98 @@ impl Clustering {
         for g in self.groups.iter_mut() {
             g.photos = g.faces.iter().map(|x| self.faces[x.f].item).collect::<HashSet<_>>().len();
         }
+    }
+
+    /// 1.2.10: leere Einteilung (Platzhalter, bis die gespeicherte geladen oder die erste gerechnet ist)
+    pub fn empty() -> Clustering {
+        Clustering {
+            groups: vec![],
+            unassigned: vec![],
+            ignored_groups: vec![],
+            face_count: 0,
+            ignored: 0,
+            min_sim: 0.5,
+            faces: vec![],
+            labels: HashMap::new(),
+            confirmed: HashMap::new(),
+            present: HashMap::new(),
+            births: HashMap::new(),
+        }
+    }
+
+    /// 1.2.10: Einteilung zum Speichern (Gesichter per Kennung, ohne Merkmale – die stehen in der Datenbank)
+    pub fn to_snap(&self) -> Snap {
+        let id = |fi: usize| self.faces[fi].id;
+        Snap {
+            groups: self
+                .groups
+                .iter()
+                .map(|g| SGroup {
+                    id: g.id.clone(),
+                    name: g.name.clone(),
+                    faces: g.faces.iter().map(|x| (id(x.f), x.auto, if x.sim.is_finite() { Some(x.sim) } else { None })).collect(),
+                    suggest: g.suggest.clone(),
+                    p: g.p.clone(),
+                    c: g.c.clone(),
+                    fixed: g.fixed.iter().map(|&fi| id(fi)).collect(),
+                })
+                .collect(),
+            ignored_groups: self.ignored_groups.iter().map(|g| g.iter().map(|&fi| id(fi)).collect()).collect(),
+            min_sim: self.min_sim,
+        }
+    }
+
+    /// 1.2.10: gespeicherte Einteilung mit den aktuellen Gesichtern und Zuordnungen wieder aufbauen (ohne Rechnen).
+    /// Gesichter, die es nicht mehr gibt, fallen weg; neue bleiben bis zum nächsten Lauf außen vor.
+    pub fn from_snap(s: Snap, faces: Vec<CFace>, labels: HashMap<i64, Label>, births: HashMap<String, f64>) -> Clustering {
+        let all: Vec<CFace> = faces
+            .into_iter()
+            .map(|mut f| {
+                if f.d.len() < D {
+                    f.d.resize(D, 0.0);
+                }
+                f
+            })
+            .collect();
+        let idx: HashMap<i64, usize> = all.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+        let mut res = Clustering::empty();
+        res.min_sim = s.min_sim;
+        res.groups = s
+            .groups
+            .into_iter()
+            .map(|g| Group {
+                id: g.id,
+                name: g.name,
+                faces: g.faces.iter().filter_map(|&(id, auto, sim)| idx.get(&id).map(|&f| GFace { f, auto, sim: sim.unwrap_or(f64::NAN) })).collect(),
+                photos: 0,
+                suggest: g.suggest,
+                p: g.p,
+                c: g.c,
+                fixed: g.fixed.iter().filter_map(|id| idx.get(id).copied()).collect(),
+            })
+            .filter(|g| g.name.is_some() || !g.faces.is_empty())
+            .collect();
+        for g in &res.groups {
+            if let Some(n) = &g.name {
+                res.confirmed.insert(n.clone(), g.fixed.iter().map(|&fi| all[fi].item).collect());
+                res.present.insert(n.clone(), g.faces.iter().map(|x| (all[x.f].item, all[x.f].id)).collect());
+            }
+        }
+        let ig = |fi: usize| labels.get(&all[fi].id) == Some(&Label::Ignore);
+        res.unassigned = (0..all.len()).filter(|&fi| labels.get(&all[fi].id) == Some(&Label::None)).collect();
+        res.ignored = (0..all.len()).filter(|&fi| ig(fi)).count();
+        res.ignored_groups = s
+            .ignored_groups
+            .iter()
+            .map(|g| g.iter().filter_map(|id| idx.get(id).copied()).filter(|&fi| ig(fi)).collect::<Vec<usize>>())
+            .filter(|g| !g.is_empty())
+            .collect();
+        res.face_count = all.len();
+        res.faces = all;
+        res.labels = labels;
+        res.births = births;
+        res.tidy();
+        res
     }
 
     /// Letztes Ergebnis als Startpunkt fuer die naechste Rechnung (offene Gesichter bleiben in ihrer Gruppe)
