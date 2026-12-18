@@ -510,24 +510,16 @@ pub struct Overview {
 }
 
 pub fn overview(c: &Connection, clip_model: Option<&str>) -> Result<Overview> {
-    let vis = "a.hidden=0 AND a.area='photos' AND EXISTS(SELECT 1 FROM file f WHERE f.asset_id=a.id)";
-    let q = |sql: &str| -> Result<i64> { Ok(c.query_row(sql, [], |r| r.get(0))?) };
-    Ok(Overview {
-        items: q(&format!("SELECT COUNT(*) FROM asset a WHERE {vis}"))?,
-        thumbs: q(&format!("SELECT COUNT(*) FROM asset a WHERE {vis} AND a.thumb<>0"))?,
-        photos: q(&format!("SELECT COUNT(*) FROM asset a WHERE {vis} AND a.kind='photo'"))?,
-        faces_done: q(&format!(
-            "SELECT COUNT(*) FROM asset a WHERE {vis} AND a.kind='photo' AND EXISTS(SELECT 1 FROM job j WHERE j.asset_id=a.id AND j.step='faces' AND j.state<>0)"
-        ))?,
-        clip_done: match clip_model {
-            Some(m) => c.query_row(
-                &format!("SELECT COUNT(*) FROM asset a WHERE {vis} AND a.kind='photo' AND (a.thumb<0 OR EXISTS(SELECT 1 FROM clip k WHERE k.asset_id=a.id AND k.model=?1))"),
-                [m],
-                |r| r.get(0),
-            )?,
-            None => 0,
-        },
-    })
+    // 1.2.10: ein Durchgang über die Fotos statt fünf (am großen Server dauerte das 2–4 s, während des Einlesens)
+    let (items, thumbs, photos, faces_done, clip_done) = c.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(a.thumb<>0),0), COALESCE(SUM(a.kind='photo'),0),
+           COALESCE(SUM(a.kind='photo' AND EXISTS(SELECT 1 FROM job j WHERE j.asset_id=a.id AND j.step='faces' AND j.state<>0)),0),
+           COALESCE(SUM(?1 IS NOT NULL AND a.kind='photo' AND (a.thumb<0 OR EXISTS(SELECT 1 FROM clip k WHERE k.asset_id=a.id AND k.model=?1))),0)
+         FROM asset a WHERE a.hidden=0 AND a.area='photos' AND EXISTS(SELECT 1 FROM file f WHERE f.asset_id=a.id)",
+        [clip_model],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )?;
+    Ok(Overview { items, thumbs, photos, faces_done, clip_done })
 }
 
 #[derive(Serialize)]
