@@ -470,17 +470,24 @@ const Status = (() => {
     if (p.waiting === 'charger') return T('Wartet auf das Ladekabel');
     if (p.waiting?.startsWith('time:')) return T('Geht um {0} weiter', p.waiting.slice(5));
     // Zahlen des letzten Laufs („x neu, y geändert“) stehen in „Ordner“, nicht in der Statuszeile
-    const parts = [p.phase === 'stopped' ? T('Einlesen angehalten') : T('Alles eingelesen')];
-    if (p.errors) parts.push(T('{0} Fehler', n(p.errors)));
+    // 1.2.10: Personen werden im Hintergrund sortiert – sichtbar statt still
+    const parts = [faces ? T('Gesichter werden sortiert …') : p.phase === 'stopped' ? T('Einlesen angehalten') : T('Alles eingelesen')];
+    if (p.errors) parts.push(p.err_file ? T('{0} Fehler ({1})', n(p.errors), p.err_file) : T('{0} Fehler', n(p.errors)));
     if (p.error) parts.push(I18n.msg(p.error));
     return parts.join(' · ');
+  }
+  let faces = false;
+  // Ereignis „people-busy“ (bzw. people_busy beim Start)
+  function people(on) {
+    faces = !!on;
+    if (p) update(p);
   }
   function update(np) {
     p = np;
     const el = document.getElementById('status');
     el.querySelector('.st-text').textContent = text();
-    el.classList.toggle('busy', !!p?.running);
-    const idle = !!p && !p.running && !p.waiting && p.phase !== 'stopped' && !p.errors && !p.error;
+    el.classList.toggle('busy', !!p?.running || (faces && !p?.waiting));
+    const idle = !!p && !p.running && !p.waiting && p.phase !== 'stopped' && !p.errors && !p.error && !faces;
     const ok = el.querySelector('.st-ok');
     if (ok) ok.hidden = !idle;
     const bar = el.querySelector('.st-bar i');
@@ -500,5 +507,5 @@ const Status = (() => {
     Api.invoke('tray_status', { text: t }).catch(() => {});
   }, 1500);
   document.addEventListener('transfer-changed', tray);
-  return { update, text, last: () => p };
+  return { update, people, text, last: () => p };
 })();
