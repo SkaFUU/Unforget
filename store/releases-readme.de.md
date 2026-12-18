@@ -37,7 +37,7 @@ Gesichter erkennt nur der PC oder Server; am Handy sind Inhaltssuche und Texterk
 
 ## Schnellstart
 
-**Windows** – [`Unforget-Setup-1.2.10.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.2.10/Unforget-Setup-1.2.10.exe) laden und starten. Spätere Updates kommen in der App.
+**Windows** – [`Unforget-Setup-1.2.11.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.2.11/Unforget-Setup-1.2.11.exe) laden und starten. Spätere Updates kommen in der App.
 
 <!-- play-android -->
 **Android** – [Unforget im Google Play Store](https://play.google.com/store/apps/details?id=com.skafuu.unforget) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [`Unforget-1.2.7-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.2.7/Unforget-1.2.7-arm64.apk) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.
@@ -58,8 +58,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/pro
 **Linux-Server ohne Proxmox-Script** (Debian 12, x64, als root):
 
 ```sh
-wget https://github.com/SkaFUU/Unforget/releases/download/v1.2.10/unforget-server-linux-x64.tar.gz
-echo "bf29353887f0519f37bb7c43fb2a8d7971c6acbd8800c1ed4f26da5679ffff5c  unforget-server-linux-x64.tar.gz" | sha256sum -c
+wget https://github.com/SkaFUU/Unforget/releases/download/v1.2.11/unforget-server-linux-x64.tar.gz
+echo "79f7f0602352d2b5c6b87da5445c3b173696f438a7a23b7c1afce2e67e66ea5d  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # nur Server – oder: sh install.sh --nas-off (Samba-Helfer, einschalten in Verwalten → Freigaben)
 ```
