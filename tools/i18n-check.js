@@ -23,7 +23,7 @@ for (const f of fs.readdirSync(path.join(ui, 'js'))) {
 
 // 2. Texte, die aus Rust kommen und in der Oberflaeche mit T(variable) uebersetzt werden:
 //    Herkunft des Datums (dates.rs: SRC_*) und Fehlermeldungen an Bibliotheken (last_err)
-const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? (e.name === 'target' ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? (e.name === 'target' || e.name === 'vendor' ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
 for (const f of walk(core).filter(f => f.endsWith('.rs'))) {
   const code = fs.readFileSync(f, 'utf8');
   for (const m of code.matchAll(/pub const SRC_\w+: &str = "([^"]+)"/g)) add(m[1]);
