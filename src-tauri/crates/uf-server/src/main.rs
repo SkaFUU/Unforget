@@ -26,6 +26,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -180,9 +181,69 @@ fn stop_on_signal(set: libc::sigset_t, app: AppHandle) {
     });
 }
 
+/// 1.2.11: Grenze für offene Dateien (weich) auf die harte heben, höchstens 65536. Am Server war sie 1024: schnelles
+/// Scrollen durch die Fotos brachte Hunderte Kachel-Anfragen zugleich (je Socket + Datenbank + Bild), bei 1024 kam
+/// EMFILE und die Oberfläche war tot. Gibt die weiche Grenze danach zurück.
+#[cfg(unix)]
+fn raise_nofile() -> u64 {
+    unsafe {
+        let mut l: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) != 0 {
+            return 1024;
+        }
+        let want = l.rlim_max.min(65536);
+        if l.rlim_cur < want {
+            let old = l.rlim_cur;
+            l.rlim_cur = want;
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &l) != 0 {
+                return old as u64;
+            }
+        }
+        l.rlim_cur as u64
+    }
+}
+
+/// offene Dateien dieses Prozesses (nur Linux; sonst None) – für die Meldung bei Annahme-Fehlern
+fn open_fds() -> Option<usize> {
+    std::fs::read_dir("/proc/self/fd").ok().map(|d| d.count())
+}
+
+/// 1.2.11: so viele Anfragen höchstens zugleich in Arbeit; darüber gleich 503 (kostet keinen Faden und keine
+/// Datenbank). Aus der fd-Grenze: je Anfrage rechnen wir großzügig 8 fds.
+fn max_inflight(nofile: u64) -> usize {
+    ((nofile / 8) as usize).clamp(64, 1024)
+}
+
+/// zählt die Anfragen in Arbeit (Guard: beim Ende wieder weniger)
+struct Inflight(&'static AtomicUsize);
+impl Drop for Inflight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// gedrosselt protokollieren (höchstens einmal je Minute je Anlass), mit Zähler der unterdrückten
+fn log_throttled(slot: &'static Mutex<(Option<std::time::Instant>, u64)>, msg: impl FnOnce(u64) -> String) {
+    let mut s = slot.lock();
+    let now = std::time::Instant::now();
+    if s.0.is_some_and(|t| now.duration_since(t) < Duration::from_secs(60)) {
+        s.1 += 1;
+        return;
+    }
+    let skipped = std::mem::take(&mut s.1);
+    s.0 = Some(now);
+    drop(s);
+    uf_core::uflog!("server", "{}", msg(skipped));
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     let stop_set = block_stop_signals();
+    #[cfg(unix)]
+    let nofile = raise_nofile();
+    #[cfg(not(unix))]
+    let nofile: u64 = 8192;
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
@@ -270,12 +331,77 @@ fn main() -> anyhow::Result<()> {
     // 1.2.7 Protokoll: Samba-Zeilen holen, alte Einträge entfernen
     protokoll::start(&srv);
     println!("Unforget-Server {} laeuft: http://{listen} (Daten {})", env!("CARGO_PKG_VERSION"), data.display());
-    uf_core::uflog!("server", "gestartet, Oberflaeche auf Port {}", listen.rsplit(':').next().unwrap_or("?"));
-    for req in http.incoming_requests() {
-        let srv = srv.clone();
-        std::thread::spawn(move || handle(&srv, req));
-    }
+    uf_core::uflog!("server", "gestartet, Oberflaeche auf Port {} (offene Dateien bis {nofile}, Anfragen zugleich bis {})", listen.rsplit(':').next().unwrap_or("?"), max_inflight(nofile));
+    serve(&http, max_inflight(nofile), move |req| handle(&srv, req));
     Ok(())
+}
+
+/// 1.2.11: Anfragen annehmen, je eine in eigenem Faden – aber höchstens `max` zugleich. Darüber gleich 503 mit
+/// Retry-After (die Kachel lädt der Browser beim nächsten Anlauf). Annahme-Fehler (EMFILE) protokolliert, der Server
+/// läuft weiter (vendor/tiny_http nimmt danach weiter an).
+fn serve(http: &tiny_http::Server, max: usize, handle: impl Fn(Request) + Send + Sync + Clone + 'static) {
+    static ACCEPT: Mutex<(Option<std::time::Instant>, u64)> = Mutex::new((None, 0));
+    static FULL: Mutex<(Option<std::time::Instant>, u64)> = Mutex::new((None, 0));
+    tiny_http::on_accept_error(|e| {
+        log_throttled(&ACCEPT, |n| {
+            let fds = open_fds().map(|n| n.to_string()).unwrap_or_else(|| "?".into());
+            format!("Verbindung nicht angenommen: {e} (offene Dateien {fds}, Anfragen in Arbeit {}, {n} weitere seit der letzten Meldung)", INFLIGHT.load(Ordering::Acquire))
+        })
+    });
+    for req in http.incoming_requests() {
+        if INFLIGHT.fetch_add(1, Ordering::AcqRel) >= max {
+            INFLIGHT.fetch_sub(1, Ordering::AcqRel);
+            log_throttled(&FULL, |n| format!("zu viele Anfragen zugleich (über {max}): 503 ({n} weitere seit der letzten Meldung)"));
+            let _ = req.respond(text(503, "Server ausgelastet, bitte gleich nochmal.").with_header(header("Retry-After", "1")));
+            continue;
+        }
+        let guard = Inflight(&INFLIGHT);
+        let handle = handle.clone();
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let _guard = guard;
+            handle(req)
+        });
+        if let Err(e) = spawned {
+            // kein Faden mehr (Speicher/Grenze): die Anfrage samt Guard ist mit dem Fehler schon weg (Verbindung zu)
+            log_throttled(&FULL, |_| format!("Faden für Anfrage nicht gestartet: {e}"));
+        }
+    }
+}
+
+/// 1.2.11: Plätze für Kachel-/Bild-Arbeit (/uf/…). Beim schnellen Scrollen bricht die Oberfläche weggescrollte
+/// Kacheln ab (thumbs.js: src weg) – der Browser schließt dafür die Verbindung und öffnet für die nächste eine neue.
+/// Früher rechnete der Server jede abgebrochene Anfrage trotzdem zu Ende, je mit Socket, Datenbank und Bild offen:
+/// Hunderte zugleich, bis EMFILE. Jetzt höchstens HEAVY zugleich; wer wartet, sieht alle 50 ms nach, ob der Client noch
+/// da ist, und geht sonst ohne Arbeit.
+static HEAVY: (Mutex<usize>, parking_lot::Condvar) = (Mutex::new(0), parking_lot::Condvar::new());
+
+fn heavy_max() -> usize {
+    (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) * 2).clamp(4, 32)
+}
+
+struct HeavySlot;
+impl Drop for HeavySlot {
+    fn drop(&mut self) {
+        *HEAVY.0.lock() -= 1;
+        HEAVY.1.notify_one();
+    }
+}
+
+fn heavy_slot(req: &Request) -> Option<HeavySlot> {
+    let max = heavy_max();
+    let mut n = HEAVY.0.lock();
+    // freier Platz → sofort arbeiten; nur wer warten muss, wird auf „Client weg“ geprüft
+    // (ein Client, der nach dem Senden nur seine Schreibseite schließt, wartet sonst vergeblich)
+    loop {
+        if *n < max {
+            *n += 1;
+            return Some(HeavySlot);
+        }
+        if req.client_gone() {
+            return None;
+        }
+        HEAVY.1.wait_for(&mut n, Duration::from_millis(50));
+    }
 }
 
 /// Einladung zum Koppeln: Code und Adressen ins Terminal
@@ -652,6 +778,16 @@ fn handle(srv: &Srv, mut req: Request) {
     // Vorschaubild einer Datei in „Dateien“ (0.4): Rechte prueft der Kern mit dem Sichtbereich (wie fsget); pthumb =
     // Datei am Handy (Besitz prueft phonefs::thumb mit dem Sichtbereich)
     // 0.4 Ansehen aus „Dateien“ (fview.rs): fraw (Range, Videos streamen), fview, fpage, rthumb – ebenso mit Sichtbereich
+    // 1.2.11: Kacheln & Bilder nur mit freiem Platz; abgebrochene (weggescrollt) fallen ohne Arbeit weg
+    // (nur fürs Rechnen; vor dem Senden wieder frei, ein langsamer Client hält keinen Platz)
+    let slot = if path.starts_with("/uf/") {
+        match heavy_slot(&req) {
+            Some(s) => Some(s),
+            None => return,
+        }
+    } else {
+        None
+    };
     if path == "/uf/fthumb" || path == "/uf/pthumb" || path.strip_prefix("/uf/").is_some_and(uf_app::protocol::remote_kind) {
         let _g = uf_core::nas::enter(scope);
         let mut b = http::Request::builder().method("GET").uri(format!("http://uf.localhost{}?{}", &path[3..], query.as_deref().unwrap_or("")));
@@ -670,6 +806,7 @@ fn handle(srv: &Srv, mut req: Request) {
                 }
             }
         }
+        drop(slot);
         let _ = req.respond(secure(resp));
         return;
     }
@@ -698,9 +835,11 @@ fn handle(srv: &Srv, mut req: Request) {
                 }
             }
         }
+        drop(slot);
         let _ = req.respond(secure(resp));
         return;
     }
+    drop(slot);
     // Oberflaeche
     let _ = req.respond(static_file(srv, &path));
 }
@@ -1390,6 +1529,71 @@ mod burst_tests {
                 assert!(buf[..n].starts_with(b"HTTP/1.1 200"), "Runde {round}, Verbindung {i}");
             }
         }
+    }
+
+    /// 1.2.11 (EMFILE am Server): schnelles Scrollen – die Oberfläche bricht weggescrollte Kacheln ab, der Browser schließt
+    /// dafür die Verbindung. Der Server darf die abgebrochenen nicht alle zu Ende rechnen (früher Hunderte zugleich, je
+    /// mit Socket + Datenbank + Bild offen), und eine neue Anfrage muss gleich drankommen.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cancelled_tiles_are_dropped() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let http = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let port = http.server_addr().to_ip().unwrap().port();
+        let worked = Arc::new(AtomicUsize::new(0));
+        let (h, w) = (http.clone(), worked.clone());
+        std::thread::spawn(move || {
+            super::serve(&h, 4096, move |rq| {
+                let Some(slot) = super::heavy_slot(&rq) else { return };
+                w.fetch_add(1, Ordering::SeqCst);
+                // langsame Kachel (Bild am NAS, Datenbank beschäftigt)
+                std::thread::sleep(Duration::from_millis(300));
+                drop(slot);
+                rq.respond(tiny_http::Response::from_string("ok")).ok();
+            })
+        });
+        // 300 Kacheln angefordert und gleich wieder abgebrochen (Verbindung zu)
+        for _ in 0..300 {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.write_all(b"GET /uf/thumb/1 HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        }
+        // die sichtbare Kachel danach: kommt dran, ohne auf die abgebrochenen zu warten
+        let t0 = std::time::Instant::now();
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.write_all(b"GET /uf/thumb/2 HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut buf = [0u8; 64];
+        let n = s.read(&mut buf).expect("keine Antwort");
+        assert!(buf[..n].starts_with(b"HTTP/1.1 200"));
+        let ms = t0.elapsed().as_millis();
+        let done = worked.load(Ordering::SeqCst);
+        // ohne Abbruch: 300 × 300 ms / Plätze (≤ 32) ≥ 2,8 s und ~300 gerechnet
+        assert!(ms < 2000, "neue Kachel erst nach {ms} ms ({done} abgebrochene gerechnet)");
+        assert!(done < 100, "{done} abgebrochene Kacheln trotzdem gerechnet");
+
+        // Abnahme 1.2.11: „Connection: close“ / HTTP/1.0 (Reverse-Proxy) – tiny_http schließt dabei die Leseseite
+        // selbst; das ist kein gegangener Client. Auch wenn alle Plätze belegt sind (Anfrage wartet und wird geprüft).
+        let busy: Vec<TcpStream> = (0..super::heavy_max() + 4)
+            .map(|_| {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                s.write_all(b"GET /uf/thumb/3 HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                s
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(50));
+        for (name, req) in [
+            ("close", &b"GET /uf/thumb/4 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"[..]),
+            ("HTTP/1.0", &b"GET /uf/thumb/5 HTTP/1.0\r\nHost: x\r\n\r\n"[..]),
+        ] {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            s.write_all(req).unwrap();
+            let mut buf = [0u8; 64];
+            let n = s.read(&mut buf).unwrap_or_else(|e| panic!("{name}: keine Antwort ({e})"));
+            assert!(n >= 12 && &buf[9..12] == b"200", "{name}: {}", String::from_utf8_lossy(&buf[..n]));
+        }
+        drop(busy);
     }
 }
 
