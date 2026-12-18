@@ -32,7 +32,7 @@ pub const SRC_TAURI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 use parking_lot::Mutex;
 use serde_json::Value;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uf_core::db::{self, Db};
@@ -95,8 +95,9 @@ fn threads(state: &AppState) -> usize {
             2
         }
     } else {
-        // ein Kern bleibt fuer die Oberflaeche frei; Netzlaufwerke profitieren von mehr parallelen Lesern
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(2, 12)
+        // 1.2.10: höchstens etwa 80 % der Kerne, mindestens einer bleibt für die Oberfläche frei (bei 2 Kernen also 1)
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        (n * 4 / 5).min(n.saturating_sub(1)).clamp(1, 12)
     }
 }
 
@@ -204,11 +205,53 @@ fn gate(state: &AppState) -> Option<String> {
     natural
 }
 
+/// 1.2.10: Zählung für Karte, Taskleiste und Einstellungen (am großen Server 2–6 s, während des Einlesens).
+/// Niemand wartet darauf: es gilt der letzte Stand, ist er älter als 5 s, zählt ein Hintergrund-Thread neu (einer
+/// zur Zeit). Nur ganz ohne Stand (Start, Vorab-Zählung noch nicht fertig) wird gewartet – auf genau eine Zählung.
+fn overview_counts(db: &uf_core::db::Db, clip_id: Option<String>) -> library::Overview {
+    type Last = Option<(Instant, Option<String>, library::Overview)>;
+    static LAST: parking_lot::Mutex<Last> = parking_lot::const_mutex(None);
+    static ONE: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+    static BG: AtomicBool = AtomicBool::new(false);
+    fn count(db: &uf_core::db::Db, clip_id: Option<String>) -> library::Overview {
+        let ov = db.conn().ok().and_then(|c| library::overview(&c, clip_id.as_deref()).ok()).unwrap_or_default();
+        *LAST.lock() = Some((Instant::now(), clip_id, ov.clone()));
+        ov
+    }
+    let hit = LAST.lock().as_ref().filter(|(_, id, _)| *id == clip_id).map(|(t, _, o)| (t.elapsed() < Duration::from_secs(5), o.clone()));
+    match hit {
+        Some((true, ov)) => ov,
+        Some((false, ov)) => {
+            if !BG.swap(true, Ordering::AcqRel) {
+                let db = db.clone();
+                let spawned = std::thread::Builder::new().name("overview".into()).spawn(move || {
+                    uf_core::platform::background_thread();
+                    let _one = ONE.lock();
+                    count(&db, clip_id);
+                    BG.store(false, Ordering::Release);
+                });
+                if spawned.is_err() {
+                    BG.store(false, Ordering::Release);
+                }
+            }
+            ov
+        }
+        None => {
+            let _one = ONE.lock();
+            // währenddessen fertig geworden?
+            if let Some((_, _, ov)) = LAST.lock().as_ref().filter(|(_, id, _)| *id == clip_id) {
+                return ov.clone();
+            }
+            count(db, clip_id)
+        }
+    }
+}
+
 /// Stand fuer Karte und Taskleiste; Anteil 0..1 der schweren Arbeit
 fn overview(app: &AppHandle, state: &AppState) -> (library::Overview, bool, bool, f64) {
     let clip_id = if clip_enabled(state) { clip_model(app, state).and_then(|m| uf_core::clip::Spec::load(&m).ok()).map(|s| s.id) } else { None };
     let faces_on = face_opts(app, state).is_some();
-    let ov = state.db.conn().ok().and_then(|c| library::overview(&c, clip_id.as_deref()).ok()).unwrap_or_default();
+    let ov = overview_counts(&state.db, clip_id.clone());
     let units = ov.items + if faces_on { ov.photos } else { 0 } + if clip_id.is_some() { ov.photos } else { 0 };
     let done = ov.thumbs + if faces_on { ov.faces_done } else { 0 } + ov.clip_done;
     let frac = if units > 0 { (done as f64 / units as f64).min(1.0) } else { 1.0 };
@@ -518,6 +561,18 @@ pub fn init(app: &AppHandle) -> anyhow::Result<()> {
                 }
             }
         }
+        // 1.2.10 PC/Server: gespeicherte Personen-Einteilung gleich im Hintergrund laden (nicht erst beim ersten Zugriff)
+        if cfg!(desktop) {
+            app.state::<AppState>().people.kick();
+        }
+        // 1.2.10: Zählung für Karte/Einstellungen vorab, damit die erste Anfrage nicht darauf wartet
+        {
+            let h = app.handle().clone();
+            let _ = std::thread::Builder::new().name("overview".into()).spawn(move || {
+                uf_core::platform::background_thread();
+                let _ = overview(&h, &h.state::<AppState>());
+            });
+        }
         // Abgleich PC <-> Handy (nur wenn gekoppelt)
         syncnet::startup(app.handle());
         syncfolders::startup(app.handle());
@@ -692,6 +747,7 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "dev_view" => cmd::app::dev_view::call(app, args),
         "gpus" => cmd::app::gpus::call(app, args),
         "people_view" => cmd::people::people_view::call(app, args),
+        "people_busy" => cmd::people::people_busy::call(app, args),
         "people_set" => cmd::people::people_set::call(app, args),
         "people_assign" => cmd::people::people_assign::call(app, args),
         "people_undo" => cmd::people::people_undo::call(app, args),
@@ -936,6 +992,7 @@ pub const COMMANDS: &[&str] = &[
     "dev_view",
     "gpus",
     "people_view",
+    "people_busy",
     "people_set",
     "people_assign",
     "people_undo",
