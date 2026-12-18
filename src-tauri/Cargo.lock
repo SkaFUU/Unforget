@@ -5557,6 +5557,7 @@ dependencies = [
  "ascii",
  "chunked_transfer",
  "httpdate",
+ "libc",
  "log",
 ]
 
@@ -5949,7 +5950,7 @@ dependencies = [
 
 [[package]]
 name = "uf-server"
-version = "1.2.10"
+version = "1.2.11"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5968,7 +5969,7 @@ dependencies = [
 
 [[package]]
 name = "unforget"
-version = "1.2.10"
+version = "1.2.11"
 dependencies = [
  "anyhow",
  "jni 0.21.1",
