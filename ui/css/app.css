@@ -916,6 +916,7 @@ html.mobile input, html.mobile textarea, html.mobile .info, html.mobile .lic-tex
 html.mobile img { -webkit-touch-callout:none; }
 html.mobile button { min-height:var(--h-ctl); padding:0 16px; border-radius:var(--r-ctl); }
 html.mobile input:not([type=checkbox]):not([type=radio]):not([type=range]), html.mobile select, html.mobile textarea { font-size:16px; padding:9px 10px; border-radius:var(--r-m); }
+html.mobile select { padding-right:30px; }
 html.mobile input[type=checkbox] { width:44px; height:26px; }
 html.mobile input[type=checkbox]::after { width:22px; height:22px; }
 html.mobile input[type=checkbox]:checked::after { left:20px; }
@@ -1860,6 +1861,7 @@ html.mobile .selecting #tlFilterBtn, html.mobile .selecting #tlBackup { visibili
 :root { --u-photo:#5b8def; --u-video:#b072e8; --u-wa:#2fbf6c; --u-dl:#f0a63a; --u-doc:#e8665f; --u-other:#3fb8c9; --u-rest:#6b7380; }
 :root[data-theme="light"] { --u-photo:#3a6fe0; --u-video:#8f4fd1; --u-wa:#1c9a52; --u-dl:#c97a0c; --u-doc:#c8433b; --u-other:#1f8ea0; --u-rest:#a4abb6; }
 .fm-head { position:relative; }
+#fmSearch { width:min(240px, 40vw); min-width:0; flex:0 1 auto; }
 .fm-head #fmMore { flex:none; }
 .fm-selbar { position:absolute; inset:0; display:flex; align-items:center; gap:4px; padding:0 8px; background:var(--brand-soft); z-index:2; }
 .fm-selbar b { font-size:16px; padding-left:4px; }
@@ -2359,10 +2361,14 @@ html.mobile .ov-page h1 { font-size:22px; } html.mobile .ov-page h2 { font-size:
 @media print { #printBox.port .pp.land img, #printBox.land .pp.port img { max-width:100vh; max-height:100vw; transform:rotate(90deg); } }
 /* 1.2.7 Protokoll (audit.js) */
 .au-filter { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
-.au-filter select { min-width:0; max-width:100%; }
+.au-filter select { min-width:0; max-width:100%; text-overflow:ellipsis; }
+@media (max-width:520px) { .au-filter select { flex:1 1 calc(50% - 4px); } }
 .au-row { display:flex; align-items:flex-start; gap:12px; padding:12px 14px; margin:0 0 8px; }
 .au-row > svg { flex:none; margin-top:2px; }
 .au-row > button { flex:none; align-self:center; }
 .au-row .grow { min-width:0; flex:1; }
 .au-row .grow > b { display:block; }
 .au-more { margin:10px auto; display:block; }
+.au-full { display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px; padding:12px 14px; margin:0 0 10px; }
+.au-full > div { flex:1 1 260px; min-width:0; }
+@media (max-width:520px) { .au-row { flex-wrap:wrap; } .au-row .grow { flex-basis:calc(100% - 40px); } .au-row > button { margin-left:auto; } }
