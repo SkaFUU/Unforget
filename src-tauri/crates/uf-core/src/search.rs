@@ -231,15 +231,34 @@ pub struct Folder {
 }
 
 pub fn folders(c: &Connection) -> Result<Vec<Folder>> {
+    // 1.2.10: ein Durchgang statt einer Unterabfrage je Ordner (Titelbild = neuestes Foto des Ordners)
     let mut s = c.prepare(
-        "SELECT f.root_id, r.path, f.dir, COUNT(DISTINCT f.asset_id),
-                (SELECT x.asset_id FROM file x JOIN asset y ON y.id=x.asset_id WHERE x.root_id=f.root_id AND x.dir=f.dir AND y.hidden=0 ORDER BY y.taken_at DESC LIMIT 1)
+        "SELECT f.root_id, r.path, f.dir, f.asset_id, a.taken_at
          FROM file f JOIN root r ON r.id=f.root_id JOIN asset a ON a.id=f.asset_id
-         WHERE a.hidden=0 AND a.area='photos' GROUP BY f.root_id, f.dir ORDER BY r.path, f.dir",
+         WHERE a.hidden=0 AND a.area='photos' ORDER BY f.root_id, f.dir",
     )?;
-    let v = s
-        .query_map([], |r| Ok(Folder { root: r.get(0)?, root_path: r.get(1)?, dir: r.get(2)?, count: r.get(3)?, cover: r.get(4)? }))?
-        .collect::<Result<_, _>>()?;
+    let mut v: Vec<Folder> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut best: Option<i64> = None;
+    let mut rows = s.query([])?;
+    while let Some(r) = rows.next()? {
+        let (root, dir, id, t): (i64, String, i64, Option<i64>) = (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?);
+        if v.last().is_none_or(|l| l.root != root || l.dir != dir) {
+            seen.clear();
+            best = None;
+            v.push(Folder { root, root_path: r.get(1)?, dir, count: 0, cover: None });
+        }
+        let l = v.last_mut().unwrap();
+        if seen.insert(id) {
+            l.count += 1;
+        }
+        let t = t.unwrap_or(i64::MIN);
+        if l.cover.is_none() || best.is_some_and(|b| t > b) {
+            best = Some(t);
+            l.cover = Some(id);
+        }
+    }
+    v.sort_by(|a, b| a.root_path.cmp(&b.root_path).then_with(|| a.dir.cmp(&b.dir)));
     Ok(v)
 }
 
