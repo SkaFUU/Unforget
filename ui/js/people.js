@@ -29,7 +29,12 @@ const People = (() => {
   // an der alten Stelle steht der Platzhalter
   const taken = new Map();    // Name -> Zaehler
   let step = 0, diffed = 0;   // step: Zaehler der eigenen Zuordnungen (je ein Schritt in people_undo)
-  const bump = () => { step++; };
+  // neuer Schritt: Namen aus zurueckgenommenen Schritten der Platzhalter vergessen
+  const bump = () => { step++; for (const gh of ghosts.values()) if (gh.names) gh.names = gh.names.filter(([s]) => s < step); };
+  const renamed = (old, n) => {
+    bump();
+    for (const gh of ghosts.values()) if (gh.names && gh.names[gh.names.length - 1][1] === old) gh.names.push([step, n]);
+  };
   // nach einer Zuordnung: verschwundene Gruppen -> Platzhalter; Text danach, wohin ihre Gesichter gingen
   // now: Kennungen der jetzt vorhandenen Gruppen und Buendel
   function makeGhosts(p, now) {
@@ -47,7 +52,8 @@ const People = (() => {
       if (!w || w === 'g') continue;  // in einer anderen Gruppe aufgegangen
       const named = w.startsWith('n:');
       const text = w === 'ignore' ? T('Ignoriert') : w === 'none' ? T('Nicht zugeordnet') : T('{0} zugeordnet', w.slice(2));
-      ghosts.set(s.id, { text, ok: named, step, ids: s.ids });
+      // names: [Schritt, Name] – Umbenennen haengt an, Rueckgaengig (step sinkt) zeigt wieder den alten
+      ghosts.set(s.id, { text, ok: named, step, ids: s.ids, names: named ? [[step, w.slice(2)]] : null });
       if (expanded === s.id) expanded = null;
     }
   }
@@ -69,7 +75,7 @@ const People = (() => {
   }
   function ghostEl(gid, gh, canUndo) {
     return h('div', { class: 'pcard pghost' },
-      h('span', {}, (gh.ok ? '✓ ' : '') + gh.text),
+      h('span', {}, (gh.ok ? '✓ ' : '') + (gh.names ? T('{0} zugeordnet', gh.names.filter(([s]) => s <= step).pop()[1]) : gh.text)),
       canUndo && gh.step === step ? h('button', { onclick: undo }, T('Rückgängig')) : null);
   }
   // Gesichter nach Aufnahmedatum, mit der Jahreszahl als Trenner zwischen den Jahren
@@ -588,7 +594,7 @@ const People = (() => {
       title: T('{0} Gesichter · {1} Fotos', g.faces.length, g.photos),
       onchange: async e => {
         const n = e.target.value.trim();
-        if (g.name && n) { await Api.invoke('people_rename', { old: g.name, new: n }).catch(err => Ask.alert(String(err))); await reload(); }
+        if (g.name && n) { if (n !== g.name) { await Api.invoke('people_rename', { old: g.name, new: n }).then(() => renamed(g.name, n), err => Ask.alert(String(err))); await reload(); } }
         else setNames(ids, n || null);
       } });
     const el = h('div', { class: 'pcard' + (isOpen ? ' open' : '') + (g.name ? ' named' : '') },
@@ -640,7 +646,7 @@ const People = (() => {
           h('input', { type: 'text', value: g.name, list: 'personNames', onchange: async e => {
             const n = e.target.value.trim();
             if (!n || n === g.name) { e.target.value = g.name; return; }
-            await Api.invoke('people_rename', { old: g.name, new: n }).catch(err => Ask.alert(String(err)));
+            await Api.invoke('people_rename', { old: g.name, new: n }).then(() => renamed(g.name, n), err => Ask.alert(String(err)));
             await reload();
             person.gid = 'n:' + n;
             renderPerson();
