@@ -230,6 +230,9 @@ pub struct View {
     pub pending: i64,
     pub can_undo: bool,
     pub ms: f64,
+    /// 1.2.10: im Hintergrund wird sortiert (Hinweis); loading: noch gar keine Einteilung (Start)
+    pub busy: bool,
+    pub loading: bool,
 }
 
 #[derive(Serialize)]
@@ -334,6 +337,83 @@ pub struct People {
     pub want_fresh: bool,
     /// nächster Lauf: von dieser Einteilung aus (Rückgängig)
     pending_snap: Option<(Vec<PrevGroup>, HashMap<i64, String>)>,
+    /// 1.2.10: cl ist nur ein leerer Platzhalter (Start, die gespeicherte bzw. erste Einteilung kommt im Hintergrund)
+    placeholder: bool,
+    /// 1.2.10: ein Lauf rechnet gerade (für den Hinweis in der Oberfläche)
+    pub running: bool,
+    /// 1.2.10: Fotos ohne Gesichtserkennung, im Lauf gezählt (die Abfrage dauert am großen Server Sekunden)
+    pending: Option<i64>,
+}
+
+/// 1.2.10: gespeicherte Einteilung (Datei neben der Datenbank), damit nach dem Start sofort die letzte gilt
+#[derive(Serialize, serde::Deserialize)]
+pub struct Saved {
+    ver: u32,
+    sig: String,
+    snap: cluster::Snap,
+}
+const SAVED_VER: u32 = 1;
+
+pub fn saved_path(db: &Db) -> std::path::PathBuf {
+    db.path().with_file_name("people-saved.json")
+}
+
+impl Saved {
+    /// schreiben (erst eine Zwischendatei, dann umbenennen – ein Absturz lässt nie eine halbe Datei zurück)
+    pub fn write(&self, db: &Db) -> Result<()> {
+        let p = saved_path(db);
+        let tmp = p.with_extension("json.tmp");
+        let _ = std::fs::remove_file(&tmp); // Rest eines Absturzes: neu anlegen, damit die Rechte gelten
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        // Namen der Personen: nur für den Dienst lesbar (600)
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        std::io::Write::write_all(&mut o.open(&tmp)?, &serde_json::to_vec(self)?)?;
+        std::fs::rename(&tmp, &p)?;
+        Ok(())
+    }
+}
+
+/// gespeicherte Einteilung laden und mit den aktuellen Gesichtern aufbauen (ohne Rechnen); None = keine/alte Datei
+pub fn load_saved(db: &Db) -> Result<Option<Done>> {
+    let t0 = Instant::now();
+    let Ok(b) = std::fs::read(saved_path(db)) else { return Ok(None) };
+    let Ok(s) = serde_json::from_slice::<Saved>(&b) else { return Ok(None) };
+    if s.ver != SAVED_VER {
+        return Ok(None);
+    }
+    let c = db.conn()?;
+    let faces = load_faces(&c)?;
+    let labels = load_labels(&c)?;
+    let births = load_births(&c)?;
+    let pending = count_pending(&c)?;
+    drop(c);
+    let cl = cluster::Clustering::from_snap(s.snap, faces, labels, births);
+    let (idx, at) = lookup(&cl);
+    Ok(Some(Done { cl, sig: s.sig, idx, at, ms: t0.elapsed().as_secs_f64() * 1000.0, pending }))
+}
+
+/// Fotos, deren Gesichter noch nicht erkannt sind
+fn count_pending(c: &Connection) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT COUNT(*) FROM asset a WHERE a.kind='photo' AND a.area='photos' AND a.hidden=0 AND EXISTS(SELECT 1 FROM file x WHERE x.asset_id=a.id)
+           AND NOT EXISTS(SELECT 1 FROM job j WHERE j.asset_id=a.id AND j.step='faces' AND j.ver=? AND j.state<>0)",
+        [crate::faces::MODEL_VER],
+        |r| r.get(0),
+    )?)
+}
+
+/// Nachschlagetabellen: Gesicht → Platz in faces, Gesicht → (Gruppe, automatisch)
+fn lookup(cl: &Clustering) -> (HashMap<i64, usize>, HashMap<i64, (usize, bool)>) {
+    let idx = cl.faces.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+    let mut at = HashMap::new();
+    for (gi, g) in cl.groups.iter().enumerate() {
+        for x in &g.faces {
+            at.insert(cl.faces[x.f].id, (gi, x.auto));
+        }
+    }
+    (idx, at)
 }
 
 /// Eingaben eines Laufs, unter der Sperre kurz abgegriffen
@@ -352,6 +432,14 @@ pub struct Done {
     idx: HashMap<i64, usize>,
     at: HashMap<i64, (usize, bool)>,
     ms: f64,
+    pending: i64,
+}
+
+impl Done {
+    /// Dauer des Laufs bzw. des Ladens
+    pub fn ms(&self) -> f64 {
+        self.ms
+    }
 }
 
 /// Gruppieren ohne People (lange Rechnung, ohne Sperre)
@@ -371,17 +459,12 @@ pub fn run(db: &Db, job: Job) -> Result<Done> {
     let sig = format!("{}|{}|{}", cfg.threshold, cfg.months, lib.as_ref().map(|l| l.len() as i64).unwrap_or(-1));
     let prev = if job.snap || (!job.fresh && sig == job.sig) { job.prev } else { None };
     let births = load_births(&c)?;
+    let pending = count_pending(&c)?;
     drop(c);
     let mut cl = cluster::cluster(faces, labels, &app_params(&cfg, lib.as_deref(), prev.as_deref(), &births));
     stable_ids(&mut cl, &job.old_ids);
-    let idx = cl.faces.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
-    let mut at = HashMap::new();
-    for (gi, g) in cl.groups.iter().enumerate() {
-        for x in &g.faces {
-            at.insert(cl.faces[x.f].id, (gi, x.auto));
-        }
-    }
-    Ok(Done { cl, sig, idx, at, ms: t0.elapsed().as_secs_f64() * 1000.0 })
+    let (idx, at) = lookup(&cl);
+    Ok(Done { cl, sig, idx, at, ms: t0.elapsed().as_secs_f64() * 1000.0, pending })
 }
 
 /// Ein Schritt fuer Rueckgaengig: alte Zuordnungen und (fuer die letzten Schritte) die Einteilung davor,
@@ -530,6 +613,26 @@ impl People {
         self.cl = Some(d.cl);
         self.sig = d.sig;
         self.ms = d.ms;
+        self.pending = Some(d.pending);
+        self.placeholder = false;
+    }
+
+    /// 1.2.10: es gibt eine echte Einteilung (nicht nur den Platzhalter)
+    pub fn ready(&self) -> bool {
+        self.cl.is_some() && !self.placeholder
+    }
+
+    /// 1.2.10: Einteilung zum Speichern (None = noch keine echte)
+    pub fn saved(&self) -> Option<Saved> {
+        if !self.ready() {
+            return None;
+        }
+        Some(Saved { ver: SAVED_VER, sig: self.sig.clone(), snap: self.cl.as_ref()?.to_snap() })
+    }
+
+    /// 1.2.10: Hintergrundarbeit steht an oder läuft (Hinweis „Gesichter werden sortiert …“)
+    pub fn busy(&self) -> bool {
+        self.running || self.placeholder || (self.dirty && self.deferred)
     }
 
     /// 1.2.8 (deferred): Zuordnungen sofort in der bisherigen Einteilung zeigen; der Lauf im Hintergrund rechnet sie
@@ -567,8 +670,12 @@ impl People {
     }
 
     fn ensure(&mut self, db: &Db) -> Result<&Clustering> {
-        // deferred: die bisherige Einteilung gilt, bis der Lauf außerhalb der Sperre fertig ist
-        if self.cl.is_none() || (self.dirty && !self.deferred) {
+        // deferred: die bisherige Einteilung gilt, bis der Lauf außerhalb der Sperre fertig ist; 1.2.10: gibt es noch
+        // keine, gilt bis dahin eine leere (nie warten)
+        if self.cl.is_none() && self.deferred {
+            self.cl = Some(Clustering::empty());
+            self.placeholder = true;
+        } else if self.cl.is_none() || (self.dirty && !self.deferred) {
             self.compute(db, false)?;
         }
         Ok(self.cl.as_ref().unwrap())
@@ -589,13 +696,14 @@ impl People {
         let done: HashSet<String> = c.prepare("SELECT name FROM person WHERE done=1")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let births: HashMap<String, String> =
             c.prepare("SELECT name, birth FROM person WHERE birth IS NOT NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        let pending: i64 = c.query_row(
-            "SELECT COUNT(*) FROM asset a WHERE a.kind='photo' AND a.area='photos' AND a.hidden=0 AND EXISTS(SELECT 1 FROM file x WHERE x.asset_id=a.id)
-               AND NOT EXISTS(SELECT 1 FROM job j WHERE j.asset_id=a.id AND j.step='faces' AND j.ver=? AND j.state<>0)",
-            [crate::faces::MODEL_VER],
-            |r| r.get(0),
-        )?;
-        let lib = load_lib(&c)?.into_iter().map(|(n, _)| n).collect();
+        // 1.2.10: im Lauf gezählt (die Abfrage dauerte am großen Server Sekunden); nur ohne Lauf (nicht deferred) hier
+        let pending = match self.pending {
+            Some(n) if self.deferred => n,
+            _ => count_pending(&c)?,
+        };
+        // nur die Namen (nicht alle gemerkten Merkmale laden)
+        let lib: Vec<String> =
+            c.prepare("SELECT DISTINCT p.name FROM person_lib l JOIN person p ON p.id=l.person_id ORDER BY p.name")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let cl = self.cl.as_ref().unwrap();
         let groups = cl
             .groups
@@ -640,6 +748,8 @@ impl People {
             pending,
             can_undo: !self.history.is_empty(),
             ms: self.ms,
+            busy: self.busy(),
+            loading: self.placeholder,
         })
     }
 
@@ -674,7 +784,7 @@ impl People {
 
     /// Schritt für Rückgängig merken, mit der Einteilung von davor
     fn push(&mut self, mut step: Step) {
-        step.snap = self.cl.as_ref().map(|cl| (cl.prev(), ids_of(cl)));
+        step.snap = if self.placeholder { None } else { self.cl.as_ref().map(|cl| (cl.prev(), ids_of(cl))) };
         self.history.push(step);
         if self.history.len() > HISTORY {
             self.history.remove(0);
@@ -1232,6 +1342,13 @@ mod tests {
             let pb = Some(Label::Person("B".into()));
             // wie in der App: die Ansicht ist schon offen (Einteilung da), bevor benannt wird
             assert!(names(&mut p).is_empty());
+            if deferred {
+                // 1.2.10: der erste Lauf kommt aus dem Hintergrund (PeopleCell), bis dahin ein leerer Platzhalter
+                assert!(p.busy() && !p.ready());
+                let d = super::run(&db, p.job()).unwrap();
+                p.install(d);
+                assert!(p.ready());
+            }
             p.set(&db, &[(f[0], pa.clone()), (f[1], pa.clone())], true).unwrap();
             p.set(&db, &[(f[2], pb.clone()), (f[3], pb.clone())], true).unwrap();
             assert_eq!(names(&mut p), vec![("A".into(), 2), ("B".into(), 2)]);
@@ -1264,6 +1381,12 @@ mod tests {
             assert_eq!(names(&mut p), vec![("B".into(), 2)]);
             p.undo(&db).unwrap();
             assert_eq!(names(&mut p), vec![("A".into(), 1), ("B".into(), 1)]);
+            // 1.2.10: gespeicherte Einteilung nach dem Neustart sofort da
+            p.saved().unwrap().write(&db).unwrap();
+            let mut q = People { deferred: true, ..Default::default() };
+            q.install(load_saved(&db).unwrap().unwrap());
+            assert!(q.ready());
+            assert_eq!(names(&mut q), names(&mut p));
             let _ = std::fs::remove_dir_all(&dir);
         }
     }}
