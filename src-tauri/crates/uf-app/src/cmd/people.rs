@@ -76,18 +76,24 @@ pub async fn people_reset(state: State<'_, AppState>) -> R<usize> {
     Ok(n)
 }
 
-/// Auffaelligkeiten; fresh: vorher ganz neu gruppieren („Erneut pruefen“)
+/// Auffaelligkeiten; fresh: ganz neu gruppieren anstoßen („Erneut pruefen“) – 1.2.10: wartet nicht auf den Lauf
+/// (am Server Minuten), gibt leer zurück; die Oberfläche fragt nach „people-changed“ ohne fresh nach
 #[uf_cmd::command]
 pub async fn people_anomalies(state: State<'_, AppState>, fresh: bool) -> R<Vec<people::VAnomaly>> {
-    // 1.2.8: neu rechnen ohne Sperre, danach auswerten
     if fresh {
         let mut p = state.people.lock();
         p.want_fresh = true;
         p.dirty = true;
-        drop(p);
-        state.people.settle().map_err(err)?;
+        // beim Loslassen stößt die Sperre den Lauf im Hintergrund an
+        return Ok(vec![]);
     }
     state.people.lock().anomalies(&state.db).map_err(err)
+}
+
+/// 1.2.10: Personen werden im Hintergrund sortiert (Hinweis beim Laden der Oberfläche; danach Ereignis „people-busy“)
+#[uf_cmd::command]
+pub async fn people_busy(state: State<'_, AppState>) -> R<bool> {
+    Ok(state.people.busy())
 }
 
 #[uf_cmd::command]
