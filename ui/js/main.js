@@ -304,6 +304,8 @@ if (App.mobile) document.documentElement.classList.add('mobile');
       if (App.view === 'settings') SettingsView.render();
     }, 3000, 400);
     await Api.listen('library-changed', reload);
+    // 1.2.8: Personen wurden im Hintergrund neu gruppiert – nur, was Personen zeigt
+    await Api.listen('people-changed', Util.throttle(() => { People.changed(); Albums.changed(); Search.changed(); }, 3000, 400));
     // neue Fotos (schneller Weg: Kamera am Handy, neue Datei im Ordner am PC/Server): Raster sofort, der Rest gebündelt.
     // Das Raster hält dabei die Stelle (wer oben ist, sieht das neue Foto oben; wer weiter unten ist, bleibt dort).
     await Api.listen('library-new', () => Timeline.reload());
