@@ -397,6 +397,11 @@ if (App.mobile) document.documentElement.classList.add('mobile');
       }
     }
     await Api.listen('index-progress', p => { Status.update(p); Onboard.progress(p); });
+    // 1.2.10: „Gesichter werden sortiert …“ in der Statuszeile
+    // ohne Inhalt = Abgleich nach dem Wiederverbinden (api.js RESYNC): Stand selbst holen (Abnahme F3)
+    const busyNow = () => Api.invoke('people_busy').then(Status.people, () => {});
+    await Api.listen('people-busy', on => on == null ? busyNow() : Status.people(on));
+    busyNow();
     Onboard.init();
     // „Öffnen mit → Unforget“: fremde Datei nur ansehen
     ExtView.init();
