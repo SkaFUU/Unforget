@@ -118,7 +118,7 @@ const Audit = (() => {
 
   // Server vor 1.2.7 vom Proxmox-Script angelegt: das System verwirft beim Massenlöschen im Explorer sonst Einträge
   function fullCard() {
-    const card = h('div', { class: 'card warn' },
+    const card = h('div', { class: 'card warnc au-full' },
       h('div', {}, T('Beim Löschen sehr vieler Dateien auf einmal im Explorer können Einträge fehlen. Läuft Unforget in einem eigenen Container, kann es das Systemprotokoll dafür anpassen.')),
       h('button', { onclick: async e => {
         e.currentTarget.disabled = true;
