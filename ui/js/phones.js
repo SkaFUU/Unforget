@@ -423,7 +423,8 @@ const Phones = (() => {
     const state = mode === 'once' ? h('span', { class: 'hint' }, stateText(xs.find(x => x.jobOpen).j))
       : mode === 'rule' && pending ? h('span', { class: 'hint' }, T('noch {0} offen', n(pending)))
         : mode === 'rule' && !auto && xs.some(x => x.r?.progress) ? h('span', { class: 'okc' }, T('gesichert'))
-          : mode === 'off' && x0.j && x0.jp.state === 'done' ? h('span', { class: 'hint' }, T('übertragen am {0}', Util.fmtDate(new Date(x0.jp.at)))) : null;
+          : mode === 'off' && x0.j && x0.jp.state === 'done' ? h('span', { class: 'hint' }, T('übertragen am {0}', Util.fmtDate(new Date(x0.jp.at))))
+            : mode === 'off' && x0.j && !x0.j.cancelled && ['error', 'nospace'].includes(x0.jp.state) ? h('span', { class: 'hint warn' }, stateText(x0.j)) : null;
     const ruled = xs.filter(x => x.r && (x.r.on || mode === 'once'));
     const tgt = mode === 'off' ? h('span', { class: 'hint' }, '–')
       : ruled.length ? ruled.map(x => h('div', Util.tipped({}, x.r.pc), targetText(x.r.pc), ' ',
