@@ -108,6 +108,7 @@ const People = (() => {
     try { view = await my; } catch (e) { Api.log('people_view', String(e)); return; }
     if (my !== loading) return;
     render();
+    if (checkFrom && !view.busy) checkDone();
   }
   // Gesichter, deren Foto die Person schon hat -> Rueckfrage (wie in Sort My Pictures)
   async function setNames(ids, name) {
@@ -232,11 +233,20 @@ const People = (() => {
   let lastCheck = null;  // automatisch zugeordnete je Person beim letzten Pruefen
   const autoCounts = p => new Map(p.groups.filter(g => g.name).map(g => [g.name, g.faces.filter(f => f.auto).length]));
   // Ganz neu rechnen und Auffaelligkeiten unter den bestaetigten Gesichtern zum Nachpruefen anbieten
+  // 1.2.10: der Lauf geht im Hintergrund (am Server Minuten) – Ergebnis, sobald die neue Einteilung da ist (reload)
+  let checkFrom = null;
   async function recheck() {
     const before = lastCheck || new Map();
-    const odd = await Api.invoke('people_anomalies', { fresh: true }).catch(e => { Ask.alert(String(e)); return null; });
-    if (!odd) return;
+    if (await Api.invoke('people_anomalies', { fresh: true }).then(() => false, e => { Ask.alert(String(e)); return true; })) return;
+    checkFrom = before;
+    toast(T('Wird neu geprüft – das Ergebnis kommt, sobald die Gesichter sortiert sind.'));
     await reload();
+  }
+  async function checkDone() {
+    const before = checkFrom;
+    checkFrom = null;
+    const odd = await Api.invoke('people_anomalies', { fresh: false }).catch(e => { Ask.alert(String(e)); return null; });
+    if (!odd) return;
     const after = autoCounts(view);
     let more = 0;
     for (const [n, c] of after) more += Math.max(0, c - (before.get(n) || 0));
@@ -372,6 +382,12 @@ const People = (() => {
     // Handy (0.3.0): Namen kommen vom PC – kein „Neu prüfen“ und kein „Schnell zuordnen“
     for (const id of ['pplUndo', 'pplMore', 'pplQuiz']) document.getElementById(id).hidden = !p.face_count || (App.mobile && id !== 'pplUndo');
     lastLib = p.lib;
+    // 1.2.10: nach dem Start, bis die gespeicherte Einteilung geladen ist (sonst stünde hier „keine Gesichter“)
+    if (p.loading) {
+      info.textContent = '';
+      box.replaceChildren(h('div', { class: 'hint pad loading' }, T('Gesichter werden sortiert …')));
+      return;
+    }
     if (!p.face_count) {
       info.textContent = '';
       // Handy (0.3.0): keine eigene Gesichtserkennung – Personen und Namen kommen per Abgleich vom PC
@@ -420,7 +436,8 @@ const People = (() => {
     info.textContent = T('{0} Gesichter · {1} Personen benannt · {2} unbenannte Gruppen', p.face_count, named.length, allUnnamed.length) +
       (hidden ? T(' ({0} kleine ausgeblendet)', hidden) : '') + (p.ignored ? T(' · {0} ignoriert', p.ignored) : '') +
       (p.pending ? ' · ' + T('{0} Fotos werden noch untersucht', p.pending.toLocaleString(Util.locale())) : '') +
-      (p.lib.length ? ' · ' + T('{0} gemerkt', p.lib.length) : '');
+      (p.lib.length ? ' · ' + T('{0} gemerkt', p.lib.length) : '') +
+      (p.busy ? ' · ' + T('Gesichter werden sortiert …') : '');
 
     const dl = h('datalist', { id: 'personNames' }, named.map(g => h('option', { value: g.name })));
     const out = [dl];
