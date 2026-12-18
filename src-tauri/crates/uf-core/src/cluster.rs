@@ -899,6 +899,40 @@ impl Clustering {
         self.tidy();
     }
 
+    /// 1.2.9: Person sofort umbenennen (Gruppen, Zuordnungen, Nachschlagetabellen); gibt es new schon, sofort
+    /// zusammen zeigen. Der nächste Lauf rechnet es sauber ein.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        for g in self.groups.iter_mut() {
+            if g.name.as_deref() == Some(old) {
+                g.name = Some(new.to_string());
+                g.id = format!("n:{new}");
+            }
+        }
+        for l in self.labels.values_mut() {
+            match l {
+                Label::Person(n) if n == old => *n = new.to_string(),
+                Label::Not(v) => {
+                    for n in v.iter_mut().filter(|n| n.as_str() == old) {
+                        *n = new.to_string();
+                    }
+                    v.sort();
+                    v.dedup();
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = self.confirmed.remove(old) {
+            self.confirmed.entry(new.to_string()).or_default().extend(s);
+        }
+        if let Some(s) = self.present.remove(old) {
+            self.present.entry(new.to_string()).or_default().extend(s);
+        }
+        if let Some(b) = self.births.remove(old) {
+            self.births.entry(new.to_string()).or_insert(b);
+        }
+        self.tidy();
+    }
+
     /// 1.2.8: nach sofortigen Änderungen – gleichnamige Gruppen zusammen, leere weg, Fotos neu zählen
     pub fn tidy(&mut self) {
         let mut i = 0;
