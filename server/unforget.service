@@ -9,6 +9,9 @@ User=unforget
 ExecStart=/opt/unforget/unforget-server --data /var/lib/unforget --listen 0.0.0.0:8080
 Restart=always
 RestartSec=3
+# 1.2.11: viele Kacheln zugleich brauchen viele offene Dateien (1024 war zu knapp; der Server hebt die Grenze beim
+# Start selbst bis zur harten an, das hier gilt zusätzlich für ältere Versionen)
+LimitNOFILE=65536
 # abschotten: nur Datenordner und /srv beschreibbar (Fotos, Freigaben, Papierkorb, Drehen, Abgleich-Ziel).
 # Samba aendert nicht dieser Dienst, sondern der Helfer unforget-nas (eigener Dienst, server/install-nas.sh).
 NoNewPrivileges=yes
