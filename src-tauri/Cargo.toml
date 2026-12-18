@@ -9,7 +9,7 @@ tiny_http = { path = "vendor/tiny_http" }
 
 [package]
 name = "unforget"
-version = "1.2.10"
+version = "1.2.11"
 description = "Unforget – local photo browser, no cloud"
 authors = ["Michael Thallmayer (MT-Automation)"]
 license = "AGPL-3.0-only"
