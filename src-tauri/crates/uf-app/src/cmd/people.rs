@@ -37,18 +37,21 @@ pub async fn people_view(state: State<'_, AppState>) -> R<people::View> {
 pub async fn people_set(state: State<'_, AppState>, ids: Vec<i64>, name: Option<String>) -> R<usize> {
     let l = people::parse(name.as_deref());
     let ch: Vec<_> = ids.into_iter().map(|id| (id, l.clone())).collect();
-    state.people.lock().set(&state.db, &ch, true).map_err(err)
+    let n = state.people.lock().set(&state.db, &ch, true).map_err(err)?;
+    Ok(n)
 }
 
 /// Gesichter einer Person geben, mit den Regeln „Person schon auf dem Foto“ (skip = sicher nicht diese Person)
 #[uf_cmd::command]
 pub async fn people_assign(state: State<'_, AppState>, ids: Vec<i64>, name: Option<String>, skip: Vec<i64>) -> R<usize> {
-    state.people.lock().assign(&state.db, &ids, name.as_deref(), &skip).map_err(err)
+    let n = state.people.lock().assign(&state.db, &ids, name.as_deref(), &skip).map_err(err)?;
+    Ok(n)
 }
 
 #[uf_cmd::command]
 pub async fn people_undo(state: State<'_, AppState>) -> R<usize> {
-    state.people.lock().undo(&state.db).map_err(err)
+    let n = state.people.lock().undo(&state.db).map_err(err)?;
+    Ok(n)
 }
 
 #[uf_cmd::command]
@@ -69,22 +72,28 @@ pub async fn people_birth(state: State<'_, AppState>, name: String, birth: Optio
 
 #[uf_cmd::command]
 pub async fn people_reset(state: State<'_, AppState>) -> R<usize> {
-    state.people.lock().reset(&state.db).map_err(err)
+    let n = state.people.lock().reset(&state.db).map_err(err)?;
+    Ok(n)
 }
 
 /// Auffaelligkeiten; fresh: vorher ganz neu gruppieren („Erneut pruefen“)
 #[uf_cmd::command]
 pub async fn people_anomalies(state: State<'_, AppState>, fresh: bool) -> R<Vec<people::VAnomaly>> {
-    let mut p = state.people.lock();
+    // 1.2.8: neu rechnen ohne Sperre, danach auswerten
     if fresh {
-        p.compute(&state.db, true).map_err(err)?;
+        let mut p = state.people.lock();
+        p.want_fresh = true;
+        p.dirty = true;
+        drop(p);
+        state.people.settle().map_err(err)?;
     }
-    p.anomalies(&state.db).map_err(err)
+    state.people.lock().anomalies(&state.db).map_err(err)
 }
 
 #[uf_cmd::command]
 pub async fn people_learn(state: State<'_, AppState>) -> R<Vec<(String, usize)>> {
-    state.people.lock().learn(&state.db).map_err(err)
+    let out = state.people.lock().learn(&state.db).map_err(err)?;
+    Ok(out)
 }
 
 #[uf_cmd::command]
