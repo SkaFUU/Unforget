@@ -15,6 +15,7 @@ pub mod live;
 pub mod platform;
 pub mod protocol;
 pub mod protoqueue;
+pub mod peoplecell;
 pub mod quick;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod watch;
@@ -37,7 +38,7 @@ use std::time::{Duration, Instant};
 use uf_core::db::{self, Db};
 use uf_core::index::{self, Ctrl, Opts, Progress};
 use uf_core::library;
-use uf_core::people::{self, People};
+use uf_core::people;
 use uf_core::thumbs::{Cache, Engine};
 
 pub struct AppState {
@@ -45,7 +46,8 @@ pub struct AppState {
     pub cache: Cache,
     pub indexer: Mutex<Option<Arc<Ctrl>>>,
     pub progress: Arc<Mutex<Progress>>,
-    pub people: Mutex<People>,
+    /// 1.2.8: gruppiert außerhalb der Sperre (peoplecell.rs)
+    pub people: peoplecell::PeopleCell,
     /// laufendes Ordnen/Export/Zuruecknehmen (Abbrechen-Schalter) und sein Fortschritt
     pub task: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
     pub task_state: Mutex<uf_core::organize::RunState>,
@@ -404,9 +406,9 @@ pub(crate) fn start_index_only(app: &AppHandle, only: Option<Vec<String>>) {
             };
             if p.added + p.changed + p.removed > 0 {
                 let _ = faces_changed();
-                state.people.lock().dirty = true;
+                state.people.mark();
             } else if p.phase == "done" && faces_changed() {
-                state.people.lock().dirty = true;
+                state.people.mark();
             }
             let (ov, _, _, frac) = overview(&app, &state);
             taskbar(&app, Some(frac), wait.is_some());
@@ -475,11 +477,11 @@ pub fn init(app: &AppHandle) -> anyhow::Result<()> {
         }
         uf_core::docs::set_pdfium_dirs(pdfium);
         app.manage(AppState {
-            db,
+            db: db.clone(),
             cache: Cache::new(&cache),
             indexer: Mutex::new(None),
             progress: Arc::new(Mutex::new(Progress::default())),
-            people: Mutex::new(People::default()),
+            people: peoplecell::PeopleCell::new(db.clone()),
             task: Mutex::new(None),
             task_state: Mutex::new(Default::default()),
             data: data.clone(),
