@@ -2222,6 +2222,9 @@ const I18n = (() => {
     '{0} Dateien hier kann Unforget nicht lesen – dafür „Zugriff auf alle Dateien“ erlauben.': 'Unforget can\'t read {0} files here – allow "All files access" for that.',
     'Wartet auf „Übernehmen“': 'Waiting for "Apply"',
     'Das Handy sendet erst, wenn du unten übernimmst.': 'The phone only sends once you apply below.',
+    'Gesichter werden sortiert …': 'Sorting faces …',
+    'Wird neu geprüft – das Ergebnis kommt, sobald die Gesichter sortiert sind.': 'Rechecking – the result appears as soon as the faces are sorted.',
+    '{0} Fehler ({1})': '{0} errors ({1})',
   };
 
   const KEY = 'unforget.lang';
