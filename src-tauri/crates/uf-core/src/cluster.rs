@@ -769,6 +769,156 @@ impl Clustering {
         }
         Some(b)
     }
+    /// 1.2.8: Zuordnungen sofort in dieser Einteilung zeigen, bis der nächste Lauf (im Hintergrund) sie sauber
+    /// einrechnet. Nur Verschieben, kein Rechnen: Person → in ihre Gruppe, Ignorieren → raus, „nicht X“ → offen.
+    pub fn apply(&mut self, changes: &[(usize, Option<Label>)]) {
+        for (fi, l) in changes {
+            let fi = *fi;
+            let id = self.faces[fi].id;
+            match l {
+                Some(l) => self.labels.insert(id, l.clone()),
+                None => self.labels.remove(&id),
+            };
+            let cur = self.groups.iter().position(|g| g.faces.iter().any(|x| x.f == fi));
+            let cur_name = cur.and_then(|gi| self.groups[gi].name.clone());
+            let in_un = self.unassigned.contains(&fi);
+            let take = |s: &mut Self| {
+                if let Some(gi) = cur {
+                    s.groups[gi].faces.retain(|x| x.f != fi);
+                }
+                s.unassigned.retain(|&x| x != fi);
+                for ig in s.ignored_groups.iter_mut() {
+                    ig.retain(|&x| x != fi);
+                }
+            };
+            match l {
+                Some(Label::Person(n)) => {
+                    if cur_name.as_deref() == Some(n.as_str()) {
+                        if let Some(x) = self.groups[cur.unwrap()].faces.iter_mut().find(|x| x.f == fi) {
+                            x.auto = false;
+                        }
+                        continue;
+                    }
+                    if cur.is_none() && !in_un {
+                        self.ignored = self.ignored.saturating_sub(1);
+                    }
+                    take(self);
+                    let gi = match self.groups.iter().position(|g| g.name.as_deref() == Some(n.as_str())) {
+                        Some(gi) => gi,
+                        None => {
+                            self.groups.push(Group { id: format!("n:{n}"), name: Some(n.clone()), faces: vec![], photos: 0, suggest: None, p: vec![], c: None, fixed: vec![] });
+                            self.groups.len() - 1
+                        }
+                    };
+                    self.groups[gi].faces.push(GFace { f: fi, auto: false, sim: f64::NAN });
+                }
+                Some(Label::Ignore) => {
+                    if cur.is_some() || in_un {
+                        take(self);
+                        self.ignored += 1;
+                    }
+                }
+                Some(Label::Not(v)) => {
+                    if cur_name.as_ref().map(|n| v.contains(n)).unwrap_or(false) {
+                        take(self);
+                        self.unassigned.push(fi);
+                    }
+                }
+                None => match cur {
+                    // Name zurückgenommen: bis zum Lauf als offen zeigen
+                    Some(_) if cur_name.is_some() => {
+                        take(self);
+                        self.unassigned.push(fi);
+                    }
+                    Some(gi) => {
+                        if let Some(x) = self.groups[gi].faces.iter_mut().find(|x| x.f == fi) {
+                            x.auto = true;
+                        }
+                    }
+                    None if !in_un => {
+                        // war ignoriert
+                        take(self);
+                        self.ignored = self.ignored.saturating_sub(1);
+                        self.unassigned.push(fi);
+                    }
+                    None => {}
+                },
+                Some(Label::None) => {
+                    if !in_un {
+                        if cur.is_none() {
+                            self.ignored = self.ignored.saturating_sub(1);
+                        }
+                        take(self);
+                        self.unassigned.push(fi);
+                    }
+                }
+            }
+        }
+        self.tidy();
+    }
+
+    /// 1.2.8 Rückgängig: die gemerkte Einteilung von davor sofort zeigen (Gruppen, Namen, Kennungen); Gesichter, die
+    /// dort fehlen, nach ihrem Label offen bzw. ignoriert. labels: die zurückgeschriebenen Zuordnungen
+    pub fn restore(&mut self, prev: &[PrevGroup], ids: &HashMap<i64, String>, labels: &[(usize, Option<Label>)]) {
+        for (fi, l) in labels {
+            let id = self.faces[*fi].id;
+            match l {
+                Some(l) => self.labels.insert(id, l.clone()),
+                None => self.labels.remove(&id),
+            };
+        }
+        let idx: HashMap<i64, usize> = self.faces.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+        let mut old: HashMap<String, Group> = self.groups.drain(..).map(|g| (g.id.clone(), g)).collect();
+        let mut placed = HashSet::new();
+        for pg in prev {
+            let faces: Vec<GFace> = pg.faces.iter().filter_map(|(id, auto)| idx.get(id).map(|&f| GFace { f, auto: *auto, sim: f64::NAN })).collect();
+            if faces.is_empty() && pg.name.is_none() {
+                continue;
+            }
+            let id = match &pg.name {
+                Some(n) => format!("n:{n}"),
+                None => pg.faces.iter().find_map(|(f, _)| ids.get(f).cloned()).unwrap_or_else(|| format!("u:{}", pg.faces.iter().map(|x| x.0).min().unwrap_or(0))),
+            };
+            placed.extend(faces.iter().map(|x| x.f));
+            // Vertreter/Vorschlag der bisherigen Gruppe mitnehmen (gleiche Kennung), sonst leer bis zum Lauf
+            let g = match old.remove(&id) {
+                Some(mut g) => {
+                    g.name = pg.name.clone();
+                    g.faces = faces;
+                    g
+                }
+                None => Group { id, name: pg.name.clone(), faces, photos: 0, suggest: None, p: vec![], c: None, fixed: vec![] },
+            };
+            self.groups.push(g);
+        }
+        let ig = |s: &Self, fi: usize| s.labels.get(&s.faces[fi].id) == Some(&Label::Ignore);
+        self.unassigned = (0..self.faces.len()).filter(|&fi| !placed.contains(&fi) && !ig(self, fi)).collect();
+        self.ignored = (0..self.faces.len()).filter(|&fi| ig(self, fi)).count();
+        let keep: Vec<Vec<usize>> = self.ignored_groups.iter().map(|g| g.iter().copied().filter(|&fi| ig(self, fi)).collect()).collect();
+        self.ignored_groups = keep.into_iter().filter(|g: &Vec<usize>| !g.is_empty()).collect();
+        self.tidy();
+    }
+
+    /// 1.2.8: nach sofortigen Änderungen – gleichnamige Gruppen zusammen, leere weg, Fotos neu zählen
+    pub fn tidy(&mut self) {
+        let mut i = 0;
+        while i < self.groups.len() {
+            if let Some(n) = self.groups[i].name.clone() {
+                if let Some(j) = self.groups[..i].iter().position(|g| g.name.as_deref() == Some(n.as_str())) {
+                    let g = self.groups.remove(i);
+                    self.groups[j].faces.extend(g.faces);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        // wie cluster(): benannte Personen bleiben auch ohne Gesichter
+        self.groups.retain(|g| g.name.is_some() || !g.faces.is_empty());
+        for g in self.groups.iter_mut() {
+            g.photos = g.faces.iter().map(|x| self.faces[x.f].item).collect::<HashSet<_>>().len();
+        }
+    }
+
     /// Letztes Ergebnis als Startpunkt fuer die naechste Rechnung (offene Gesichter bleiben in ihrer Gruppe)
     pub fn prev(&self) -> Vec<PrevGroup> {
         self.groups.iter().map(|g| PrevGroup { name: g.name.clone(), faces: g.faces.iter().map(|x| (self.faces[x.f].id, x.auto)).collect() }).collect()
