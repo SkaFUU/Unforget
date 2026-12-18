@@ -29,7 +29,7 @@ pub fn apply(app: &AppHandle, add: Vec<PathBuf>, del: Vec<PathBuf>) -> Option<uf
                 // ohne Nummern: am Server geht das Ereignis an alle angemeldeten Browser
                 let _ = app.emit("library-new", ());
                 let _ = app.emit("library-changed", ());
-                state.people.lock().dirty = true;
+                state.people.mark();
                 // Handy: neue Fotos gleich zum PC (wie nach dem Einlesen)
                 if cfg!(mobile) && q.added > 0 {
                     crate::syncnet::wake(app);
