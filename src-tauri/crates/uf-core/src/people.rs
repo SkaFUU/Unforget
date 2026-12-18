@@ -389,6 +389,91 @@ pub fn run(db: &Db, job: Job) -> Result<Done> {
 struct Step {
     before: Vec<(i64, Option<Label>)>,
     snap: Option<(Vec<PrevGroup>, HashMap<i64, String>)>,
+    /// 1.2.9: Umbenennen ist ein eigener Schritt
+    ren: Option<Ren>,
+}
+
+/// Umbenennen old → new, zum Zurücknehmen
+struct Ren {
+    old: String,
+    new: String,
+    /// new gab es schon: beide wurden zusammengeführt (zum Trennen nötig)
+    merge: Option<Merge>,
+    /// in älteren Schritten mitgeänderte Namen: (Abstand zum Umbenennen-Schritt, Eintrag, None = Person / Some(k) =
+    /// k-ter Name in „nicht“) bzw. (Abstand, Gruppe der Einteilung)
+    labels: Vec<(usize, usize, Option<usize>)>,
+    groups: Vec<(usize, usize)>,
+}
+
+struct Merge {
+    /// Gesichter mit old (Name oder „nicht old“) und ihre Zuordnung davor
+    faces: Vec<(i64, Option<Label>)>,
+    /// gemerkte Merkmale von old
+    lib: Vec<i64>,
+    old_done: bool,
+    old_hidden: bool,
+    old_cover: Option<i64>,
+    old_birth: Option<String>,
+    new_done: bool,
+    new_birth: Option<String>,
+}
+
+/// Person in der Datenbank umbenennen; gibt es new schon, beide zusammenführen (mit allem, was zum Trennen nötig ist)
+fn rename_db(tx: &Connection, old: &str, new: &str) -> Result<Option<Option<Merge>>> {
+    let Some(oid): Option<i64> = tx.query_row("SELECT id FROM person WHERE name=?", [old], |r| r.get(0)).optional()? else {
+        return Ok(None);
+    };
+    let nid: Option<i64> = tx.query_row("SELECT id FROM person WHERE name=?", [new], |r| r.get(0)).optional()?;
+    let merge = match nid {
+        None => {
+            tx.execute("UPDATE person SET name=?, updated=? WHERE id=?", params![new, db::now_ms(), oid])?;
+            None
+        }
+        Some(nid) => {
+            let ids: Vec<i64> = tx
+                .prepare("SELECT face_id FROM face_label WHERE person_id=?1 UNION SELECT face_id FROM face_reject WHERE person_id=?1")?
+                .query_map([oid], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut faces = Vec::with_capacity(ids.len());
+            for id in ids {
+                faces.push((id, label_of(tx, id)?));
+            }
+            let lib: Vec<i64> = tx.prepare("SELECT id FROM person_lib WHERE person_id=?")?.query_map([oid], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let (old_done, old_hidden, old_cover, old_birth): (bool, bool, Option<i64>, Option<String>) =
+                tx.query_row("SELECT done, hidden, cover, birth FROM person WHERE id=?", [oid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            let (new_done, new_birth): (bool, Option<String>) = tx.query_row("SELECT done, birth FROM person WHERE id=?", [nid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            tx.execute("UPDATE face_label SET person_id=? WHERE person_id=?", (nid, oid))?;
+            tx.execute("INSERT OR IGNORE INTO face_reject(face_id, person_id) SELECT face_id, ? FROM face_reject WHERE person_id=?", (nid, oid))?;
+            tx.execute("UPDATE person_lib SET person_id=? WHERE person_id=?", (nid, oid))?;
+            tx.execute("UPDATE person SET done=MAX(done, (SELECT done FROM person WHERE id=?)) WHERE id=?", (oid, nid))?;
+            tx.execute("UPDATE person SET birth=COALESCE(birth, (SELECT birth FROM person WHERE id=?)) WHERE id=?", (oid, nid))?;
+            tx.execute("DELETE FROM person WHERE id=?", [oid])?;
+            Some(Merge { faces, lib, old_done, old_hidden, old_cover, old_birth, new_done, new_birth })
+        }
+    };
+    crate::changes::person_rename(tx, old, new)?;
+    Ok(Some(merge))
+}
+
+/// Zusammenführen zurücknehmen: old wieder anlegen, seine Gesichter, Merkmale und Angaben zurück, new wie davor
+fn unmerge_db(tx: &Connection, old: &str, new: &str, m: &Merge) -> Result<()> {
+    let oid = person_id(tx, old)?;
+    tx.execute(
+        "UPDATE person SET done=?, hidden=?, cover=?, birth=?, updated=? WHERE id=?",
+        params![m.old_done, m.old_hidden, m.old_cover, m.old_birth, db::now_ms(), oid],
+    )?;
+    for id in &m.lib {
+        tx.execute("UPDATE person_lib SET person_id=? WHERE id=?", (oid, id))?;
+    }
+    for (id, l) in &m.faces {
+        write_label(tx, *id, l.as_ref())?;
+    }
+    tx.execute("UPDATE person SET done=?, birth=?, updated=? WHERE name=?", params![m.new_done, m.new_birth, db::now_ms(), new])?;
+    for n in [old, new] {
+        crate::changes::person(tx, n)?;
+        crate::changes::person_birth(tx, n)?;
+    }
+    Ok(())
 }
 const SNAPS: usize = 20;
 
@@ -582,23 +667,31 @@ impl People {
         cleanup(&tx)?;
         tx.commit()?;
         if record {
-            let snap = self.cl.as_ref().map(|cl| (cl.prev(), ids_of(cl)));
-            self.history.push(Step { before, snap });
-            if self.history.len() > HISTORY {
-                self.history.remove(0);
-            }
-            // aeltere Schritte ohne Einteilung (Speicher)
-            let n = self.history.len();
-            if n > SNAPS {
-                self.history[n - SNAPS - 1].snap = None;
-            }
+            self.push(Step { before, snap: None, ren: None });
         }
         Ok(())
     }
 
+    /// Schritt für Rückgängig merken, mit der Einteilung von davor
+    fn push(&mut self, mut step: Step) {
+        step.snap = self.cl.as_ref().map(|cl| (cl.prev(), ids_of(cl)));
+        self.history.push(step);
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+        // aeltere Schritte ohne Einteilung (Speicher)
+        let n = self.history.len();
+        if n > SNAPS {
+            self.history[n - SNAPS - 1].snap = None;
+        }
+    }
+
     /// letzten Schritt zuruecknehmen – mit der Einteilung von davor (Gruppe kommt so und mit ihrer Kennung zurueck)
     pub fn undo(&mut self, db: &Db) -> Result<usize> {
-        let Some(last) = self.history.pop() else { return Ok(0) };
+        let Some(mut last) = self.history.pop() else { return Ok(0) };
+        if let Some(ren) = last.ren.take() {
+            return self.undo_rename(db, ren, last.snap);
+        }
         self.write(db, &last.before, false)?;
         if self.deferred {
             // 1.2.8: sofort die Einteilung von davor zeigen (sonst nur die Labels zurück – eine zurückgenommene
@@ -646,47 +739,102 @@ impl People {
         }
         let mut c = db.conn()?;
         let tx = c.transaction()?;
-        let Some(oid): Option<i64> = tx.query_row("SELECT id FROM person WHERE name=?", [old], |r| r.get(0)).optional()? else {
+        let Some(merge) = rename_db(&tx, old, new)? else {
             return Ok(());
         };
-        let nid: Option<i64> = tx.query_row("SELECT id FROM person WHERE name=?", [new], |r| r.get(0)).optional()?;
-        match nid {
-            None => {
-                tx.execute("UPDATE person SET name=?, updated=? WHERE id=?", params![new, db::now_ms(), oid])?;
-            }
-            Some(nid) => {
-                tx.execute("UPDATE face_label SET person_id=? WHERE person_id=?", (nid, oid))?;
-                tx.execute("INSERT OR IGNORE INTO face_reject(face_id, person_id) SELECT face_id, ? FROM face_reject WHERE person_id=?", (nid, oid))?;
-                tx.execute("UPDATE person_lib SET person_id=? WHERE person_id=?", (nid, oid))?;
-                tx.execute("UPDATE person SET done=MAX(done, (SELECT done FROM person WHERE id=?)) WHERE id=?", (oid, nid))?;
-                tx.execute("UPDATE person SET birth=COALESCE(birth, (SELECT birth FROM person WHERE id=?)) WHERE id=?", (oid, nid))?;
-                tx.execute("DELETE FROM person WHERE id=?", [oid])?;
-            }
-        }
-        crate::changes::person_rename(&tx, old, new)?;
         tx.commit()?;
-        // automatisch zugeordnete Gesichter bleiben bei der Person
-        if let Some(cl) = self.cl.as_mut() {
-            for g in cl.groups.iter_mut() {
-                if g.name.as_deref() == Some(old) {
-                    g.name = Some(new.to_string());
-                }
-            }
-            // 1.2.8: neuer Name gab es schon → sofort zusammen zeigen
-            cl.tidy();
-        }
-        self.reindex();
-        // Rueckgaengig kennt danach den neuen Namen
-        for step in self.history.iter_mut() {
-            for (_, l) in step.before.iter_mut() {
+        // Rueckgaengig kennt danach den neuen Namen (gemerkt, wo – zum Zurücknehmen)
+        let n = self.history.len();
+        let (mut labels, mut groups) = (vec![], vec![]);
+        for (j, step) in self.history.iter_mut().enumerate() {
+            for (i, (_, l)) in step.before.iter_mut().enumerate() {
                 match l {
-                    Some(Label::Person(n)) if n == old => *n = new.to_string(),
-                    Some(Label::Not(v)) => v.iter_mut().filter(|n| n.as_str() == old).for_each(|n| *n = new.to_string()),
+                    Some(Label::Person(p)) if p == old => {
+                        *p = new.to_string();
+                        labels.push((n - j, i, None));
+                    }
+                    Some(Label::Not(v)) => {
+                        for (k, p) in v.iter_mut().enumerate().filter(|(_, p)| p.as_str() == old) {
+                            *p = new.to_string();
+                            labels.push((n - j, i, Some(k)));
+                        }
+                    }
                     _ => {}
                 }
             }
+            for (gi, g) in step.snap.iter_mut().flat_map(|(p, _)| p.iter_mut()).enumerate() {
+                if g.name.as_deref() == Some(old) {
+                    g.name = Some(new.to_string());
+                    groups.push((n - j, gi));
+                }
+            }
         }
+        // eigener Schritt für Rückgängig (mit der Einteilung von davor)
+        self.push(Step { before: vec![], snap: None, ren: Some(Ren { old: old.to_string(), new: new.to_string(), merge, labels, groups }) });
+        // automatisch zugeordnete Gesichter bleiben bei der Person; neuer Name gab es schon → sofort zusammen zeigen
+        if let Some(cl) = self.cl.as_mut() {
+            cl.rename(old, new);
+        }
+        self.reindex();
         self.changed(db)
+    }
+
+    /// 1.2.9: Umbenennen zurücknehmen – sofort sichtbar wie die anderen Schritte
+    fn undo_rename(&mut self, db: &Db, ren: Ren, snap: Option<(Vec<PrevGroup>, HashMap<i64, String>)>) -> Result<usize> {
+        let mut c = db.conn()?;
+        let tx = c.transaction()?;
+        match &ren.merge {
+            None => {
+                rename_db(&tx, &ren.new, &ren.old)?;
+            }
+            Some(m) => unmerge_db(&tx, &ren.old, &ren.new, m)?,
+        }
+        cleanup(&tx)?;
+        let faces: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM face_label l JOIN person p ON p.id=l.person_id WHERE p.name=? AND l.state='confirmed'",
+            [&ren.old],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        // ältere Schritte wieder mit dem alten Namen
+        let n = self.history.len();
+        for &(d, i, k) in &ren.labels {
+            let Some(step) = n.checked_sub(d).and_then(|j| self.history.get_mut(j)) else { continue };
+            match (step.before.get_mut(i).and_then(|(_, l)| l.as_mut()), k) {
+                (Some(Label::Person(p)), None) => *p = ren.old.clone(),
+                (Some(Label::Not(v)), Some(k)) => {
+                    if let Some(p) = v.get_mut(k) {
+                        *p = ren.old.clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+        for &(d, gi) in &ren.groups {
+            if let Some(g) = n.checked_sub(d).and_then(|j| self.history.get_mut(j)).and_then(|s| s.snap.as_mut()).and_then(|(p, _)| p.get_mut(gi)) {
+                g.name = Some(ren.old.clone());
+            }
+        }
+        if self.deferred {
+            let fis: Vec<(usize, Option<Label>)> =
+                ren.merge.iter().flat_map(|m| m.faces.iter()).filter_map(|(id, l)| self.idx.get(id).map(|&fi| (fi, l.clone()))).collect();
+            if let Some(cl) = self.cl.as_mut() {
+                match (&ren.merge, &snap) {
+                    (None, _) => cl.rename(&ren.new, &ren.old),
+                    // zusammengeführt: die Einteilung von davor (beide Personen getrennt)
+                    (Some(_), Some((prev, ids))) => cl.restore(prev, ids, &fis),
+                    (Some(_), None) => cl.apply(&fis),
+                }
+            }
+            self.reindex();
+            if ren.merge.is_some() && snap.is_some() {
+                self.pending_snap = snap;
+            }
+            self.dirty = true;
+        } else {
+            self.compute_from(db, false, if ren.merge.is_some() { snap } else { None })?;
+        }
+        Ok((faces as usize).max(1))
     }
 
     /// Geburtstag setzen oder entfernen (freiwillig). Danach neu gruppieren: vor der Geburt nie diese Person.
@@ -1052,4 +1200,70 @@ mod tests {
         assert!(a.groups.iter().all(|g| g.name.is_none()));
         assert_eq!(a.groups.len(), n);
         assert_eq!(a.groups.iter().map(|g| g.faces.len()).sum::<usize>(), 12);
+    }
+
+    /// 1.2.9: Umbenennen ist ein eigener Rückgängig-Schritt – auch Zusammenführen wird wieder getrennt, sofort
+    /// sichtbar (deferred) und ebenso mit Neurechnen
+    #[test]
+    fn rename_is_own_undo_step() {
+        for deferred in [false, true] {
+            let dir = std::env::temp_dir().join(format!("uf-people-ren-{}-{deferred}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let db = Db::open(&dir.join("t.db")).unwrap();
+            let c = db.conn().unwrap();
+            let mut f = vec![];
+            c.execute("INSERT INTO root(id, path, area, added) VALUES(1, '/fotos', 'photos', 0)", []).unwrap();
+            for i in 0..4 {
+                c.execute("INSERT INTO asset(hash, size, kind, taken_at, day, created, updated) VALUES(?1, 1, 'photo', 1700000000000, 20231114, 0, 0)", [format!("h{i}")]).unwrap();
+                let a = c.last_insert_rowid();
+                c.execute("INSERT INTO file(asset_id, root_id, rel_path, dir, size, mtime) VALUES(?, 1, ?, '', 1, 0)", rusqlite::params![a, format!("{i}.jpg")]).unwrap();
+                c.execute("INSERT INTO face(asset_id, idx, emb, model_ver) VALUES(?, 0, x'00', 1)", [a]).unwrap();
+                f.push(c.last_insert_rowid());
+            }
+            drop(c);
+            let mut p = People { deferred, ..Default::default() };
+            let names = |p: &mut People| {
+                let mut v: Vec<(String, usize)> = p.view(&db).unwrap().groups.into_iter().filter_map(|g| g.name.map(|n| (n, g.faces.len()))).collect();
+                v.sort();
+                v
+            };
+            let person = |n: &str| db.conn().unwrap().query_row("SELECT COUNT(*) FROM person WHERE name=?", [n], |r| r.get::<_, i64>(0)).unwrap();
+            let pa = Some(Label::Person("A".into()));
+            let pb = Some(Label::Person("B".into()));
+            // wie in der App: die Ansicht ist schon offen (Einteilung da), bevor benannt wird
+            assert!(names(&mut p).is_empty());
+            p.set(&db, &[(f[0], pa.clone()), (f[1], pa.clone())], true).unwrap();
+            p.set(&db, &[(f[2], pb.clone()), (f[3], pb.clone())], true).unwrap();
+            assert_eq!(names(&mut p), vec![("A".into(), 2), ("B".into(), 2)]);
+            // einfach umbenennen und zurück
+            p.rename(&db, "A", "C").unwrap();
+            assert_eq!(names(&mut p), vec![("B".into(), 2), ("C".into(), 2)]);
+            assert_eq!(p.undo(&db).unwrap(), 2);
+            assert_eq!(names(&mut p), vec![("A".into(), 2), ("B".into(), 2)], "deferred={deferred}");
+            assert_eq!((person("A"), person("C")), (1, 0));
+            // zusammenführen (B gibt es schon) und wieder trennen
+            p.rename(&db, "A", "B").unwrap();
+            assert_eq!(names(&mut p), vec![("B".into(), 4)]);
+            assert_eq!(person("A"), 0);
+            assert_eq!(p.undo(&db).unwrap(), 2);
+            assert_eq!(names(&mut p), vec![("A".into(), 2), ("B".into(), 2)], "deferred={deferred}");
+            assert_eq!(person("A"), 1);
+            // die älteren Schritte gelten wieder für A: erst B, dann A zurück
+            p.undo(&db).unwrap();
+            assert_eq!(names(&mut p), vec![("A".into(), 2)]);
+            p.undo(&db).unwrap();
+            assert!(names(&mut p).is_empty());
+            assert_eq!(p.undo(&db).unwrap(), 0);
+            // Umbenennen nach dem Zusammenführen: Rückgängig nimmt nur das Umbenennen zurück
+            p.set(&db, &[(f[0], pa.clone())], true).unwrap();
+            p.set(&db, &[(f[2], pb.clone())], true).unwrap();
+            p.rename(&db, "A", "B").unwrap();
+            p.rename(&db, "B", "D").unwrap();
+            assert_eq!(names(&mut p), vec![("D".into(), 2)]);
+            p.undo(&db).unwrap();
+            assert_eq!(names(&mut p), vec![("B".into(), 2)]);
+            p.undo(&db).unwrap();
+            assert_eq!(names(&mut p), vec![("A".into(), 1), ("B".into(), 1)]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }}
