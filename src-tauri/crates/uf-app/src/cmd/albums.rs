@@ -97,7 +97,7 @@ pub async fn album_photos(state: State<'_, AppState>, id: String) -> R<AlbumPhot
 #[uf_cmd::command]
 pub async fn device_show(app: AppHandle, state: State<'_, AppState>, device: String, on: bool) -> R<()> {
     uf_core::share::set_show(&state.db.conn().map_err(err)?, &device, on).map_err(err)?;
-    state.people.lock().dirty = true;
+    state.people.mark();
     let _ = app.emit("library-changed", ());
     start_index(&app); // Gesichter/Inhalt fuer die jetzt sichtbaren Fotos
     Ok(())
@@ -107,7 +107,7 @@ pub async fn device_show(app: AppHandle, state: State<'_, AppState>, device: Str
 #[uf_cmd::command]
 pub async fn device_adopt(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>, on: bool) -> R<()> {
     uf_core::share::adopt(&state.db.conn().map_err(err)?, &ids, on).map_err(err)?;
-    state.people.lock().dirty = true;
+    state.people.mark();
     let _ = app.emit("library-changed", ());
     start_index(&app);
     Ok(())
