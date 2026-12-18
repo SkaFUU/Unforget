@@ -10,11 +10,13 @@ const Onboard = (() => {
 
   const remaining = o => (o.items - o.thumbs) + (o.faces_on ? o.photos - o.faces_done : 0) + (o.clip_on ? o.photos - o.clip_done : 0);
 
+  let inFlight = false;
   async function refresh(force = false) {
-    if (!force && Date.now() - last < 2000) return;
-    last = Date.now();
+    // 1.2.10: nie mehrere zugleich (am Server dauerte die Zählung Sekunden, alle 2 s kam eine neue dazu)
+    if (inFlight || (!force && Date.now() - last < 2000)) return;
+    inFlight = true;
     const my = ++seq;
-    const o = await Api.invoke('index_overview').catch(() => null);
+    const o = await Api.invoke('index_overview').catch(() => null).finally(() => { inFlight = false; last = Date.now(); });
     if (!o || my !== seq) return;
     ov = o;
     const rem = remaining(o);
