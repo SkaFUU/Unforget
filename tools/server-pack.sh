@@ -19,7 +19,8 @@ N="unforget-server-$V"
 W=$(mktemp -d)
 P="$W/$N"
 export ORT_DYLIB_PATH="$(pwd)/src-tauri/onnxruntime/libonnxruntime.so"
-(cd src-tauri && CARGO_TARGET_DIR="$T" cargo build --release -p uf-server)
+# 1.2.8: nur für Abnahme-Testpakete z. B. UF_FEATURES=uf-core/test-delay (Release: leer)
+(cd src-tauri && CARGO_TARGET_DIR="$T" cargo build --release -p uf-server ${UF_FEATURES:+--features "$UF_FEATURES"})
 mkdir -p "$P/server" "$P/models" "$P/pdfium"
 cp "$T/release/unforget-server" "$T/release/unforget-nas" "$P/"
 cp src-tauri/pdfium/libpdfium.so "$P/pdfium/"
