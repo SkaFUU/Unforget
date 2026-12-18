@@ -74,6 +74,10 @@ pub struct Request {
 
     // If Some, a message must be sent after responding
     notify_when_responded: Option<Sender<()>>,
+
+    // Unforget 1.2.11: Socket dieser Verbindung (nur zum Nachsehen, ob der Client noch da ist – gehört dem Schreib-Teil,
+    // der lebt, solange diese Anfrage lebt)
+    sock_fd: Option<i32>,
 }
 
 struct NotifyOnDrop<R> {
@@ -238,10 +242,43 @@ where
         body_length: content_length,
         must_send_continue: expects_continue,
         notify_when_responded: None,
+        sock_fd: None,
     })
 }
 
 impl Request {
+    pub(crate) fn with_sock_fd(mut self, fd: Option<i32>) -> Self {
+        self.sock_fd = fd;
+        self
+    }
+
+    /// Unforget 1.2.11: Hat der Client die Verbindung schon geschlossen (abgebrochene Anfrage, z. B. weggescrollte
+    /// Kachel)? Dann lohnt keine Arbeit mehr. Nur Linux; sonst immer false.
+    /// Nicht per POLLRDHUP: bei „Connection: close“ / HTTP/1.0 schließt tiny_http die Leseseite selbst
+    /// (RefinedTcpStream::drop, shutdown(Read)), solange die Antwort noch aussteht – das sähe aus wie ein
+    /// gegangener Client. Maßgeblich ist darum der TCP-Zustand: FIN vom Client → CLOSE_WAIT (bzw. CLOSE/LAST_ACK).
+    #[allow(unsafe_code)]
+    pub fn client_gone(&self) -> bool {
+        // ohne Schreib-Teil (schon beantwortet / into_writer) gehört der fd evtl. nicht mehr dieser Verbindung
+        #[cfg(target_os = "linux")]
+        if let (Some(fd), Some(_)) = (self.sock_fd, self.response_writer.as_ref()) {
+            let mut p = libc::pollfd { fd, events: 0, revents: 0 };
+            let n = unsafe { libc::poll(&mut p, 1, 0) };
+            if n == 1 && p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                return true;
+            }
+            // tcp_info beginnt mit tcpi_state (u8); der Kern kopiert nur so viel, wie Platz ist
+            let mut info = [0u8; 8];
+            let mut len = info.len() as libc::socklen_t;
+            let r = unsafe {
+                libc::getsockopt(fd, libc::IPPROTO_TCP, libc::TCP_INFO, info.as_mut_ptr().cast(), &mut len)
+            };
+            // 7 = TCP_CLOSE, 8 = TCP_CLOSE_WAIT, 9 = TCP_LAST_ACK; kein TCP (Unix-Socket) → nicht entscheidbar
+            return r == 0 && len >= 1 && matches!(info[0], 7..=9);
+        }
+        false
+    }
+
     /// Returns true if the request was made through HTTPS.
     #[inline]
     pub fn secure(&self) -> bool {
