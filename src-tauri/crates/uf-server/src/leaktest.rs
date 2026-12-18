@@ -174,7 +174,7 @@ fn no_leaks_between_accounts() {
         }
         {
             let st = srv.app.state::<AppState>();
-            *st.progress.lock() = uf_core::index::Progress { running: true, phase: "meta".into(), root: p("Anna"), done: 1, total: 9, error: Some(format!("{}: kaputt", p("Anna"))), ..Default::default() };
+            *st.progress.lock() = uf_core::index::Progress { running: true, phase: "meta".into(), root: p("Anna"), done: 1, total: 9, error: Some(format!("{}: kaputt", p("Anna"))), err_file: Some("anna-geheim-0.jpg".into()), ..Default::default() };
         }
         let is = probe("index_status", serde_json::json!({})).expect("index_status");
         assert_eq!(is["total"], 9, "{who}: Zahlen bleiben");
@@ -182,6 +182,9 @@ fn no_leaks_between_accounts() {
         let ev = guard::event_for(scope.as_ref().unwrap(), "index-progress", &serde_json::to_value(srv.app.state::<AppState>().progress.lock().clone()).unwrap());
         assert_eq!(ev["root"].as_str().unwrap().is_empty(), who != "anna", "{who}: Ereignis index-progress {ev}");
         assert_eq!(ev["error"].is_null(), who != "anna");
+        // 1.2.10: Dateiname des Fehlers am Server für niemanden (auch nicht den Verwalter: fremde private Freigabe)
+        assert!(ev["err_file"].is_null(), "{who}: err_file {ev}");
+        assert!(is["err_file"].is_null(), "{who}: index_status err_file {is}");
         *srv.app.state::<AppState>().progress.lock() = uf_core::index::Progress::default();
         // Übertragungs-Ereignis: Mitglieder ohne Datei-/Ordnernamen
         let x = serde_json::json!({ "running": true, "dir": "up", "files": 3, "done": 1, "current": p("Anna") + "/anna-geheim-0.jpg", "failed": ["anna-geheim-1.jpg"], "target": p("Anna") });
