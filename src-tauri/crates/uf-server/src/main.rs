@@ -498,8 +498,18 @@ fn handle(srv: &Srv, mut req: Request) {
     }
     // 1.2.7 Protokoll der Freigaben (Mitglieder: nur Freigaben mit Recht, ohne IP und Rechner)
     if path == "/api/audit" {
+        let t0 = std::time::Instant::now();
         let r = match json_body(&mut req, 16 * 1024) {
-            Some(a) => protokoll::op(srv, &me, scope, &a),
+            Some(a) => {
+                let op = arg_str(&a, "op");
+                let r = protokoll::op(srv, &me, scope, &a);
+                // 1.2.10: auch das Protokoll ins „langsam“-Log (wartet es auf Last oder Datenbank?)
+                let ms = t0.elapsed().as_millis();
+                if ms >= 2000 {
+                    uf_core::uflog!("server", "langsam: audit/{op} {ms} ms");
+                }
+                r
+            }
             None => Err("application/json".to_string()),
         };
         let _ = req.respond(match r {
@@ -1335,6 +1345,50 @@ fn events(srv: &Srv, req: Request, scope: Option<Arc<uf_core::nas::Scope>>) {
         };
         if w.write_all(chunk.as_bytes()).and_then(|_| w.flush()).is_err() {
             return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    /// 1.2.10 F1: Browser öffnen viele Verbindungen auf einmal (Preconnect, Keep-Alive). Jede muss bedient werden,
+    /// auch wenn andere offen und still bleiben – sonst hängt die Seite, bis eine andere Verbindung zugeht
+    #[test]
+    fn burst_of_connections_all_served() {
+        let http = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let port = http.server_addr().to_ip().unwrap().port();
+        let h = http.clone();
+        std::thread::spawn(move || {
+            for rq in h.incoming_requests() {
+                rq.respond(tiny_http::Response::from_string("ok")).ok();
+            }
+        });
+        // CPU-Last wie im Abnahme-Test: alle Kerne doppelt belegt, damit geweckte Pool-Threads spät drankommen
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get()) * 2;
+        let load: Vec<_> = (0..n).map(|_| { let s = stop.clone(); std::thread::spawn(move || while !s.load(std::sync::atomic::Ordering::Relaxed) { std::hint::spin_loop() }) }).collect();
+        let _end = Stop(stop, load);
+        struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>, Vec<std::thread::JoinHandle<()>>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                for h in self.1.drain(..) { h.join().ok(); }
+            }
+        }
+        for round in 0..5 {
+            let mut socks: Vec<TcpStream> = (0..24).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+            std::thread::sleep(Duration::from_millis(200));
+            for (i, s) in socks.iter_mut().enumerate().rev() {
+                s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                let mut buf = [0u8; 64];
+                let n = s.read(&mut buf).unwrap_or_else(|e| panic!("Runde {round}, Verbindung {i}: keine Antwort ({e})"));
+                assert!(buf[..n].starts_with(b"HTTP/1.1 200"), "Runde {round}, Verbindung {i}");
+            }
         }
     }
 }
