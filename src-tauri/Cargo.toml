@@ -1,10 +1,15 @@
 [workspace]
 members = [".", "crates/uf-core", "crates/uf-cmd", "crates/uf-app", "crates/uf-server"]
 resolver = "2"
+exclude = ["vendor"]
+
+# tiny_http mit Korrektur im Thread-Pool (1.2.10: Verbindungen unter Last nie gelesen)
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
 
 [package]
 name = "unforget"
-version = "1.2.9"
+version = "1.2.10"
 description = "Unforget – local photo browser, no cloud"
 authors = ["Michael Thallmayer (MT-Automation)"]
 license = "AGPL-3.0-only"
