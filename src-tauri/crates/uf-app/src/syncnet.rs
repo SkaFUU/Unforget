@@ -253,7 +253,7 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
             uf_core::share::claim(&c, &peer, &list)?;
             w::set_seqs(&c, &dev, Some(ch.upto), None)?;
             if m.taken > 0 {
-                state.people.lock().dirty = true;
+                state.people.mark();
                 let _ = app.emit("library-changed", ());
                 // am Handy gewählt: Ansicht „Handys“ gleich nachführen
                 if folders {
@@ -760,7 +760,7 @@ fn run(app: &AppHandle) -> anyhow::Result<Report> {
         }
     }
     if rep.got > 0 {
-        state.people.lock().dirty = true;
+        state.people.mark();
         let _ = app.emit("library-changed", ());
     }
     // Ab hier werden Dateien übertragen: EIN Stand für Ordner und Fotos zusammen (transfer.rs) – am Handy und am PC
@@ -1101,7 +1101,7 @@ pub async fn sync_owner(app: AppHandle, state: State<'_, AppState>, device: Stri
     w::set_owner(&c, &device, &owner).map_err(err)?;
     // schon gesicherte Fotos: sichtbar (meins) oder nur im Geraete-Album (jemand anderes)
     uf_core::share::refresh_area(&c).map_err(err)?;
-    state.people.lock().dirty = true;
+    state.people.mark();
     let _ = app.emit("sync-changed", ());
     let _ = app.emit("library-changed", ());
     Ok(())
@@ -1240,7 +1240,7 @@ pub async fn sync_unpair(app: AppHandle, state: State<'_, AppState>, device: Str
         if let Ok(g) = state.db.conn().map_err(anyhow::Error::from).and_then(|c| uf_core::cachegc::run(&c, &state.cache)) {
             uf_core::uflog!("einlesen", "Verwaiste Bilder entfernt: {} ({} MB), Eintraege {}", g.files, g.bytes / 1_048_576, g.assets);
         }
-        state.people.lock().dirty = true;
+        state.people.mark();
         start_index(&app);
     }
     let _ = app.emit("sync-changed", ());
