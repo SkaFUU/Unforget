@@ -125,11 +125,11 @@ pub async fn settings_set(app: AppHandle, state: State<'_, AppState>, key: Strin
     crate::bg::setting_changed(&app, &key);
     if key == "utcPrefixes" || key == "videoDateFromName" {
         index::recompute_dates(&state.db).map_err(err)?;
-        state.people.lock().dirty = true;
+        state.people.mark();
         let _ = app.emit("library-changed", ());
     }
     if key.starts_with("face") {
-        state.people.lock().dirty = true;
+        state.people.mark();
     }
     // Inhaltssuche eingeschaltet: fehlende Bildmerkmale gleich einlesen
     if key == "clip" && value.as_bool() == Some(true) {
