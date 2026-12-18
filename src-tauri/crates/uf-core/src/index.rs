@@ -36,6 +36,8 @@ pub struct Progress {
     /// unveraenderte Dateien, deren Metadaten einmalig neu ausgewertet wurden
     pub refreshed: u64,
     pub errors: u64,
+    /// 1.2.10: Dateiname (ohne Ordner) des letzten Fehlers – „1 Fehler (IMG_0001.jpg)“
+    pub err_file: Option<String>,
     pub secs: f64,
     pub error: Option<String>,
     /// Gesichter/Inhaltssuche warten: "charger", "time:22:00", "paused" (neue Fotos kommen trotzdem)
@@ -53,8 +55,21 @@ impl Progress {
             // Fehler ohne Ordner (z. B. Datenbank) nennt evtl. Pfade des Servers
             self.error = None;
         }
+        // die Datei kann aus einem anderen Ordner sein als root, auch aus einer privaten Freigabe, die nicht einmal
+        // der Verwalter sieht – am Server daher nie (der Name gilt nur am PC)
+        self.err_file = None;
         self
     }
+}
+
+/// Dateiname (ohne Ordner) zu einem Foto/Dokument, für „n Fehler (Name)“
+fn err_name(c: &Connection, asset: i64) -> Option<String> {
+    let rel: String = c.query_row("SELECT rel_path FROM file WHERE asset_id=? LIMIT 1", [asset], |r| r.get(0)).ok()?;
+    Some(base_name(&rel))
+}
+
+fn base_name(rel: &str) -> String {
+    rel.rsplit(['/', '\\']).next().unwrap_or(rel).to_string()
 }
 
 #[derive(Default)]
@@ -296,6 +311,7 @@ struct Stats {
     changed: AtomicU64,
     refreshed: AtomicU64,
     errors: AtomicU64,
+    err_file: parking_lot::Mutex<Option<String>>,
 }
 
 fn write_batch(c: &mut Connection, root: &Root, batch: Vec<(Entry, Result<(String, Meta)>)>, old: &HashMap<String, Existing>, cfg: &DateCfg, st: &Stats) -> Result<()> {
@@ -307,6 +323,7 @@ fn write_batch(c: &mut Connection, root: &Root, batch: Vec<(Entry, Result<(Strin
             Ok(x) => x,
             Err(_) => {
                 st.errors.fetch_add(1, Ordering::Relaxed);
+                *st.err_file.lock() = Some(base_name(&e.rel));
                 continue;
             }
         };
@@ -489,7 +506,7 @@ fn index_root(db: &Db, root: &Root, sub: Option<&str>, skip: &[PathBuf], docs_in
     p.done = 0;
     p.refresh = todo.iter().filter(|e| old.get(&e.rel).map(|o| o.size == e.size && o.mtime == e.mtime).unwrap_or(false)).count() as u64;
     report(p, false);
-    let st = Stats { added: AtomicU64::new(0), changed: AtomicU64::new(0), refreshed: AtomicU64::new(0), errors: AtomicU64::new(0) };
+    let st = Stats { added: AtomicU64::new(0), changed: AtomicU64::new(0), refreshed: AtomicU64::new(0), errors: AtomicU64::new(0), err_file: Default::default() };
     let pl = pool(opts.threads);
     let mut last_lib = Instant::now();
     for chunk in todo.chunks(128) {
@@ -523,6 +540,9 @@ fn index_root(db: &Db, root: &Root, sub: Option<&str>, skip: &[PathBuf], docs_in
         p.changed += st.changed.swap(0, Ordering::Relaxed);
         p.refreshed += st.refreshed.swap(0, Ordering::Relaxed);
         p.errors += st.errors.swap(0, Ordering::Relaxed);
+        if let Some(f) = st.err_file.lock().take() {
+            p.err_file = Some(f);
+        }
         p.secs = t0.elapsed().as_secs_f64();
         // Zeitleiste waehrend des ersten Einlesens nachfuehren, aber nicht staendig
         let lib = last_lib.elapsed().as_secs() >= 3;
@@ -791,6 +811,7 @@ fn make_media(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress
                     tx.execute("UPDATE asset SET thumb=? WHERE id=?", (if ok { 1 } else { -1 }, r.id))?;
                     if !ok {
                         p.errors += 1;
+                        p.err_file = err_name(&tx, r.id);
                     }
                 }
                 match &r.faces {
@@ -801,6 +822,7 @@ fn make_media(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress
                     Some(Err(e)) => {
                         tx.execute("INSERT OR REPLACE INTO job(asset_id, step, ver, state, err) VALUES(?, 'faces', ?, -1, ?)", (r.id, faces::MODEL_VER, e))?;
                         p.errors += 1;
+                        p.err_file = err_name(&tx, r.id);
                     }
                     None => {}
                 }
@@ -868,6 +890,7 @@ fn make_clip(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, p: &mut Progress,
             let blob = if pr.is_some() { embs.next().map(|e| crate::clip::to_blob(&e)) } else { None };
             if blob.is_none() {
                 p.errors += 1;
+                p.err_file = err_name(&tx, *id);
             }
             tx.execute("INSERT OR REPLACE INTO clip(asset_id, model, emb) VALUES(?1, ?2, ?3)", params![id, spec.id, blob])?;
         }
@@ -927,6 +950,7 @@ fn make_tiles(db: &Db, cache: &Cache, opts: &Opts, cfg: &DateCfg, ctrl: &Ctrl, p
             Err(e) => {
                 c.execute("INSERT OR REPLACE INTO job(asset_id, step, ver, state, err) VALUES(?, 'tiles', ?, -1, ?)", (id, crate::rules::TILE_VER, e.to_string()))?;
                 p.errors += 1;
+                p.err_file = err_name(&c, id);
             }
         }
         p.done += 1;
@@ -1030,6 +1054,7 @@ fn make_docs(db: &Db, cache: &Cache, opts: &Opts, cfg: &DateCfg, ctrl: &Ctrl, p:
                     }
                     tx.execute("INSERT OR REPLACE INTO job(asset_id, step, ver, state, err) VALUES(?, 'text', ?, -1, ?)", (j.id, crate::docs::TEXT_VER, e.to_string()))?;
                     p.errors += 1;
+                    p.err_file = err_name(&tx, j.id);
                 }
             }
         }
@@ -1148,6 +1173,7 @@ fn make_ocr(db: &Db, opts: &Opts, cfg: &DateCfg, ctrl: &Ctrl, p: &mut Progress, 
             Err(e) => {
                 c.execute("INSERT OR REPLACE INTO job(asset_id, step, ver, state, err) VALUES(?, 'ocr', ?, -1, ?)", (id, crate::ocr::OCR_VER, e.to_string()))?;
                 p.errors += 1;
+                p.err_file = err_name(&c, id);
             }
         }
         p.done += 1;
@@ -1352,7 +1378,7 @@ fn quick_(db: &Db, add: &[PathBuf], del: &[PathBuf]) -> Result<Quick> {
     let cfg = DateCfg::from_settings(&db::settings_all(&c)?);
     let excl = crate::unpair::excluded(&c)?;
     let shows: Vec<String> = crate::nas::shares(&c)?.into_iter().filter(|s| s.show).map(|s| s.path).collect();
-    let st = Stats { added: AtomicU64::new(0), changed: AtomicU64::new(0), refreshed: AtomicU64::new(0), errors: AtomicU64::new(0) };
+    let st = Stats { added: AtomicU64::new(0), changed: AtomicU64::new(0), refreshed: AtomicU64::new(0), errors: AtomicU64::new(0), err_file: Default::default() };
     let mut gone: Vec<&PathBuf> = del.iter().collect();
     for p in add {
         let s = p.to_string_lossy().to_string();
