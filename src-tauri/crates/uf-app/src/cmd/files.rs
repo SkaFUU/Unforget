@@ -6,7 +6,7 @@ use crate::*;
 pub(crate) async fn trash_job<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&db::Db, &uf_core::thumbs::Cache) -> anyhow::Result<T> + Send + 'static) -> R<T> {
     let (db, cache) = { let s = app.state::<AppState>(); (s.db.clone(), s.cache.clone()) };
     let r = crate::async_runtime::spawn_blocking(move || f(&db, &cache)).await.map_err(err)?.map_err(err)?;
-    app.state::<AppState>().people.lock().dirty = true;
+    app.state::<AppState>().people.mark();
     let _ = app.emit("library-changed", ());
     Ok(r)
 }
