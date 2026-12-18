@@ -96,7 +96,7 @@ const Api = (() => {
     //   vorher Sitzung/Version prüfen: 401 → Anmeldung),
     // – Wachhund: der Server schickt alle 20 s „_ping“; 45 s Stille (Ruhezustand, tote Verbindung) → neu öffnen,
     // – nach jedem Wiederöffnen Abgleich: verpasste Ereignisse einmal ohne Inhalt auslösen.
-    const RESYNC = ['library-changed', 'libraries-changed', 'sync-changed', 'phone-list', 'files-changed'];
+    const RESYNC = ['library-changed', 'libraries-changed', 'sync-changed', 'phone-list', 'files-changed', 'people-busy'];
     let es = null, started = false, ever = false, last = 0, wd = null, retry = 0, retryT = null, hideT = null;
     const fire = (ev, p) => { for (const fn of subs.get(ev) || []) { try { fn(p); } catch (err) { console.error(err); } } };
     const close = () => {
