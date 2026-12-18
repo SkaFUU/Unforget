@@ -94,6 +94,7 @@ const MEMBER: &[(&str, A)] = &[
     ("album_add", A::See("ids")),
     // Personen (Namen gelten fuer den Haushalt, gezeigt nur mit eigenen Fotos)
     ("people_view", A::No),
+    ("people_busy", A::No),
     ("people_names", A::No),
     ("group_photos", A::No),
     ("face_name", A::Face("id")),
