@@ -816,7 +816,7 @@ fn migrate_changes(srv: &Srv, scope: Option<Arc<uf_core::nas::Scope>>, a: &Value
         list = uf_core::nas::changes_in(&c, s, "", list).map_err(e)?;
     }
     let m = uf_core::sync::merge(&mut state.db.conn().map_err(|x| x.to_string())?, &list).map_err(e)?;
-    state.people.lock().dirty = true;
+    state.people.mark();
     let _ = srv.app.emit("library-changed", ());
     // accepted = uebernommen (neu angewendet oder schon gleich), pending = wartet auf das Einlesen
     Ok(serde_json::json!({ "sent": n, "accepted": list.len(), "taken": m.taken, "kept": m.kept, "pending": m.pending }))
