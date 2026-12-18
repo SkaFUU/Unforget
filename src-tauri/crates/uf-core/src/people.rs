@@ -327,6 +327,61 @@ pub struct People {
     pub ms: f64,
     /// Gesichter oder Einstellungen haben sich geaendert (Indexlauf): beim naechsten Zugriff neu rechnen
     pub dirty: bool,
+    /// 1.2.8: neu gerechnet wird außerhalb der Sperre (uf-app PeopleCell: job → run → install). Zugriffe und
+    /// Änderungen rechnen dann nicht selbst, sie zeigen die bisherige Einteilung und setzen nur dirty.
+    pub deferred: bool,
+    /// nächster Lauf: ohne die bisherige Einteilung („Erneut prüfen“)
+    pub want_fresh: bool,
+    /// nächster Lauf: von dieser Einteilung aus (Rückgängig)
+    pending_snap: Option<(Vec<PrevGroup>, HashMap<i64, String>)>,
+}
+
+/// Eingaben eines Laufs, unter der Sperre kurz abgegriffen
+pub struct Job {
+    fresh: bool,
+    sig: String,
+    prev: Option<Vec<PrevGroup>>,
+    snap: bool,
+    old_ids: HashMap<i64, String>,
+}
+
+/// Ergebnis eines Laufs, unter der Sperre nur noch eingesetzt
+pub struct Done {
+    cl: Clustering,
+    sig: String,
+    idx: HashMap<i64, usize>,
+    at: HashMap<i64, (usize, bool)>,
+    ms: f64,
+}
+
+/// Gruppieren ohne People (lange Rechnung, ohne Sperre)
+pub fn run(db: &Db, job: Job) -> Result<Done> {
+    let t0 = Instant::now();
+    // Test-Schalter (Abnahme, nur mit Feature test-delay gebaut): jeden Lauf künstlich verlängern, um den Last-Fall
+    // großer Bibliotheken nachzustellen
+    #[cfg(feature = "test-delay")]
+    if let Some(ms) = std::env::var("UF_TEST_PEOPLE_DELAY_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        std::thread::sleep(std::time::Duration::from_millis(ms.min(600_000)));
+    }
+    let c = db.conn()?;
+    let cfg = Cfg::from_settings(&db::settings_all(&c)?);
+    let faces = load_faces(&c)?;
+    let labels = load_labels(&c)?;
+    let lib = if cfg.use_lib { Some(load_lib(&c)?) } else { None };
+    let sig = format!("{}|{}|{}", cfg.threshold, cfg.months, lib.as_ref().map(|l| l.len() as i64).unwrap_or(-1));
+    let prev = if job.snap || (!job.fresh && sig == job.sig) { job.prev } else { None };
+    let births = load_births(&c)?;
+    drop(c);
+    let mut cl = cluster::cluster(faces, labels, &app_params(&cfg, lib.as_deref(), prev.as_deref(), &births));
+    stable_ids(&mut cl, &job.old_ids);
+    let idx = cl.faces.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+    let mut at = HashMap::new();
+    for (gi, g) in cl.groups.iter().enumerate() {
+        for x in &g.faces {
+            at.insert(cl.faces[x.f].id, (gi, x.auto));
+        }
+    }
+    Ok(Done { cl, sig, idx, at, ms: t0.elapsed().as_secs_f64() * 1000.0 })
 }
 
 /// Ein Schritt fuer Rueckgaengig: alte Zuordnungen und (fuer die letzten Schritte) die Einteilung davor,
@@ -356,39 +411,79 @@ impl People {
 
     /// snap: Einteilung und Kennungen, von denen ausgegangen wird (Rueckgaengig), sonst die aktuelle
     fn compute_from(&mut self, db: &Db, fresh: bool, snap: Option<(Vec<PrevGroup>, HashMap<i64, String>)>) -> Result<()> {
-        let t0 = Instant::now();
-        let c = db.conn()?;
-        let cfg = Cfg::from_settings(&db::settings_all(&c)?);
-        let faces = load_faces(&c)?;
-        let labels = load_labels(&c)?;
-        let lib = if cfg.use_lib { Some(load_lib(&c)?) } else { None };
-        let sig = format!("{}|{}|{}", cfg.threshold, cfg.months, lib.as_ref().map(|l| l.len() as i64).unwrap_or(-1));
-        let (prev, old_ids) = match snap {
-            Some((p, ids)) => (Some(p), ids),
-            None => (
-                if !fresh && sig == self.sig { self.cl.as_ref().map(|cl| cl.prev()) } else { None },
-                self.cl.as_ref().map(ids_of).unwrap_or_default(),
-            ),
-        };
-        let births = load_births(&c)?;
-        let mut cl = cluster::cluster(faces, labels, &app_params(&cfg, lib.as_deref(), prev.as_deref(), &births));
-        stable_ids(&mut cl, &old_ids);
-        self.idx = cl.faces.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
-        self.at.clear();
-        for (gi, g) in cl.groups.iter().enumerate() {
-            for x in &g.faces {
-                self.at.insert(cl.faces[x.f].id, (gi, x.auto));
-            }
+        if snap.is_some() {
+            self.pending_snap = snap;
         }
-        self.cl = Some(cl);
-        self.dirty = false;
-        self.sig = sig;
-        self.ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.want_fresh |= fresh;
+        let job = self.job();
+        let done = run(db, job)?;
+        self.install(done);
         Ok(())
     }
 
+    /// Eingaben für den nächsten Lauf (kurz, unter der Sperre); setzt dirty zurück – ändert sich während des
+    /// Laufs etwas, steht dirty danach wieder und der nächste Lauf folgt
+    pub fn job(&mut self) -> Job {
+        let fresh = std::mem::take(&mut self.want_fresh);
+        self.dirty = false;
+        match self.pending_snap.take() {
+            Some((p, ids)) => Job { fresh, sig: self.sig.clone(), prev: Some(p), snap: true, old_ids: ids },
+            None => Job {
+                fresh,
+                sig: self.sig.clone(),
+                prev: if fresh { None } else { self.cl.as_ref().map(|cl| cl.prev()) },
+                snap: false,
+                old_ids: self.cl.as_ref().map(ids_of).unwrap_or_default(),
+            },
+        }
+    }
+
+    /// Ergebnis eines Laufs einsetzen (kurz, unter der Sperre)
+    pub fn install(&mut self, d: Done) {
+        self.idx = d.idx;
+        self.at = d.at;
+        self.cl = Some(d.cl);
+        self.sig = d.sig;
+        self.ms = d.ms;
+    }
+
+    /// 1.2.8 (deferred): Zuordnungen sofort in der bisherigen Einteilung zeigen; der Lauf im Hintergrund rechnet sie
+    /// danach sauber ein (er liest sie aus der Datenbank, nichts geht verloren)
+    fn patch(&mut self, changes: &[(i64, Option<Label>)]) {
+        if !self.deferred {
+            return;
+        }
+        let fis: Vec<(usize, Option<Label>)> = changes.iter().filter_map(|(id, l)| self.idx.get(id).map(|&fi| (fi, l.clone()))).collect();
+        if let Some(cl) = self.cl.as_mut() {
+            cl.apply(&fis);
+        }
+        self.reindex();
+    }
+
+    fn reindex(&mut self) {
+        self.at.clear();
+        if let Some(cl) = self.cl.as_ref() {
+            for (gi, g) in cl.groups.iter().enumerate() {
+                for x in &g.faces {
+                    self.at.insert(cl.faces[x.f].id, (gi, x.auto));
+                }
+            }
+        }
+    }
+
+    /// nach einer Änderung: sofort rechnen oder (deferred) nur vormerken
+    fn changed(&mut self, db: &Db) -> Result<()> {
+        if self.deferred {
+            self.dirty = true;
+            Ok(())
+        } else {
+            self.compute(db, false)
+        }
+    }
+
     fn ensure(&mut self, db: &Db) -> Result<&Clustering> {
-        if self.cl.is_none() || self.dirty {
+        // deferred: die bisherige Einteilung gilt, bis der Lauf außerhalb der Sperre fertig ist
+        if self.cl.is_none() || (self.dirty && !self.deferred) {
             self.compute(db, false)?;
         }
         Ok(self.cl.as_ref().unwrap())
@@ -469,7 +564,8 @@ impl People {
             return Ok(0);
         }
         self.write(db, changes, record)?;
-        self.compute(db, false)?;
+        self.patch(changes);
+        self.changed(db)?;
         Ok(changes.len())
     }
 
@@ -504,7 +600,24 @@ impl People {
     pub fn undo(&mut self, db: &Db) -> Result<usize> {
         let Some(last) = self.history.pop() else { return Ok(0) };
         self.write(db, &last.before, false)?;
-        self.compute_from(db, false, last.snap)?;
+        if self.deferred {
+            // 1.2.8: sofort die Einteilung von davor zeigen (sonst nur die Labels zurück – eine zurückgenommene
+            // Benennung einer ganzen Gruppe bliebe bis zum Lauf sichtbar)
+            match (&last.snap, self.cl.as_mut()) {
+                (Some((prev, ids)), Some(cl)) => {
+                    let fis: Vec<(usize, Option<Label>)> = last.before.iter().filter_map(|(id, l)| self.idx.get(id).map(|&fi| (fi, l.clone()))).collect();
+                    cl.restore(prev, ids, &fis);
+                    self.reindex();
+                }
+                _ => self.patch(&last.before),
+            }
+            if last.snap.is_some() {
+                self.pending_snap = last.snap;
+            }
+            self.dirty = true;
+        } else {
+            self.compute_from(db, false, last.snap)?;
+        }
         Ok(last.before.len())
     }
 
@@ -559,7 +672,10 @@ impl People {
                     g.name = Some(new.to_string());
                 }
             }
+            // 1.2.8: neuer Name gab es schon → sofort zusammen zeigen
+            cl.tidy();
         }
+        self.reindex();
         // Rueckgaengig kennt danach den neuen Namen
         for step in self.history.iter_mut() {
             for (_, l) in step.before.iter_mut() {
@@ -570,7 +686,7 @@ impl People {
                 }
             }
         }
-        self.compute(db, false)
+        self.changed(db)
     }
 
     /// Geburtstag setzen oder entfernen (freiwillig). Danach neu gruppieren: vor der Geburt nie diese Person.
@@ -585,7 +701,7 @@ impl People {
         c.execute("UPDATE person SET birth=?, updated=? WHERE name=?", params![b, db::now_ms(), name])?;
         crate::changes::person_birth(&c, name)?;
         drop(c);
-        self.compute(db, false)
+        self.changed(db)
     }
 
     pub fn set_done(&mut self, db: &Db, name: &str, done: bool) -> Result<()> {
@@ -638,7 +754,7 @@ impl People {
             }
         }
         tx.commit()?;
-        self.compute(db, false)?;
+        self.changed(db)?;
         Ok(out)
     }
 
@@ -647,7 +763,7 @@ impl People {
         c.execute("DELETE FROM person_lib", [])?;
         cleanup(&c)?;
         drop(c);
-        self.compute(db, false)
+        self.changed(db)
     }
 
     /// Naechste Frage fuer „Schnell zuordnen“: groesste offene Gruppe (unbenannt oder automatisch zugeordnete einer Person)
@@ -886,4 +1002,54 @@ mod tests {
         let d = run(HashMap::new(), None);
         assert_eq!(id_with(&d, 1), g1);
     }
-}
+
+    /// 1.2.8: Zuordnungen sofort in der bisherigen Einteilung (ohne neu zu rechnen)
+    #[test]
+    fn apply_shows_changes_at_once() {
+        let mut a = run(HashMap::new(), None);
+        let fi = |cl: &Clustering, id: i64| cl.faces.iter().position(|f| f.id == id).unwrap();
+        let name_of = |cl: &Clustering, id: i64| cl.groups.iter().find(|g| g.faces.iter().any(|x| cl.faces[x.f].id == id)).and_then(|g| g.name.clone());
+        // Gruppe benennen
+        let ch: Vec<_> = (11..15).map(|id| (fi(&a, id), Some(Label::Person("P2".into())))).collect();
+        a.apply(&ch);
+        assert_eq!(name_of(&a, 12).as_deref(), Some("P2"));
+        assert_eq!(id_with(&a, 11), "n:P2");
+        // zwei Gruppen zusammenführen: eine andere Gruppe derselben Person geben
+        let ch: Vec<_> = (1..5).map(|id| (fi(&a, id), Some(Label::Person("P2".into())))).collect();
+        a.apply(&ch);
+        let g = a.groups.iter().find(|g| g.name.as_deref() == Some("P2")).unwrap();
+        assert_eq!((g.faces.len(), g.photos), (8, 8));
+        assert_eq!(a.groups.iter().filter(|g| g.name.as_deref() == Some("P2")).count(), 1);
+        // ignorieren, „keine Person“, rückgängig (Label weg)
+        let (i0, f21, f22) = (a.ignored, fi(&a, 21), fi(&a, 22));
+        a.apply(&[(f21, Some(Label::Ignore)), (f22, Some(Label::None))]);
+        assert_eq!(a.ignored, i0 + 1);
+        assert!(name_of(&a, 21).is_none() && !a.unassigned.contains(&f21));
+        assert!(a.unassigned.contains(&f22));
+        a.apply(&[(f21, None)]);
+        assert_eq!(a.ignored, i0);
+        assert!(a.unassigned.contains(&f21));
+        // der nächste Lauf mit denselben Namen kommt zum selben Ergebnis für die Benannten
+        let labels: HashMap<i64, Label> = (1..5).chain(11..15).map(|id| (id, Label::Person("P2".into()))).collect();
+        let b = run(labels, Some(&a));
+        assert_eq!(b.groups.iter().find(|g| g.name.as_deref() == Some("P2")).unwrap().faces.len(), 8);
+    }
+
+    /// 1.2.8: Rückgängig zeigt sofort die Einteilung von davor (Gruppe ohne Namen, mit ihrer alten Kennung)
+    #[test]
+    fn restore_undoes_naming_at_once() {
+        let mut a = run(HashMap::new(), None);
+        let (snap, ids) = (a.prev(), ids_of(&a));
+        let g2 = id_with(&a, 11);
+        let n = a.groups.len();
+        let fi = |cl: &Clustering, id: i64| cl.faces.iter().position(|f| f.id == id).unwrap();
+        let ch: Vec<_> = (11..15).map(|id| (fi(&a, id), Some(Label::Person("P2".into())))).collect();
+        a.apply(&ch);
+        assert_eq!(id_with(&a, 11), "n:P2");
+        let back: Vec<_> = (11..15).map(|id| (fi(&a, id), None)).collect();
+        a.restore(&snap, &ids, &back);
+        assert_eq!(id_with(&a, 11), g2);
+        assert!(a.groups.iter().all(|g| g.name.is_none()));
+        assert_eq!(a.groups.len(), n);
+        assert_eq!(a.groups.iter().map(|g| g.faces.len()).sum::<usize>(), 12);
+    }}
