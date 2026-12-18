@@ -303,6 +303,9 @@ const ExtView = (() => {
       nav(-1, 'i-back', T('Voriges')), nav(1, 'i-fwd', T('Nächstes')),
       ops ? null : h('div', { class: 'xv-note' }, T('Nur angesehen – nicht in deiner Bibliothek.')));
     if (f.kind !== 'text') swipe(stage);
+    // 1.2.10: als Standardprogramm geöffnet, während die Server-Ansicht darüber liegt → sonst sähe man nur den Kopf
+    // (der Rest des Fensters gehört der Server-Ansicht). Kurz zu „Dieses Gerät“, nicht gespeichert.
+    if (typeof ServerUI !== 'undefined') ServerUI.reveal();
     document.body.append(el);
     paintTop();
     removeEventListener('keydown', key, true);
