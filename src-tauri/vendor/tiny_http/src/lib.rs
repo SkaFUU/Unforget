@@ -87,7 +87,8 @@
 //! # let response = tiny_http::Response::from_file(File::open(&Path::new("image.png")).unwrap());
 //! let _ = request.respond(response);
 //! ```
-#![forbid(unsafe_code)]
+// Unforget 1.2.11: deny statt forbid – einzige Ausnahme ist poll() in Request::client_gone
+#![deny(unsafe_code)]
 #![deny(rust_2018_idioms)]
 #![allow(clippy::match_like_matches_macro)]
 // Unforget: fremder Code, nur task_pool.rs geändert – Warnungen der neueren Compiler hier nicht melden
@@ -126,6 +127,21 @@ mod response;
 mod ssl;
 mod test;
 mod util;
+
+// Unforget 1.2.11: Annahme-Fehler (z. B. EMFILE) meldet der Annahme-Faden hierher, statt zu enden; der Server
+// protokolliert sie
+static ACCEPT_ERROR: std::sync::OnceLock<Box<dyn Fn(&IoError) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Unforget 1.2.11: Rückruf für Fehler beim Annehmen einer Verbindung (einmal setzbar)
+pub fn on_accept_error(f: impl Fn(&IoError) + Send + Sync + 'static) {
+    let _ = ACCEPT_ERROR.set(Box::new(f));
+}
+
+fn accept_error(e: &IoError) {
+    if let Some(f) = ACCEPT_ERROR.get() {
+        f(e);
+    }
+}
 
 /// The main class of this library.
 ///
@@ -296,7 +312,7 @@ impl Server {
                 let new_client = match server.accept() {
                     Ok((sock, _)) => {
                         use util::RefinedTcpStream;
-                        let (read_closable, write_closable) = match ssl {
+                        let pair = match ssl {
                             None => RefinedTcpStream::new(sock),
                             #[cfg(any(feature = "ssl-openssl", feature = "ssl-rustls"))]
                             Some(ref ssl) => {
@@ -313,7 +329,7 @@ impl Server {
                             Some(ref _ssl) => unreachable!(),
                         };
 
-                        Ok(ClientConnection::new(write_closable, read_closable))
+                        pair.map(|(read_closable, write_closable)| ClientConnection::new(write_closable, read_closable))
                     }
                     Err(e) => Err(e),
                 };
@@ -340,10 +356,14 @@ impl Server {
                         }));
                     }
 
+                    // Unforget 1.2.11: nie aufhören. Früher endete der Annahme-Faden beim ersten Fehler (z. B. EMFILE,
+                    // „zu viele offene Dateien“) und der Server nahm keine Verbindung mehr an, obwohl der Prozess lebte.
+                    // Jetzt: die Verbindung fällt weg (Socket zu), kurz warten (sonst Dauerschleife, solange alle fds
+                    // belegt sind) und weiter annehmen.
                     Err(e) => {
                         log::error!("Error accepting new client: {}", e);
-                        inside_messages.push(e.into());
-                        break;
+                        accept_error(&e);
+                        thread::sleep(std::time::Duration::from_millis(50));
                     }
                 }
             }
