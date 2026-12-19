@@ -299,6 +299,19 @@ fn no_leaks_between_accounts() {
     let sa = scope_of(&srv, &anna).unwrap();
     let sb = scope_of(&srv, &ben).unwrap();
     let sadm = scope_of(&srv, &admin).unwrap();
+    // 1.2.12 Kopieren in der PC-App: Einmal-Schlüssel nur für sichtbare Fotos (fremde fallen still weg)
+    {
+        let cc = c();
+        let every: Vec<i64> = all.iter().copied().collect();
+        for (who, s) in [("anna", &sa), ("ben", &sb), ("admin", &sadm)] {
+            let r = copyticket::issue(&cc, s.as_deref(), &serde_json::json!({ "ids": every })).unwrap();
+            let got: HashSet<i64> = copyticket::ids(r["t"].as_str().unwrap()).unwrap().into_iter().collect();
+            assert_eq!(got, allowed(who), "Kopier-Schlüssel {who}");
+        }
+        let foreign: Vec<i64> = ib.iter().copied().collect();
+        assert!(copyticket::issue(&cc, sa.as_deref(), &serde_json::json!({ "ids": foreign })).is_err(), "nur fremde Fotos");
+        assert!(copyticket::ids("0000").is_none());
+    }
     let a1 = *ia.iter().next().unwrap();
     let b1 = *ib.iter().next().unwrap();
     assert!(run_cmd(&srv, sa.clone(), "trash_delete", serde_json::json!({ "ids": [b1] })).is_err(), "fremdes Foto loeschen");
