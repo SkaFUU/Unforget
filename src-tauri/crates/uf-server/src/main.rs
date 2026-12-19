@@ -10,6 +10,7 @@
 // Handys verbinden sich wie mit dem PC (Abgleich auf Port 47833).
 // 0.4: Jede Anfrage laeuft mit dem Sichtbereich ihres Kontos (uf_core::nas::Scope, guard.rs).
 mod auth;
+mod copyticket;
 mod drives;
 mod emptydir;
 mod guard;
@@ -579,6 +580,40 @@ fn handle(srv: &Srv, mut req: Request) {
         let _ = req.respond(static_file(srv, &path));
         return;
     }
+    // 1.2.12 Kopieren aus der Server-Ansicht der PC-App: nur mit Einmal-Schlüssel (copyticket), ohne Anmeldung.
+    // Ohne i: Namen und Größen; mit i: das Original Nummer i (Rechte wurden beim Ausstellen geprüft)
+    if path == "/uf/ticket" {
+        let q = form(query.as_deref().unwrap_or(""));
+        let resp = match q.get("t").and_then(|t| copyticket::ids(t)) {
+            None => text(404, "Schlüssel unbekannt oder abgelaufen"),
+            Some(ids) => {
+                let state = srv.app.state::<AppState>();
+                match q.get("i").map(|x| x.parse::<usize>().ok().and_then(|i| ids.get(i).copied())) {
+                    None => match state.db.conn() {
+                        Ok(c) => json_resp(&copyticket::list(&c, &ids)),
+                        Err(e) => text(500, &e.to_string()),
+                    },
+                    Some(None) => text(404, "nicht gefunden"),
+                    Some(Some(id)) => {
+                        let p = state.db.conn().ok().and_then(|c| uf_core::library::asset_path(&c, id).ok());
+                        let p = match p {
+                            Some(p) => Some(p),
+                            None => uf_app::space::fetch(&state.db, &state.data.join("cache"), id).ok().flatten(),
+                        };
+                        match p.map(std::fs::File::open) {
+                            Some(Ok(f)) => {
+                                let _ = req.respond(secure(Response::from_file(f).with_header(header("Content-Type", "application/octet-stream")).with_header(header("Cache-Control", "no-store"))));
+                                return;
+                            }
+                            _ => text(404, "Datei nicht gefunden"),
+                        }
+                    }
+                }
+            }
+        };
+        let _ = req.respond(resp);
+        return;
+    }
     let sid = cookie(&req, "uf_session");
     if path == "/logout" {
         if let Some(s) = &sid {
@@ -638,6 +673,21 @@ fn handle(srv: &Srv, mut req: Request) {
             }
             None => Err("application/json".to_string()),
         };
+        let _ = req.respond(match r {
+            Ok(v) => json_resp(&v),
+            Err(e) => text(400, &e),
+        });
+        return;
+    }
+    // 1.2.12 Einmal-Schlüssel fürs Kopieren in der PC-App (Rechte wie beim Herunterladen)
+    if path == "/api/copy_ticket" {
+        let r = match (req.method() == &Method::Post).then(|| json_body(&mut req, 1024 * 1024)).flatten() {
+            Some(a) => srv.app.state::<AppState>().db.conn().map_err(|e| e.to_string()).and_then(|c| copyticket::issue(&c, scope.as_deref(), &a)),
+            None => Err("POST application/json".to_string()),
+        };
+        if let Ok(v) = &r {
+            uf_core::uflog!("server", "Kopieren in der PC-App: {} Dateien", v["n"]);
+        }
         let _ = req.respond(match r {
             Ok(v) => json_resp(&v),
             Err(e) => text(400, &e),
@@ -875,10 +925,20 @@ fn run_cmd(srv: &Srv, scope: Option<Arc<uf_core::nas::Scope>>, cmd: &str, args: 
         guard::check(&c, s, cmd, &args)?;
     }
     let _g = uf_core::nas::enter(scope);
-    match uf_app::dispatch(srv.app.clone(), cmd, args) {
+    let mut r = match uf_app::dispatch(srv.app.clone(), cmd, args) {
         Some(f) => uf_app::async_runtime::block_on(f),
         None => Err(format!("unbekannter Befehl {cmd}")),
+    };
+    // 1.2.12: Umhängen zieht Freigaben mit – Samba muss die neuen Pfade kennen
+    if cmd == "library_remap" {
+        if let Ok(v) = r.as_mut() {
+            let c = srv.app.state::<AppState>().db.conn().map_err(|e| e.to_string())?;
+            if let Err(w) = samba::apply(&c, &srv.auth) {
+                v["samba"] = w.into();
+            }
+        }
     }
+    r
 }
 
 /// Hochladen in einen Ordner (Schreibrecht), erst als .uf-part, dann umbenannt; nichts wird ueberschrieben
