@@ -70,6 +70,25 @@ const Folders = (() => {
       ]));
   }
 
+  // 1.2.12 „Ordner umhängen“: neuer Pfad, Einträge samt Alben, Favoriten, Personen, Stichwörtern und Löschprotokoll
+  // bleiben (relative Pfade, sonst Prüfsumme); danach werden nur die Unterschiede eingelesen
+  async function remap(r) {
+    const p = await Api.pickFolder().catch(() => null);
+    if (!p) return;
+    let chk;
+    try { chk = await Api.invoke('library_remap_check', { id: r.id, path: p }); } catch (e) { return Ask.alert(T(String(e))); }
+    const part = chk.sample ? chk.found / chk.sample : 1;
+    let txt = T('„{0}“ umhängen auf\n{1}?', Util.baseName(r.path), p) + '\n\n' + T('{0} von {1} geprüften Dateien liegen dort schon am selben Platz.', nf(chk.found), nf(chk.sample));
+    if (chk.sample && part < 0.5) txt += '\n\n' + T('Achtung: Die meisten Dateien fehlen dort. Anders abgelegte Dateien werden über die Prüfsumme wiedergefunden, Fehlendes fällt aus der Bibliothek.');
+    txt += '\n\n' + T('Alben, Favoriten, Personen und Stichwörter bleiben erhalten. Vorher wird die Datenbank gesichert.');
+    if (!await Ask.confirm(txt, { ok: T('Umhängen'), danger: chk.sample > 0 && part < 0.5 })) return;
+    try {
+      await Api.invoke('library_remap', { id: r.id, path: p });
+      Files.toast(T('Ordner umgehängt – Unterschiede werden eingelesen.'));
+    } catch (e) { Ask.alert(T(String(e))); }
+    reload();
+  }
+
   function rootRow(r) {
     const docs = r.area === 'documents';
     const lib = docs ? null : Libraries.ofPath(r.path);
@@ -84,8 +103,11 @@ const Folders = (() => {
       await Api.invoke('library_remove', { id: r.id }).catch(e => Ask.alert(T(String(e))));
       reload();
     };
+    const canRemap = App.role !== 'member';
+    const remapLink = !r.reachable && canRemap ? h('a', { href: '#', class: 'fd-remap', onclick: e => { e.preventDefault(); remap(r); } }, T('Umhängen …')) : null;
     return h('div', { class: 'li fd-root' + (r.reachable ? '' : ' off') }, Util.icon(docs ? 'i-docs' : 'i-folders'),
-      h('div', { class: 'grow' }, h('b', {}, Util.baseName(r.path)), h('div', { class: 'sub' }, r.path, r.last_scan && r.reachable && !r.last_err ? ' · ' + T('zuletzt eingelesen {0}', Util.fmtDateTime(new Date(r.last_scan))) : '')),
+      h('div', { class: 'grow' }, h('b', {}, Util.baseName(r.path)), h('div', { class: 'sub' }, r.path, r.last_scan && r.reachable && !r.last_err ? ' · ' + T('zuletzt eingelesen {0}', Util.fmtDateTime(new Date(r.last_scan))) : ''),
+        remapLink ? h('div', { class: 'sub' }, T('Ordner verschoben oder umbenannt?'), ' ', remapLink) : null),
       h('span', { class: 'tag' }, docs ? T('Dokumente') : T('Fotos')),
       lib ? h('span', { class: 'hint fd-lib' }, lib.name) : null,
       h('span', { class: 'hint fd-cnt' }, T('{0} Dateien', nf(r.count))),
@@ -93,6 +115,7 @@ const Folders = (() => {
       Util.moreBtn(() => [
         { ic: 'i-sync', label: T('Neu einlesen'), fn: () => Api.invoke('index_start').catch(e => Ask.alert(T(String(e)))) },
         App.mobile || Api.server ? false : { ic: 'i-folders', label: T('Im Explorer zeigen'), fn: () => Api.invoke('reveal_path', { path: r.path }).catch(e => Ask.alert(T(String(e)))) },
+        canRemap ? { ic: 'i-fwd', label: T('Ordner umhängen …'), sub: T('Neuer Pfad, alles bleibt erhalten'), fn: () => remap(r) } : false,
         null,
         { ic: 'i-close', label: T('Aus Unforget entfernen …'), danger: true, fn: remove },
       ], T('Aktionen für {0}', Util.baseName(r.path)), 'plain'));
