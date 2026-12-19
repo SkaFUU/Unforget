@@ -8,6 +8,8 @@ use tauri::{Emitter, Manager};
 use uf_app::{err, AppState, R};
 
 #[cfg(desktop)]
+mod srvcopy;
+#[cfg(desktop)]
 mod tray;
 // Android: Sichern im Hintergrund – Aufrufe aus Kotlin ueber JNI (auch ohne Fenster)
 #[cfg(target_os = "android")]
@@ -82,6 +84,7 @@ impl uf_app::Host for TauriHost {
             return Err("Adresse ungültig".into());
         }
         let win = self.0.get_window("main").ok_or("Kein Fenster")?;
+        *SRV_URL.lock() = Some(u.clone());
         SRV_TOP.store(top.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let (pos, size) = srv_bounds(&win);
         let v = match self.0.get_webview(SRV) {
@@ -104,6 +107,20 @@ impl uf_app::Host for TauriHost {
                     .on_navigation(move |to| {
                         if to.host_str() != Some(MAP_HOST) {
                             return true;
+                        }
+                        // 1.2.12 Kopieren (Strg+C): Einmal-Schlüssel vom Server, Seite nur vom selben Server
+                        if to.path() == "/kopieren-stop" {
+                            srvcopy::stop();
+                            return false;
+                        }
+                        if to.path() == "/kopieren" {
+                            let q: std::collections::HashMap<_, _> = to.query_pairs().into_owned().collect();
+                            let srv = SRV_URL.lock().clone();
+                            match (q.get("t"), q.get("b").zip(srv.as_ref()).and_then(|(b, s)| srvcopy::same_origin(b, s))) {
+                                (Some(t), Some(base)) if !t.is_empty() && t.len() <= 128 => srvcopy::start(app.clone(), base, t.clone()),
+                                _ => uf_core::uflog!("fenster", "Server-Ansicht: Kopieren abgelehnt (Adresse passt nicht)"),
+                            }
+                            return false;
                         }
                         static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
@@ -130,8 +147,11 @@ const SRV: &str = "srv";
 /// 1.2.4 Scheinadresse des Knopfs „Netzlaufwerke einrichten …“ in der Server-Ansicht (.invalid löst nie auf)
 #[cfg(desktop)]
 const MAP_HOST: &str = "unforget-app.invalid";
+/// 1.2.12 Adresse, die die Server-Ansicht geladen hat (Kopieren holt nur von dort)
 #[cfg(desktop)]
-static SRV_TOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SRV_URL: parking_lot::Mutex<Option<tauri::Url>> = parking_lot::const_mutex(None);
+#[cfg(desktop)]
+static SRV_TOP:std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Lage der Server-Ansicht: ganze Breite, unter der Leiste bis unten
 #[cfg(desktop)]
@@ -441,6 +461,8 @@ pub fn run() {
             }
             #[cfg(desktop)]
             tray::setup(app.handle())?;
+            #[cfg(desktop)]
+            srvcopy::cleanup(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
