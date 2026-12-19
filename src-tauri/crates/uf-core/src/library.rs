@@ -107,6 +107,104 @@ pub fn add_root_area(c: &Connection, path: &str, area: &str) -> Result<i64> {
     Ok(c.last_insert_rowid())
 }
 
+/// 1.2.12 „Ordner umhängen“: Pfad mit neuem Anfang (alter Bibliotheksordner -> neuer), None wenn er nicht darin liegt
+fn rebase(p: &str, old: &str, new: &str) -> Option<String> {
+    let (a, b) = (norm_path(p), norm_path(old));
+    if !(a == b || a.starts_with(&format!("{b}/"))) {
+        return None;
+    }
+    let rest = p.get(old.trim_end_matches(['\\', '/']).len()..)?;
+    let rest = rest.trim_start_matches(['\\', '/']);
+    if rest.is_empty() {
+        return Some(new.to_string());
+    }
+    let sep = if new.contains('\\') { '\\' } else { '/' };
+    let rest = if sep == '\\' { rest.replace('/', "\\") } else { rest.replace('\\', "/") };
+    Some(format!("{}{sep}{rest}", new.trim_end_matches(['\\', '/'])))
+}
+
+#[derive(Serialize, Debug)]
+pub struct RemapCheck {
+    /// Dateien des Bibliotheksordners in der Datenbank
+    pub total: i64,
+    /// davon geprueft (Stichprobe, hoechstens 2000)
+    pub sample: i64,
+    /// davon unter dem neuen Pfad gefunden
+    pub found: i64,
+}
+
+/// Pfad fuer „Umhängen“ pruefen (wie beim Aufnehmen, ohne den Ordner selbst); gibt den normierten Pfad zurueck
+fn remap_target(c: &Connection, id: i64, path: &str) -> Result<(String, String)> {
+    let old: String = c.query_row("SELECT path FROM root WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(|| anyhow!("Ordner nicht gefunden."))?;
+    let p = norm(path);
+    if !Path::new(&p).is_dir() {
+        return Err(anyhow!("Ordner nicht gefunden: {p}"));
+    }
+    let area: String = c.query_row("SELECT area FROM root WHERE id=?", [id], |r| r.get(0))?;
+    for r in roots(c)? {
+        if r.id == id {
+            continue;
+        }
+        if r.path.eq_ignore_ascii_case(&p) {
+            return Err(anyhow!("ist schon in der Bibliothek"));
+        }
+        if r.area != area {
+            continue;
+        }
+        if path_inside(&p, &r.path) {
+            return Err(anyhow!("liegt schon in der Bibliothek „{}“", r.path));
+        }
+        if path_inside(&r.path, &p) {
+            return Err(anyhow!("enthält die Bibliothek „{}“ – diese zuerst entfernen", r.path));
+        }
+    }
+    Ok((old, p))
+}
+
+/// nur pruefen (vor der Sicherung), ohne etwas zu aendern
+pub fn remap_target_ok(c: &Connection, id: i64, path: &str) -> Result<()> {
+    remap_target(c, id, path).map(|_| ())
+}
+
+/// Vorab: wie viele der bekannten Dateien liegen unter dem neuen Pfad (gleicher relativer Pfad)?
+pub fn remap_check(c: &Connection, id: i64, path: &str) -> Result<RemapCheck> {
+    let (_, p) = remap_target(c, id, path)?;
+    let total: i64 = c.query_row("SELECT COUNT(*) FROM file WHERE root_id=?", [id], |r| r.get(0))?;
+    let mut s = c.prepare("SELECT rel_path FROM file WHERE root_id=? ORDER BY rowid LIMIT 2000")?;
+    let rels: Vec<String> = s.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let found = rels.iter().filter(|r| abs_path(&p, r).is_file()).count() as i64;
+    Ok(RemapCheck { total, sample: rels.len() as i64, found })
+}
+
+/// Bibliotheksordner auf einen neuen Pfad umhängen: die Einträge (relativ gespeichert) samt Alben, Favoriten,
+/// Personen, Stichwörtern und Löschprotokoll bleiben; Pfade in Bibliotheken und Geteilt wandern mit.
+/// Danach liest das Einlesen nur die Unterschiede neu (gleiche Größe/Zeit = unverändert, sonst über die Prüfsumme).
+/// Gibt (alter, neuer Pfad) zurück.
+pub fn remap_root(c: &mut Connection, id: i64, path: &str) -> Result<(String, String)> {
+    let (old, p) = remap_target(c, id, path)?;
+    let tx = c.transaction()?;
+    tx.execute("UPDATE root SET path=?, last_err=NULL WHERE id=?", params![p, id])?;
+    let moves = |sql_sel: &str| -> Result<Vec<(String, String)>> {
+        let mut s = tx.prepare(sql_sel)?;
+        let v: Vec<String> = s.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(v.into_iter().filter_map(|x| rebase(&x, &old, &p).map(|n| (x, n))).collect())
+    };
+    for (a, b) in moves("SELECT DISTINCT path FROM library_dir")? {
+        tx.execute("UPDATE OR IGNORE library_dir SET path=? WHERE path=?", params![b, a])?;
+        tx.execute("DELETE FROM library_dir WHERE path=?", [&a])?;
+    }
+    // sync_file bleibt: das Abgleich-Ziel hat eine eigene Einstellung samt Umzug (synctarget)
+    for (a, b) in moves("SELECT path FROM shared_in")? {
+        tx.execute("UPDATE OR IGNORE shared_in SET path=? WHERE path=?", params![b, a])?;
+    }
+    // 1.2.12: NAS-Freigaben im umgehängten Ordner ziehen mit (sonst sehen Mitglieder nichts mehr); Samba wendet der Server danach neu an
+    for (a, b) in moves("SELECT path FROM nas_share")? {
+        tx.execute("UPDATE nas_share SET path=? WHERE path=?", params![b, a])?;
+    }
+    tx.commit()?;
+    Ok((old, p))
+}
+
 /// Ordner aus der Bibliothek nehmen. Die Fotos selbst bleiben unberuehrt; die Assets (mit Namen, Gesichtern)
 /// bleiben in der Datenbank, falls dieselben Fotos ueber einen anderen Ordner wieder auftauchen.
 pub fn remove_root(c: &Connection, id: i64) -> Result<()> {
@@ -604,6 +702,55 @@ mod tests {
         assert_eq!((ov.items, ov.thumbs, ov.photos, ov.clip_done), (3, 3, 3, 2), "Foto 2 fehlt noch");
         c.execute("INSERT INTO clip(asset_id, model, emb) VALUES (2,'m',NULL)", []).unwrap();
         assert_eq!(overview(&c, Some("m")).unwrap().clip_done, 3, "alles fertig, obwohl Foto 3 nicht lesbar ist");
+        drop(c);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1.2.12 Umhängen: Pfade wandern mit, Prüfung wie beim Aufnehmen, Einträge bleiben
+    #[test]
+    fn remap() {
+        assert_eq!(rebase("D:\\Fotos\\Urlaub", "D:\\Fotos", "E:\\Bilder").as_deref(), Some("E:\\Bilder\\Urlaub"));
+        #[cfg(windows)]
+        assert_eq!(rebase("d:/fotos", "D:\\Fotos", "E:\\Bilder").as_deref(), Some("E:\\Bilder"));
+        assert_eq!(rebase("/srv/a/b/c.jpg", "/srv/a", "/mnt/x/").as_deref(), Some("/mnt/x/b/c.jpg"));
+        assert_eq!(rebase("D:\\Fotos2\\x", "D:\\Fotos", "E:\\Bilder"), None, "ähnlicher Name nicht");
+        let dir = std::env::temp_dir().join(format!("uf-remap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new, other) = (dir.join("alt"), dir.join("neu"), dir.join("andere"));
+        std::fs::create_dir_all(new.join("Sub")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(new.join("Sub").join("1.jpg"), b"x").unwrap();
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        let mut c = db.conn().unwrap();
+        let (o, n, a) = (old.to_string_lossy().to_string(), new.to_string_lossy().to_string(), other.to_string_lossy().to_string());
+        c.execute("INSERT INTO root(id, path, added, last_err) VALUES(1, ?, 1, 'weg'), (2, ?, 1, NULL)", params![o, a]).unwrap();
+        c.execute_batch(
+            "INSERT INTO asset(id, hash, size, kind, taken_at, day, created, updated) VALUES (1,'a',1,'photo',1,1,0,0),(2,'b',1,'photo',1,1,0,0);
+             INSERT INTO file(asset_id, root_id, rel_path, dir, size, mtime) VALUES (1,1,'Sub/1.jpg','Sub',1,0),(2,1,'2.jpg','',1,0);
+             INSERT INTO fav(asset_id, added) VALUES(1, 1);
+             INSERT INTO library(id, name, created) VALUES(7, 'L', 1);",
+        )
+        .unwrap();
+        c.execute("INSERT INTO library_dir(library_id, path) VALUES(7, ?)", [format!("{o}{}Sub", std::path::MAIN_SEPARATOR)]).unwrap();
+        c.execute(
+            "INSERT INTO nas_share(id, name, path, created) VALUES(1, 'kunst', ?, 1), (2, 'fremd', ?, 1)",
+            params![format!("{o}{}Sub", std::path::MAIN_SEPARATOR), a],
+        )
+        .unwrap();
+        let chk = remap_check(&c, 1, &n).unwrap();
+        assert_eq!((chk.total, chk.sample, chk.found), (2, 2, 1));
+        assert!(remap_check(&c, 1, &a).is_err(), "anderer Bibliotheksordner");
+        assert!(remap_check(&c, 1, &dir.join("fehlt").to_string_lossy()).is_err());
+        remap_root(&mut c, 1, &n).unwrap();
+        let (p, err): (String, Option<String>) = c.query_row("SELECT path, last_err FROM root WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((p.as_str(), err), (n.as_str(), None));
+        let ld: String = c.query_row("SELECT path FROM library_dir", [], |r| r.get(0)).unwrap();
+        assert_eq!(ld, format!("{n}{}Sub", std::path::MAIN_SEPARATOR));
+        let sh: Vec<String> = c.prepare("SELECT path FROM nas_share ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(sh, vec![format!("{n}{}Sub", std::path::MAIN_SEPARATOR), a.clone()], "Freigabe zieht mit, fremde bleibt");
+        let (files, favs): (i64, i64) = c.query_row("SELECT (SELECT COUNT(*) FROM file WHERE root_id=1), (SELECT COUNT(*) FROM fav)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((files, favs), (2, 1), "Einträge bleiben bis zum Einlesen");
         drop(c);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
