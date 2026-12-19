@@ -176,7 +176,8 @@ const Api = (() => {
     can: (() => { const android = !server && /Android/i.test(navigator.userAgent), win = !server && !android;
       // fullscreen: Video-Vollbild über die App (die Android-WebView kann kein Element-Vollbild, 0.4.4)
       // printNative: Drucken über den Druckdienst von Android (die WebView kann kein window.print, 1.2 P13)
-      return { open: win || android, reveal: win, clipboard: win, share: android, fullscreen: android, printNative: android }; })(),
+      // 1.2.12: Server-Ansicht in der PC-App kopiert über die App (Einmal-Schlüssel, siehe Files.clipboard)
+      return { open: win || android, reveal: win, clipboard: win || (server && window.__ufWinApp === 1), share: android, fullscreen: android, printNative: android }; })(),
     bump: id => ver.set(id, Date.now()),
     thumb: id => `${base}thumb/${id}${v(id)}`,
     view: id => `${base}view/${id}${v(id)}`,
