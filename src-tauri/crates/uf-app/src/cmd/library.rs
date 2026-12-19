@@ -23,6 +23,68 @@ pub async fn library_remove(app: AppHandle, state: State<'_, AppState>, id: i64)
     Ok(())
 }
 
+/// 1.2.12 „Ordner umhängen“ vorab: wie viele bekannte Dateien liegen unter dem neuen Pfad?
+#[uf_cmd::command]
+pub async fn library_remap_check(state: State<'_, AppState>, id: i64, path: String) -> R<library::RemapCheck> {
+    let db = state.db.clone();
+    crate::async_runtime::spawn_blocking(move || library::remap_check(&db.conn()?, id, &path)).await.map_err(err)?.map_err(err)
+}
+
+/// 1.2.12 Bibliotheksordner auf neuen Pfad umhängen: Einlesen anhalten, Datenbank sichern, umhängen, Unterschiede einlesen
+#[uf_cmd::command]
+pub async fn library_remap(app: AppHandle, id: i64, path: String) -> R<Value> {
+    let a = app.clone();
+    let out = crate::async_runtime::spawn_blocking(move || -> anyhow::Result<Value> {
+        let state = a.state::<AppState>();
+        if state.task.lock().is_some() {
+            anyhow::bail!("Gerade werden Dateien verschoben – bitte danach noch einmal");
+        }
+        // laufendes Einlesen anhalten (sonst schreibt es mit dem alten Pfad weiter)
+        if let Some(c) = state.indexer.lock().as_ref() {
+            c.cancel.store(true, Ordering::Relaxed);
+        }
+        for _ in 0..300 {
+            if state.indexer.lock().is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if state.indexer.lock().is_some() {
+            anyhow::bail!("Das Einlesen hält gerade nicht an – bitte gleich noch einmal");
+        }
+        let mut c = state.db.conn()?;
+        library::remap_target_ok(&c, id, &path)?;
+        let backup = backup_before(&state.data, &c)?;
+        let (old, new) = library::remap_root(&mut c, id, &path)?;
+        uf_core::uflog!("library", "Ordner umgehängt: {old} -> {new} (Sicherung {})", backup.display());
+        Ok(serde_json::json!({ "old": old, "path": new, "backup": backup.to_string_lossy() }))
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    let _ = app.emit("library-changed", ());
+    start_index(&app);
+    Ok(out)
+}
+
+/// Sicherung der Datenbank vor dem Umhängen (backups/vor-umhaengen-<Zeit>.db, die letzten 3 bleiben)
+fn backup_before(data: &std::path::Path, c: &uf_core::rusqlite::Connection) -> anyhow::Result<std::path::PathBuf> {
+    let dir = data.join("backups");
+    std::fs::create_dir_all(&dir)?;
+    let dst = dir.join(format!("vor-umhaengen-{}.db", db::now_ms()));
+    uf_core::storage::snapshot(c, &dst)?;
+    let mut old: Vec<_> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vor-umhaengen-") && n.ends_with(".db")))
+        .collect();
+    old.sort();
+    while old.len() > 3 {
+        let _ = std::fs::remove_file(old.remove(0));
+    }
+    Ok(dst)
+}
+
 #[uf_cmd::command]
 pub async fn timeline(state: State<'_, AppState>, scope: Option<Vec<String>>) -> R<library::Timeline> {
     let c = state.db.conn().map_err(err)?;
