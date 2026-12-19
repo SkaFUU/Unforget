@@ -37,8 +37,37 @@ const Files = (() => {
   const open = id => Api.server ? window.open(Api.file(id), '_blank', 'noopener') : Api.invoke('open_external', { id }).catch(fail);
   const reveal = id => Api.server ? null : Api.invoke('show_in_folder', { id }).catch(fail);
 
+  // 1.2.12 Server-Ansicht in der PC-App: Die Seite hat keine App-Rechte. Sie holt am Server einen Einmal-Schlüssel
+  // (Rechte wie beim Herunterladen) und gibt ihn über eine Scheinadresse an die App; die App lädt die Originale in
+  // einen Temp-Ordner, legt sie in die Zwischenablage und meldet sich über window.__ufCopy zurück.
+  const APP = 'https://unforget-app.invalid/';
+  const mb = b => n(Math.round(b / 1048576)) + ' MB';
+  function copyToast(msg) {
+    toast(msg, ' ', h('button', { class: 'link', onclick: () => { location.assign(APP + 'kopieren-stop'); } }, T('Abbrechen')));
+    clearTimeout(toastT);
+  }
+  window.__ufCopy = st => {
+    if (st.state === 'run') copyToast(st.totalBytes > 50 * 1048576 ? T('Kopiere {0} von {1} ({2} von {3}) …', n(st.done + 1), n(st.total), mb(st.bytes), mb(st.totalBytes)) : T('Kopiere {0} von {1} …', n(st.done + 1), n(st.total)));
+    else if (st.state === 'ok') toast(st.failed ? T('{0} Dateien kopiert, {1} konnten nicht geholt werden.', n(st.n), n(st.failed))
+      : st.n > 1 ? T('{0} Dateien kopiert – mit Strg+V in einen Ordner, eine Mail oder einen Chat einfügen.', n(st.n))
+      : T('Datei kopiert – mit Strg+V in einen Ordner, eine Mail oder einen Chat einfügen.'));
+    else if (st.state === 'cancel') toast(T('Kopieren abgebrochen.'));
+    else { toastEl?.remove(); fail(st.msg || T('Kopieren in die Zwischenablage fehlgeschlagen')); }
+  };
+  async function srvClipboard(ids) {
+    try {
+      // eigene Adresse der Hülle (nicht Api.invoke: steht nicht in der Befehlsliste der Mitglieder; Rechte prüft der Server)
+      const res = await fetch('api/copy_ticket', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) });
+      if (!res.ok) throw await res.text();
+      const r = await res.json();
+      copyToast(T('Hole {0} Dateien vom Server …', n(r.n)));
+      location.assign(APP + 'kopieren?t=' + encodeURIComponent(r.t) + '&b=' + encodeURIComponent(new URL('./', location.href).href));
+    } catch (e) { fail(e); }
+  }
+
   async function clipboard(ids) {
     ids = list(ids);
+    if (Api.server) return srvClipboard(ids);
     try {
       await Api.invoke('copy_clipboard', { ids });
       toast(ids.length > 1 ? T('{0} Dateien kopiert – mit Strg+V in einen Ordner, eine Mail oder einen Chat einfügen.', n(ids.length))
