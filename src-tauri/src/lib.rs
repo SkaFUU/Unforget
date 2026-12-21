@@ -414,7 +414,8 @@ pub fn run() {
     // „Öffnen mit“ am PC: laeuft Unforget schon, zeigt der zweite Start die Datei dort (im selben Fenster).
     // Nicht fuer Testinstanzen mit eigenem Datenordner (UNFORGET_DATA) – die sollen nie an die echte App weiterreichen.
     #[cfg(desktop)]
-    let builder = if std::env::var_os("UNFORGET_DATA").is_none() {
+    // UNFORGET_TEST_SINGLE: Test der Weitergabe (1.2.13 Zeitmessung) – nur mit eigener Test-ID, die nie die echte App trifft
+    let builder = if std::env::var_os("UNFORGET_DATA").is_none() || std::env::var_os("UNFORGET_TEST_SINGLE").is_some() {
         builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if uf_app::cmd::ext::queue(argv.into_iter().skip(1)) {
                 let _ = app.emit("ext-open", ());

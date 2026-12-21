@@ -827,7 +827,11 @@ const FileMan = (() => {
     const list = view.filter(x => viewKind(x));
     ExtView.openFiles(list.map(x => ({ path: x.path, name: x.name, size: x.size, mtime: x.mtime, kind: viewKind(x), remote: far(x.path), it: x,
       writable: (placeOf(x.path)?.level ?? 0) >= 2 })),
-      list.indexOf(it), { menu: viewerMenu });
+      list.indexOf(it), { menu: viewerMenu,
+        // 1.2.13 gleiche Tasten wie bei „Öffnen mit“: Bildleiste, Entf (Unforget-Papierkorb), I = Info
+        thumb: f => thumbable(f.it) ? thumbSrc(f.it) : null,
+        del: async f => { if ((placeOf(f.path)?.level ?? 0) >= 2 && await toTrash([f.path], { ask: true })) ExtView.remove(f.path); },
+        info: f => info(f.it) });
   }
   // Messung am Testhandy: Android startet das Installationsprogramm und beendet es sofort wieder (Unforget hat und
   // bekommt kein Installationsrecht) – darum ein klarer Hinweis statt nichts

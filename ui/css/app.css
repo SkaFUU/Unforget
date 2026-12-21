@@ -1328,6 +1328,29 @@ html.mobile .xv-top .xv-printbtn span { display:none; }
 .xv-pre { flex:1; margin:0; padding:12px 14px calc(12px + env(safe-area-inset-bottom)); overflow:auto; white-space:pre; font:13px/1.45 ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; tab-size:4; }
 .xv-ta { flex:1; width:100%; height:100%; margin:0; border:0; border-radius:0; resize:none; padding:12px 14px; background:var(--panel); color:var(--fg); white-space:pre; overflow:auto; font:13px/1.45 ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; tab-size:4; outline:none; }
 .mobile .xv-pre, .mobile .xv-ta { font-size:14px; }
+/* 1.2.13 wie die Fotoanzeige: Zoom per transform, Bildleiste unten, Info rechts, Diashow */
+.xv-stage:has(> .xv-imgw) { overflow:hidden; position:relative; }
+.xv-imgw { transform-origin:0 0; }
+.xv.zoomed .xv-imgw { cursor:grab; }
+.xv.zoomed .xv-img { cursor:inherit; }
+.xv-imgw.panning { transition:none; cursor:grabbing; }
+.xv-top .xv-stripbtn { font-size:18px; opacity:.6; }
+.xv-top .xv-stripbtn.on { opacity:1; }
+.xv-strip { flex:none; height:64px; overflow-x:auto; overflow-y:hidden; position:relative; background:#111; scrollbar-width:thin; }
+.xv-strip-in { position:relative; height:100%; }
+.xv-th { position:absolute; top:4px; width:64px; height:56px; padding:0; border:2px solid transparent; border-radius:4px; background:#222; overflow:hidden; }
+.xv-th img { width:100%; height:100%; object-fit:cover; display:block; }
+.xv-th.on { border-color:var(--brand); }
+.xv-th.vid::after { content:'▶'; position:absolute; right:3px; bottom:1px; font-size:11px; color:#fff; text-shadow:0 0 3px #000; }
+.xv-th:hover:not(.on) { border-color:#fff6; }
+.xv-info { position:absolute; right:0; top:60px; bottom:0; width:min(320px, 90vw); z-index:2; background:#181a1ef2; color:#eee; padding:12px 14px; overflow:auto; box-shadow:-2px 0 10px #0008; }
+.xv-info-h { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+.xv-info-h button { color:#fff; background:transparent; }
+.xv-info-b { display:flex; flex-direction:column; gap:10px; }
+.xv-info-r { display:flex; flex-direction:column; gap:2px; overflow-wrap:anywhere; }
+.xv-info-r .hint { color:#aaa; font-size:12px; }
+.xv.show .xv-top, .xv.show .xv-nav, .xv.show .xv-note, .xv.show .xv-strip { display:none; }
+.xv.show { cursor:none; }
 .fv-info { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:12px 0 0; }
 .fv-info dt { color:var(--muted); }
 .fv-info dd { margin:0; overflow-wrap:anywhere; }

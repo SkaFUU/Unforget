@@ -225,6 +225,12 @@ const I18n = (() => {
     'Kein Speicherort erreichbar.': 'No location reachable.', 'Musik': 'Music',
     'Noch nicht verbunden – unter „Sichern“ mit dem PC oder Server verbinden.': 'Not connected yet – connect to the PC or server under “Backup”.',
     'PC oder Server': 'PC or server', 'Wird geholt …': 'Fetching …',
+    // 1.2.13 „Öffnen mit“ wie die Fotoanzeige
+    'Aufgenommen': 'Taken', 'Auflösung': 'Resolution', 'Bildleiste': 'Thumbnail strip', 'Bildleiste ein/aus': 'Thumbnail strip on/off',
+    'Diashow – Esc beendet': 'Slideshow – Esc stops', 'Dieses Laufwerk hat keinen Papierkorb. Die Datei wird endgültig gelöscht.': 'This drive has no recycle bin. The file will be deleted permanently.',
+    'Gelöscht.': 'Deleted.', 'In den Papierkorb verschieben?': 'Move to the recycle bin?', 'In den Papierkorb verschoben.': 'Moved to the recycle bin.',
+    'In die Zwischenablage kopiert – im Explorer mit Strg+V einfügen.': 'Copied to the clipboard – paste in Explorer with Ctrl+V.',
+    'Info (I)': 'Info (I)', 'Nach rechts drehen (Strg+R)': 'Rotate right (Ctrl+R)',
     // 0.4 Ansehen aus „Dateien“
     'Wird geholt … {0} von {1}': 'Fetching … {0} of {1}', 'Voriges': 'Previous', 'Nächstes': 'Next', 'In Unforget ansehen': 'View in Unforget',
     'Über ⋯ → „Öffnen mit …“ geht es mit einer anderen App.': 'Use ⋯ → “Open with …” to play it in another app.',

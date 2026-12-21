@@ -256,6 +256,10 @@ pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         return match kind {
             "ext" => ranged(&p, range),
             "extview" => bytes(uf_core::docs::view_bytes(&p)),
+            "extthumb" => match crate::cmd::ext::thumb(&state.cache, id as usize) {
+                Ok(t) => whole(&t, "max-age=86400"),
+                Err(e) => status(StatusCode::NOT_FOUND, &e.to_string()),
+            },
             "extpage" => bytes(uf_core::docs::pdf_page_jpeg(&p, it.next().and_then(|s| s.parse().ok()).unwrap_or(0)).map(|b| (b, "image/jpeg"))),
             _ => status(StatusCode::BAD_REQUEST, "unbekannte Adresse"),
         };

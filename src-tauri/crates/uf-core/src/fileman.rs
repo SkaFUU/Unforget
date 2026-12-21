@@ -397,8 +397,7 @@ pub fn file_thumb(c: &Connection, cache: &crate::thumbs::Cache, path: &str) -> R
     let md = fs::metadata(&real)?;
     let fname = real.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let cat = category(&fname);
-    let pdf = fname.ends_with(".pdf");
-    if md.is_dir() || !(cat == "image" || cat == "video" || pdf) {
+    if md.is_dir() || !(cat == "image" || cat == "video" || fname.ends_with(".pdf")) {
         bail!("Kein Vorschaubild.");
     }
     // eingelesenes Foto mit fertigem Vorschaubild der Bibliothek: das nehmen (nicht doppelt rechnen)
@@ -414,19 +413,33 @@ pub fn file_thumb(c: &Connection, cache: &crate::thumbs::Cache, path: &str) -> R
             }
         }
     }
+    path_thumb(cache, &real, &md)
+}
+
+/// Vorschaubild einer Datei ohne Rechtepruefung (Aufrufer hat sie geprueft bzw. der Nutzer hat sie selbst geoeffnet)
+pub fn path_thumb(cache: &crate::thumbs::Cache, real: &Path, md: &fs::Metadata) -> Result<PathBuf> {
+    let fname = real.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let pdf = fname.ends_with(".pdf");
     use sha2::Digest;
-    let key = format!("{}|{}|{}", plain(&real), md.len(), md.modified().map(ms).unwrap_or(0));
+    let key = format!("{}|{}|{}", plain(real), md.len(), md.modified().map(ms).unwrap_or(0));
     let h = sha2::Sha256::digest(key.as_bytes());
     let name: String = h.iter().take(16).map(|b| format!("{b:02x}")).collect();
     let dst = cache.thumb_path(&format!("f{name}"));
     if !dst.exists() {
         if pdf {
-            pdf_thumb(&real, &dst)?;
+            pdf_thumb(real, &dst)?;
         } else {
-            crate::thumbs::make_thumb(&real, cat == "video", &dst, crate::thumbs::Engine::Auto)?;
+            crate::thumbs::make_thumb(real, category(&fname) == "video", &dst, crate::thumbs::Engine::Auto)?;
         }
     }
     Ok(dst)
+}
+
+/// Foto der Bibliothek zu einem Pfad (z. B. „Öffnen mit“ auf ein eingelesenes Foto)
+pub fn asset_at(c: &Connection, p: &Path) -> Option<i64> {
+    let (dir, n) = (p.parent()?, p.file_name()?.to_string_lossy());
+    let key = if cfg!(windows) { n.to_lowercase() } else { n.to_string() };
+    assets_in(c, dir).get(&key).copied()
 }
 
 /// Vorschaubild einer PDF: die erste Seite
