@@ -14,6 +14,7 @@ mod copyticket;
 mod drives;
 mod emptydir;
 mod guard;
+mod https;
 #[cfg(test)]
 mod leaktest;
 mod net;
@@ -21,6 +22,7 @@ mod protokoll;
 mod samba;
 #[allow(dead_code)]
 mod samba_conf;
+mod tv;
 mod update;
 
 use parking_lot::Mutex;
@@ -41,7 +43,9 @@ const USAGE: &str = "unforget-server [--data <ordner>] [--listen <adresse:port>]
   --allow   weitere Netze zulassen, z. B. 10.8.0.0/24 (VPN mit oeffentlichen Adressen)
   --pair    Einladung zum Koppeln eines Handys ausgeben (Code fuer „Mit PC verbinden“)
   --no-samba  Samba nicht anfassen (Pruef- und Zweitinstanzen): Freigaben gibt es nur in Unforget, nicht im
-            Windows-Netz. Ohne diese Option verwaltet nur die erste Instanz Samba, jede weitere wird abgewiesen.";
+            Windows-Netz. Ohne diese Option verwaltet nur die erste Instanz Samba, jede weitere wird abgewiesen.
+  HTTPS (1.3): in der Oberflaeche einschalten (Einstellungen → Sichere Verbindung); Port 8443, anderer mit
+            UNFORGET_HTTPS_PORT. Zertifikate liegen im Datenordner unter https/.";
 
 struct ServerHost {
     data: PathBuf,
@@ -96,6 +100,10 @@ struct Srv {
     allow: Vec<String>,
     /// 0.4.3 Update über die Oberfläche (update.rs)
     upd: Arc<update::Updater>,
+    /// 1.3 HTTPS mit eigener CA (https.rs)
+    https: Arc<https::Https>,
+    /// 1.4 Fernseher koppeln (tv.rs)
+    tv: tv::Tv,
 }
 
 fn arg(args: &[String], name: &str) -> Option<String> {
@@ -289,7 +297,8 @@ fn main() -> anyhow::Result<()> {
     stop_on_signal(stop_set, app.clone());
     let upd = Arc::new(update::Updater::load(&data));
     upd.start(app.clone());
-    let srv = Arc::new(Srv { app, host, auth: auth::Auth::load(&data), ui, allow, upd });
+    let https = https::Https::load(&data, &listen, &allow);
+    let srv = Arc::new(Srv { app, host, auth: auth::Auth::load(&data), ui, allow, upd, https, tv: tv::Tv::load(&data) });
     // Handys eines Kontos (0.4): der Kern fragt hier nach der Rolle (gesperrt/geloescht = None)
     {
         let s = Arc::downgrade(&srv);
@@ -487,7 +496,27 @@ fn err_en(e: &str) -> &'static str {
     }
 }
 
-fn login_page(srv: &Srv, err: &str, secure_conn: bool) -> Response<std::io::Cursor<Vec<u8>>> {
+/// 1.3: HTTPS-Adresse zur selben Seite (Host ohne Port + HTTPS-Port), wenn HTTPS läuft und die Anfrage ohne kam
+fn https_url(srv: &Srv, req: &Request, tls: bool) -> Option<String> {
+    let port = srv.https.running_port()?;
+    if tls {
+        return None;
+    }
+    let host = req.headers().iter().find(|h| h.field.equiv("Host"))?.value.as_str().trim().to_string();
+    let name = if host.starts_with('[') { host.split_once(']').map(|(a, _)| format!("{a}]"))? } else { host.split(':').next()?.to_string() };
+    let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c));
+    ok.then(|| format!("https://{name}:{port}/"))
+}
+
+fn login_page(srv: &Srv, err: &str, secure_conn: bool, alt: Option<&str>) -> Response<std::io::Cursor<Vec<u8>>> {
+    // 1.3: läuft HTTPS, unter dem Hinweis die sichere Adresse und das Zertifikat zum Installieren
+    let https_hint = match alt {
+        Some(u) => format!(
+            r#"<p class="hint"><span data-en="Connection without HTTPS.">Verbindung ohne HTTPS.</span> <a href="{u}" data-en="Switch to secure connection">Zur sicheren Verbindung</a> · <a href="unforget-ca.crt" data-en="Certificate">Zertifikat</a></p>"#
+        ),
+        None if secure_conn => String::new(),
+        None => r#"<p class="hint" data-en="Connection without HTTPS – use only on your own network or via VPN.">Verbindung ohne HTTPS – nur im eigenen Netz bzw. über VPN verwenden.</p>"#.into(),
+    };
     let setup = !srv.auth.has_account();
     // 1.1.0: im Docker-Container steht der Code im Container-Protokoll, nicht im Journal
     let docker = update::mode() == "docker";
@@ -514,14 +543,15 @@ fn login_page(srv: &Srv, err: &str, secure_conn: bool) -> Response<std::io::Curs
         .replace("{{METER}}", if setup { include_str!("strength.html") } else { "" })
         .replace("{{BUTTON}}", if setup { "Konto anlegen" } else { "Anmelden" })
         .replace("{{BUTTON_EN}}", if setup { "Create account" } else { "Sign in" })
-        .replace("{{HTTPS}}", if secure_conn { "" } else { r#"<p class="hint" data-en="Connection without HTTPS – use only on your own network or via VPN.">Verbindung ohne HTTPS – nur im eigenen Netz bzw. über VPN verwenden.</p>"# })
+        .replace("{{HTTPS}}", &https_hint)
         .replace("{{ERR_EN}}", err_en(err))
         .replace("{{ERR}}", &err.replace('<', "&lt;"));
     secure(Response::from_string(page).with_header(header("Content-Type", "text/html; charset=utf-8")).with_header(header("Cache-Control", "no-store")))
 }
 
 fn handle(srv: &Srv, mut req: Request) {
-    let ip = req.remote_addr().map(|a| a.ip());
+    // 1.3: über HTTPS (https.rs) kommt die Anfrage von 127.0.0.1 – die echte Adresse kennt der Terminator
+    let (ip, tls) = srv.https.peer(req.remote_addr().copied());
     if !ip.map(|ip| net::allowed(ip, &srv.allow)).unwrap_or(false) {
         let _ = req.respond(text(403, "Nur aus dem eigenen Netz bzw. über VPN erreichbar."));
         return;
@@ -544,7 +574,20 @@ fn handle(srv: &Srv, mut req: Request) {
         let _ = req.respond(if local { r } else { text(404, "nicht gefunden") });
         return;
     }
-    let https = req.headers().iter().any(|h| h.field.equiv("X-Forwarded-Proto") && h.value.as_str() == "https");
+    let https = tls || req.headers().iter().any(|h| h.field.equiv("X-Forwarded-Proto") && h.value.as_str() == "https");
+    let alt = https_url(srv, &req, https);
+    // 1.3: CA zum Installieren – ohne Anmeldung (Handy lädt sie vor dem ersten Anmelden); enthält nichts Geheimes
+    if path == "/unforget-ca.crt" {
+        let r = match srv.https.running_port().and_then(|_| srv.https.ca_der()) {
+            Some(d) => secure(Response::from_data(d))
+                .with_header(header("Content-Type", "application/x-x509-ca-cert"))
+                .with_header(header("Content-Disposition", "attachment; filename=\"unforget-ca.crt\""))
+                .with_header(header("Cache-Control", "no-store")),
+            None => text(404, "HTTPS ist nicht eingeschaltet"),
+        };
+        let _ = req.respond(r);
+        return;
+    }
     let ck = |sid: &str| format!("uf_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{}", if https { "; Secure" } else { "" });
 
     // Anmeldung
@@ -566,12 +609,12 @@ fn handle(srv: &Srv, mut req: Request) {
                 }
                 Err(e) => {
                     uf_core::uflog!("server", "Anmeldung abgelehnt");
-                    login_page(srv, &e, https).with_status_code(401)
+                    login_page(srv, &e, https, alt.as_deref()).with_status_code(401)
                 }
             };
             let _ = req.respond(resp);
         } else {
-            let _ = req.respond(login_page(srv, "", https));
+            let _ = req.respond(login_page(srv, "", https, alt.as_deref()));
         }
         return;
     }
@@ -615,6 +658,47 @@ fn handle(srv: &Srv, mut req: Request) {
         return;
     }
     let sid = cookie(&req, "uf_session");
+    // 1.4 Fernseher: Oberfläche und Kopplung ohne Anmeldung (die Seite enthält nichts Geheimes; Inhalte erst mit Sitzung)
+    if path == "/tv" {
+        // die Seite lädt relativ (info, pair, ../api) – deshalb immer mit Schrägstrich
+        let _ = req.respond(redirect("tv/"));
+        return;
+    }
+    if public_tv(&path) {
+        let _ = req.respond(static_file(srv, if path == "/tv/" { "/tv/index.html" } else { &path }));
+        return;
+    }
+    if path == "/tv/info" {
+        // Suche im Netz (TV-App) und Startseite: ist das Unforget, angemeldet, sichere Verbindung?
+        let paired = srv.auth.session(sid.as_deref()).is_some();
+        let _ = req.respond(json_resp(&json!({ "app": "unforget", "version": env!("CARGO_PKG_VERSION"), "paired": paired, "https": srv.https.running_port(), "secure": https })));
+        return;
+    }
+    if path == "/tv/pair" {
+        let a = (req.method() == &Method::Post).then(|| json_body(&mut req, 4 * 1024)).flatten().unwrap_or_default();
+        let resp = match arg_str(&a, "op").as_str() {
+            "start" => match srv.tv.start(&ipk, &arg_str(&a, "name")) {
+                Ok((code, secret)) => {
+                    uf_core::uflog!("server", "Fernseher: Code angefragt");
+                    json_resp(&json!({ "code": code, "secret": secret, "qr": tv::qr(&arg_str(&a, "base"), &code), "minutes": 10 }))
+                }
+                Err(e) => text(429, &e),
+            },
+            "poll" => match srv.tv.poll(&srv.auth, &arg_str(&a, "secret")) {
+                tv::Poll::Wait => json_resp(&json!({ "state": "wait" })),
+                tv::Poll::Gone => json_resp(&json!({ "state": "gone" })),
+                tv::Poll::Done(sid) => {
+                    uf_core::uflog!("server", "Fernseher angemeldet");
+                    // Fernseher bleiben angemeldet, solange sie benutzt werden (Sitzung verlängert sich serverseitig)
+                    let c = format!("uf_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=315360000{}", if https { "; Secure" } else { "" });
+                    json_resp(&json!({ "state": "ok" })).with_header(header("Set-Cookie", &c))
+                }
+            },
+            _ => text(400, "op: start | poll"),
+        };
+        let _ = req.respond(resp);
+        return;
+    }
     if path == "/logout" {
         if let Some(s) = &sid {
             srv.auth.logout(s);
@@ -626,6 +710,30 @@ fn handle(srv: &Srv, mut req: Request) {
         let _ = req.respond(if path.starts_with("/api/") || path.starts_with("/uf/") { text(401, "Bitte anmelden") } else { redirect("login") });
         return;
     };
+    // 1.4: ein Fernseher bleibt angemeldet, solange er benutzt wird
+    if let Some(s) = sid.as_deref().filter(|s| srv.tv.is_tv(s)) {
+        srv.auth.renew(s);
+    }
+    // 1.4 Fernseher anmelden (Code vom Fernseher), Liste und Abmelden – je Konto
+    if path == "/api/tv" {
+        let r = match json_body(&mut req, 4 * 1024) {
+            Some(a) => match arg_str(&a, "op").as_str() {
+                "confirm" => srv.tv.confirm(&srv.auth, &ipk, me.id, &arg_str(&a, "code")).map(|name| json!({ "name": name })),
+                "list" => Ok(json!(srv.tv.list(&srv.auth, me.id))),
+                "remove" => srv.tv.remove(&srv.auth, me.id, &arg_str(&a, "id")).map(|_| json!(null)),
+                op => Err(format!("op {op}?")),
+            },
+            None => Err("application/json".to_string()),
+        };
+        if let Err(e) = &r {
+            uf_core::uflog!("server", "Fernseher: {e}");
+        }
+        let _ = req.respond(match r {
+            Ok(v) => json_resp(&v),
+            Err(e) => text(400, &e),
+        });
+        return;
+    }
     // Sichtbereich des Kontos (None: Verwalter und noch keine Freigaben = alles wie in 0.3)
     let scope = match scope_of(srv, &me) {
         Ok(s) => s,
@@ -691,6 +799,22 @@ fn handle(srv: &Srv, mut req: Request) {
         let _ = req.respond(match r {
             Ok(v) => json_resp(&v),
             Err(e) => text(400, &e),
+        });
+        return;
+    }
+    // 1.3 Sichere Verbindung: Stand und Zertifikat für alle, Ein/Aus nur Verwalter
+    if path == "/api/https" {
+        let r = match json_body(&mut req, 16 * 1024) {
+            Some(a) => srv.https.op(&a, me.role == auth::Role::Admin),
+            None => Err("application/json".to_string()),
+        };
+        let _ = req.respond(match r {
+            Ok(mut v) => {
+                v["secure"] = https.into();
+                v["url"] = json!(alt);
+                json_resp(&v)
+            }
+            Err(e) => text(if me.role == auth::Role::Admin { 400 } else { 403 }, &e),
         });
         return;
     }
@@ -1496,7 +1620,13 @@ fn dir_size(path: &str, ttl: u64, stale: bool) -> Option<u64> {
 /// 1.2: ohne Anmeldung erlaubt – nur die festen Dateien in ui/icons (und /favicon.ico, das Browser von selbst holen)
 const PUBLIC_ICONS: &[&str] = &["favicon.ico", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "manifest.webmanifest"];
 fn public_icon(path: &str) -> bool {
-    path == "/favicon.ico" || path.strip_prefix("/icons/").is_some_and(|f| PUBLIC_ICONS.contains(&f))
+    // 1.3: sw.js (Service Worker, speichert nichts) – der Browser holt ihn auch ohne Sitzung neu
+    path == "/favicon.ico" || path == "/sw.js" ||path.strip_prefix("/icons/").is_some_and(|f| PUBLIC_ICONS.contains(&f))
+}
+
+/// 1.4: Fernseher-Oberfläche ohne Anmeldung (feste Dateien; die Texte aus i18n.js enthalten nichts Geheimes)
+fn public_tv(path: &str) -> bool {
+    matches!(path, "/tv" | "/tv/" | "/tv/index.html" | "/tv/tv.js" | "/tv/tv.css" | "/js/i18n.js")
 }
 
 fn static_file(srv: &Srv, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -1663,8 +1793,8 @@ mod srv_tests {
     #[test]
     fn public_icons_only() {
         use super::public_icon as p;
-        assert!(p("/favicon.ico") && p("/icons/favicon.ico") && p("/icons/manifest.webmanifest") && p("/icons/apple-touch-icon.png"));
-        assert!(!p("/") && !p("/index.html") && !p("/icons/") && !p("/icons/../index.html") && !p("/icons/x.png") && !p("/js/app.js") && !p("/icons/icon-192.png/x"));
+        assert!(p("/favicon.ico") && p("/icons/favicon.ico") && p("/icons/manifest.webmanifest") && p("/icons/apple-touch-icon.png") && p("/sw.js"));
+        assert!(!p("/js/sw.js") && !p("/sw.js/x") && !p("/")&& !p("/index.html") && !p("/icons/") && !p("/icons/../index.html") && !p("/icons/x.png") && !p("/js/app.js") && !p("/icons/icon-192.png/x"));
     }
 
     #[test]

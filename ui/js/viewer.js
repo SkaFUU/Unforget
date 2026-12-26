@@ -30,6 +30,7 @@ const Viewer = (() => {
       };
       Files.popup(anchor, [
         ...Share.appItems([id]),
+        [T('Auf Fernseher zeigen …'), () => Cast.pick(data.ids, idx), T('Über Google Cast, z. B. Chromecast oder Google TV')],
         foreign === false ? [T('Zu meinen Fotos'), adopt(true), T('Foto eines fremden Geräts auch in deinen Fotos, der Suche und der Karte zeigen')] : null,
         foreign === true ? [T('Nicht in meinen Fotos'), adopt(false), T('Wieder nur hier im Geräte-Album zeigen')] : null,
         Api.can.open ? [Api.can.share ? T('Öffnen mit …') : T('Öffnen'), () => Files.open(id)] : null,

@@ -592,6 +592,28 @@ pub fn ensure_view(db: &Db, cache: &Cache, id: i64) -> Result<PathBuf> {
     Ok(dst)
 }
 
+/// 1.3 Cast: Bild für den Fernseher – wie die Bildansicht, aber höchstens 3840 px und 20 MB; größere bekommen eine
+/// eigene Vorschau (JPEG, lange Seite 2560, richtig gedreht). Videos: None (die gehen als Datei).
+pub fn ensure_cast_view(db: &Db, cache: &Cache, id: i64) -> Result<Option<PathBuf>> {
+    let c = db.conn()?;
+    let (hash, video, _) = hash_kind(&c, id)?;
+    if video {
+        return Ok(None);
+    }
+    drop(c);
+    let p = ensure_view(db, cache, id)?;
+    let big = std::fs::metadata(&p).map(|m| m.len() > 20_000_000).unwrap_or(false) || image::image_dimensions(&p).map(|(w, h)| w.max(h) > 3840).unwrap_or(false);
+    if !big {
+        return Ok(Some(p));
+    }
+    let dst = cache.preview_path(&hash).with_extension("tv.jpg");
+    if !dst.exists() {
+        let src = asset_path(&db.conn()?, id)?;
+        thumbs::make_preview(&src, false, &dst)?;
+    }
+    Ok(Some(dst))
+}
+
 /// Wie weit das Einlesen ist (fuer die Karte „Erstes Einlesen“ und die Taskleiste)
 #[derive(Serialize, Default, Clone, Debug)]
 pub struct Overview {

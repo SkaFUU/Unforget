@@ -28,6 +28,7 @@ const Account = (() => {
     document.querySelectorAll('#nav .srv-admin, #moreSheet .srv-admin').forEach(b => { b.hidden = info.role !== 'admin'; });
     // 1.2.7: Protokoll für jedes Konto am Server
     document.querySelectorAll('#nav .srv-any, #moreSheet .srv-any').forEach(b => { b.hidden = false; });
+    tvFromHash();
     const b = document.getElementById('acctBtn');
     if (!b) return;
     b.hidden = false;
@@ -79,9 +80,62 @@ const Account = (() => {
       h('h3', {}, T('Passwort ändern')),
       field(T('Altes Passwort'), old), field(T('Neues Passwort'), p1), meter, field(T('Neues Passwort wiederholen'), p2),
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: savePass }, T('Passwort ändern')), passMsg),
+      tvBox(),
       h('h3', {}, T('Abmelden')),
       h('div', { class: 'row' }, h('button', { onclick: logout }, T('Abmelden')),
         h('button', { onclick: async () => { try { await call({ op: 'logout_others' }); Files.toast(T('Alle anderen Geräte sind abgemeldet.')); } catch (e) { Ask.alert(T(String(e))); } } }, T('Andere Geräte abmelden'))));
+  }
+
+  // 1.4 Fernseher anmelden: Code vom Fernseher eingeben (oder per QR: #tv=123456), Liste der Fernseher dieses Kontos
+  let tvCode = '';
+  const tvCall = async body => {
+    const r = await fetch('api/tv', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status === 401) { location.href = 'login'; throw 'Bitte anmelden'; }
+    const t = await r.text();
+    if (!r.ok) throw t || r.statusText;
+    return JSON.parse(t);
+  };
+  function tvBox() {
+    const code = h('input', { type: 'text', inputmode: 'numeric', maxlength: 7, autocomplete: 'off', value: tvCode, placeholder: '123456', 'aria-label': T('Code vom Fernseher'), class: 'tv-code' });
+    const res = h('div', { class: 'hint', role: 'status' });
+    const list = h('div', { class: 'tv-list' });
+    const paintList = async () => {
+      let v = [];
+      try { v = await tvCall({ op: 'list' }); } catch { /* ältere Server: keine Liste */ }
+      list.replaceChildren(...(v.length ? v.map(d => h('div', { class: 'row tv-dev' },
+        h('span', { class: 'grow' }, d.name, ' · ', T('angemeldet am {0}', new Date(d.created).toLocaleDateString())),
+        h('button', { onclick: async () => {
+          if (!await Ask.confirm(T('Fernseher „{0}“ abmelden?', d.name), { ok: T('Abmelden') })) return;
+          try { await tvCall({ op: 'remove', id: d.id }); paintList(); } catch (e) { Ask.alert(T(String(e))); }
+        } }, T('Abmelden')))) : [h('div', { class: 'hint' }, T('Noch kein Fernseher angemeldet.'))]));
+    };
+    const go = async () => {
+      const c = code.value.replace(/\D/g, '');
+      if (c.length !== 6) { res.className = 'hint warn'; res.textContent = T('Den 6-stelligen Code vom Fernseher eingeben.'); return; }
+      try {
+        const r = await tvCall({ op: 'confirm', code: c });
+        code.value = ''; tvCode = '';
+        res.className = 'hint okc'; res.textContent = T('Fernseher „{0}“ ist angemeldet.', r.name);
+        setTimeout(paintList, 2500);
+      } catch (e) { res.className = 'hint warn'; res.textContent = T(String(e)); }
+    };
+    code.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    paintList();
+    if (tvCode) setTimeout(() => code.focus(), 50);
+    return h('div', { id: 'tvPair' },
+      h('h3', {}, T('Fernseher anmelden')),
+      h('div', { class: 'hint' }, T('Unforget am Fernseher öffnen – er zeigt einen Code. Gib ihn hier ein; der Fernseher sieht dann, was dein Konto sieht.')),
+      h('div', { class: 'row' }, code, h('button', { class: 'primary', onclick: go }, T('Fernseher anmelden')), res),
+      list);
+  }
+  // QR-Code vom Fernseher: …/#tv=123456 → Konto-Einstellungen mit dem Code
+  function tvFromHash() {
+    const m = /^#tv=(\d{6})$/.exec(location.hash);
+    if (!m) return;
+    tvCode = m[1];
+    history.replaceState(null, '', location.pathname + location.search);
+    SettingsView.open('account');
+    setTimeout(() => document.getElementById('tvPair')?.scrollIntoView({ block: 'center' }), 100);
   }
 
   // Mindestlänge wie am Server (uf-server auth.rs MIN_PASS)

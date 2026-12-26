@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unforget</title>
+<style>
+  :root { --bg: #101214; --fg: #f2f2f2; --dim: #a7adb3; --card: #1e2226; --focus: #2ec4b6; font-size: 2.2vh; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, Roboto, sans-serif; overflow: hidden; }
+  main { position: fixed; inset: 0; padding: 7vh 8vw; display: flex; flex-direction: column; justify-content: center; max-width: 80rem; }
+  .brand { font-size: 1.6rem; font-weight: 700; color: var(--focus); margin-bottom: 1.5rem; }
+  h1 { font-size: 2.2rem; margin: 0 0 1rem; font-weight: 600; }
+  p { font-size: 1.3rem; line-height: 1.45; margin: .4rem 0; }
+  .dim { color: var(--dim); }
+  .list, .btns { display: flex; flex-direction: column; gap: .8rem; margin-top: 1.6rem; align-items: flex-start; }
+  .btns { flex-direction: row; flex-wrap: wrap; }
+  .f { padding: .8rem 1.6rem; border-radius: .6rem; background: var(--card); color: var(--fg); font-size: 1.35rem; border: .25rem solid transparent; font-family: inherit; outline: none; }
+  .f.on { border-color: var(--focus); box-shadow: 0 0 0 .25rem var(--focus); }
+  input.f { width: 30rem; }
+  .fp { font-family: monospace; font-size: 1.15rem; word-break: break-all; background: var(--card); padding: 1rem 1.2rem; border-radius: .6rem; margin: 1rem 0; line-height: 1.5; }
+  .spin { display: inline-block; width: 1.3rem; height: 1.3rem; border: .2rem solid var(--dim); border-top-color: var(--focus); border-radius: 50%; animation: s 1s linear infinite; vertical-align: middle; margin-right: .6rem; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main id="m"></main>
+<script>
+// Einrichtung der TV-App: Server im Netz suchen oder Adresse eingeben; bei https die CA zeigen (Fingerabdruck vergleichen).
+// Bedienung nur mit dem Steuerkreuz: Pfeile wechseln zwischen den Schaltflächen, OK wählt, Zurück wie angegeben.
+const DE = /^de\b/i.test(navigator.language || '');
+const EN = {
+  'Unforget im Netz suchen …': 'Searching the network for Unforget …',
+  'Unforget-Server wählen': 'Choose your Unforget server',
+  'Kein Unforget-Server gefunden.': 'No Unforget server found.',
+  'Der Server muss eingeschaltet sein und im selben Netz wie der Fernseher hängen (Unforget 1.3 oder neuer).': 'The server must be switched on and on the same network as the TV (Unforget 1.3 or newer).',
+  'Erneut suchen': 'Search again', 'Adresse eingeben': 'Enter address', 'Verbinden': 'Connect', 'Zurück': 'Back',
+  'Adresse des Servers': 'Server address', 'z. B. 192.168.1.20 oder 192.168.1.20:8080': 'e.g. 192.168.1.20 or 192.168.1.20:8080',
+  'Wird geprüft …': 'Checking …', 'Unter dieser Adresse antwortet kein Unforget-Server (1.3 oder neuer).': 'No Unforget server (1.3 or newer) answers at this address.',
+  'Sichere Verbindung': 'Secure connection',
+  'Der Server verschlüsselt mit einem eigenen Zertifikat. Vergleiche den Fingerabdruck mit Einstellungen → Sichere Verbindung (am PC oder Handy):': 'The server encrypts with its own certificate. Compare the fingerprint with Settings → Secure connection (on your PC or phone):',
+  'Stimmt – sicher verbinden': 'Matches – connect securely', 'Ohne Verschlüsselung': 'Without encryption',
+  'Server nicht erreichbar': 'Server not reachable', 'Ist der Server eingeschaltet und der Fernseher im selben Netz?': 'Is the server switched on and the TV on the same network?',
+  'Erneut versuchen': 'Try again', 'Anderer Server': 'Other server',
+  'Server zu alt': 'Server too old', 'Für den Fernseher braucht der Server Unforget 1.3 oder neuer.': 'The TV needs Unforget 1.3 or newer on the server.',
+  'Zertifikat passt nicht': 'Certificate does not match',
+  'Der Server zeigt ein Zertifikat, das nicht zur gemerkten Verbindung passt. Wurde die sichere Verbindung am Server neu eingerichtet? Dann hier neu einrichten.': 'The server presents a certificate that does not match the saved connection. Was the secure connection set up again on the server? Then set it up again here.',
+  'Neu einrichten': 'Set up again', 'Version {0}': 'Version {0}', 'Beenden': 'Exit',
+};
+const T = (s, ...a) => (DE ? s : EN[s] || s).replace(/\{(\d)\}/g, (_, i) => a[i]);
+document.documentElement.lang = DE ? 'de' : 'en';
+const B = window.UfSetup;
+const m = document.getElementById('m');
+const h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v); } e.append(...kids.flat().filter(k => k != null)); return e; };
+const btn = (label, fn) => h('button', { class: 'f', onclick: fn }, label);
+
+let back = null, idx = 0;
+const focusables = () => [...m.querySelectorAll('.f')];
+const paint = () => focusables().forEach((e, i) => e.classList.toggle('on', i === idx));
+function view(nodes, onBack, first = 0) {
+  m.replaceChildren(h('div', { class: 'brand' }, 'Unforget'), ...nodes.filter(n => n != null));
+  back = onBack; idx = first; paint();
+}
+window.setupBack = () => { if (back) { back(); return true; } return false; };
+addEventListener('keydown', e => {
+  const f = focusables(), cur = f[idx];
+  if (cur && cur.tagName === 'INPUT' && document.activeElement === cur) {
+    // Tippen im Feld: Pfeile hoch/runter verlassen das Feld, OK = Verbinden
+    if (e.key === 'Enter') { e.preventDefault(); cur.blur(); cur.dispatchEvent(new Event('go')); return; }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    cur.blur();
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') idx = Math.min(f.length - 1, idx + 1);
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') idx = Math.max(0, idx - 1);
+  else if (e.key === 'Enter') {
+    if (!cur) return;
+    e.preventDefault();
+    if (cur.tagName === 'INPUT') { cur.focus(); B.keyboard(); } else cur.click();
+    return;
+  } else return;
+  e.preventDefault(); paint();
+  f[idx]?.scrollIntoView({ block: 'nearest' });
+});
+
+function searching() {
+  view([h('h1', {}, h('span', { class: 'spin' }), T('Unforget im Netz suchen …'))], B.current() ? () => B.retry() : null);
+  B.scan();
+}
+window.onScan = list => {
+  const items = list.map(s => btn(`${s.host}  ·  ${T('Version {0}', s.version)}`, () => probe(s.base)));
+  view([
+    h('h1', {}, list.length ? T('Unforget-Server wählen') : T('Kein Unforget-Server gefunden.')),
+    list.length ? null : h('p', { class: 'dim' }, T('Der Server muss eingeschaltet sein und im selben Netz wie der Fernseher hängen (Unforget 1.3 oder neuer).')),
+    h('div', { class: 'list' }, items, btn(T('Adresse eingeben'), () => manual()), btn(T('Erneut suchen'), searching)),
+  ], B.current() ? () => B.retry() : null);
+};
+
+function manual(prev = '', err = '') {
+  const inp = h('input', { class: 'f', type: 'text', inputmode: 'url', autocomplete: 'off', placeholder: T('z. B. 192.168.1.20 oder 192.168.1.20:8080') });
+  inp.value = prev;
+  inp.addEventListener('go', () => probe(inp.value));
+  view([
+    h('h1', {}, T('Adresse des Servers')),
+    err ? h('p', { class: 'dim' }, err) : null,
+    h('div', { class: 'list' }, inp, h('div', { class: 'btns' }, btn(T('Verbinden'), () => probe(inp.value)), btn(T('Zurück'), searching))),
+  ], searching);
+}
+
+let lastInput = '';
+function probe(addr) {
+  lastInput = addr;
+  view([h('h1', {}, h('span', { class: 'spin' }), T('Wird geprüft …'))], null);
+  B.probe(addr);
+}
+window.onProbe = r => {
+  if (!r.ok) return manual(lastInput, T('Unter dieser Adresse antwortet kein Unforget-Server (1.3 oder neuer).'));
+  if (!r.fp) return B.use(false);
+  view([
+    h('h1', {}, T('Sichere Verbindung')),
+    h('p', {}, T('Der Server verschlüsselt mit einem eigenen Zertifikat. Vergleiche den Fingerabdruck mit Einstellungen → Sichere Verbindung (am PC oder Handy):')),
+    h('div', { class: 'fp' }, r.fp),
+    h('div', { class: 'btns' }, btn(T('Stimmt – sicher verbinden'), () => B.use(true)), btn(T('Ohne Verschlüsselung'), () => B.use(false)), btn(T('Zurück'), searching)),
+  ], searching);
+};
+
+function message(title, text, btns) {
+  view([h('h1', {}, title), h('p', { class: 'dim' }, text), B.current() ? h('p', { class: 'dim' }, B.current().replace(/^https?:\/\//, '')) : null, h('div', { class: 'btns' }, btns)], null);
+}
+const mode = location.hash.slice(1);
+if (mode === 'offline') message(T('Server nicht erreichbar'), T('Ist der Server eingeschaltet und der Fernseher im selben Netz?'), [btn(T('Erneut versuchen'), () => B.retry()), btn(T('Anderer Server'), searching), btn(T('Beenden'), () => B.exit())]);
+else if (mode === 'old') message(T('Server zu alt'), T('Für den Fernseher braucht der Server Unforget 1.3 oder neuer.'), [btn(T('Erneut versuchen'), () => B.retry()), btn(T('Anderer Server'), searching)]);
+else if (mode === 'cert') message(T('Zertifikat passt nicht'), T('Der Server zeigt ein Zertifikat, das nicht zur gemerkten Verbindung passt. Wurde die sichere Verbindung am Server neu eingerichtet? Dann hier neu einrichten.'), [btn(T('Neu einrichten'), () => { B.forget(); searching(); }), btn(T('Erneut versuchen'), () => B.retry())]);
+else searching();
+</script>
+</body>
+</html>

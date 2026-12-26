@@ -147,6 +147,13 @@ const MEMBER: &[(&str, A)] = &[
     // (target_move lässt Mitgliedern nur kind „phone“, Pfad mit Schreibrecht)
     ("dirs_list", A::No),
     ("target_move", A::Phone("device")),
+    // 1.3 Auf Fernseher abspielen: nur sichtbare Fotos; Sitzungen anderer Konten sieht/steuert der Befehl nicht
+    // (cast/mod.rs); Fernseher von Hand eintragen ja, entfernen nur der Verwalter
+    ("cast_devices", A::No),
+    ("cast_add_ip", A::No),
+    ("cast_start", A::See("ids")),
+    ("cast_ctl", A::No),
+    ("cast_status", A::No),
 ];
 
 fn nums(args: &Value, key: &str) -> Vec<i64> {
@@ -226,6 +233,8 @@ pub fn event_for(s: &Scope, event: &str, payload: &Value) -> Value {
             Err(_) => Value::Null,
         },
         e if NAMED.contains(&e) && !s.admin => redact(payload),
+        // 1.3: Fernseher-Wiedergabe nur an das Konto, das sie gestartet hat (und Verwalter)
+        "cast-status" if !s.admin && payload.get("owner").and_then(Value::as_i64) != Some(s.account) => Value::Null,
         _ => payload.clone(),
     }
 }

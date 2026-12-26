@@ -1,0 +1,14 @@
+<en-US>
+New in 1.3:
+• Show on TV: send a photo or a slideshow (with videos) to a TV or streamer on your home network, with pause, next and stop
+• Add a TV by IP address if it is not found automatically
+• Sign in the new Unforget TV app: Settings → Account → Sign in a TV
+• Smaller fixes and translations
+</en-US>
+<de-DE>
+Neu in 1.3:
+• Auf Fernseher zeigen: Foto oder Diashow (mit Videos) an einen Fernseher oder Streamer im Heimnetz schicken, mit Pause, Weiter und Stopp
+• Fernseher per IP-Adresse hinzufügen, wenn er nicht gefunden wird
+• Die neue Unforget-TV-App anmelden: Einstellungen → Konto → Fernseher anmelden
+• Kleinere Fehlerbehebungen und Übersetzungen
+</de-DE>

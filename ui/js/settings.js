@@ -307,6 +307,8 @@ const SettingsView = (() => {
       ] },
       // Browser (Server): Konto – Name, Passwort, Abmelden
       Api.server ? { id: 'account', title: T('Konto'), desc: T('Name, Passwort, Abmelden'), body: () => [h('div', { id: 'setAccount' })] } : null,
+      // 1.3 Server: HTTPS mit eigener Zertifizierungsstelle, Zertifikat je Gerät (secure.js)
+      Api.server ? { id: 'https', title: T('Sichere Verbindung'), desc: T('HTTPS, Zertifikat für dieses Gerät'), body: () => [h('div', { id: 'setHttps' })] } : null,
       // 0.4: Windows-App mit einem Server verbinden, Bibliothek umziehen (server.js)
       Api.desktop && !App.mobile ? { id: 'server', title: T('Server'), desc: T('Server im Haus verbinden, Bibliothek umziehen'), body: () => [h('div', { id: 'setServer' })] } : null,
       { id: 'about', title: T('Über'), desc: T('Version, Updates, Lizenzen, Problem melden'), body: () => [
@@ -337,11 +339,12 @@ const SettingsView = (() => {
       g.desc = T('Darstellung, Sprache');
       const body = g.body;
       g.body = () => body().slice(0, 4);
-      S.splice(0, S.length, ...S.filter(x => ['general', 'account', 'about'].includes(x.id)));
+      S.splice(0, S.length, ...S.filter(x => ['general', 'account', 'https', 'about'].includes(x.id)));
     }
     layout(S);
     if (typeof Account !== 'undefined') Account.render(document.getElementById('setAccount'));
     if (document.getElementById('setUpdate')) Update.render(document.getElementById('setUpdate'));
+    if (document.getElementById('setHttps')) Secure.render(document.getElementById('setHttps'));
     if (pendingAnchor) { const a = pendingAnchor; pendingAnchor = null; setTimeout(() => document.getElementById(a)?.scrollIntoView({ block: 'start' }), 50); }
   }
 
@@ -423,6 +426,7 @@ const SettingsView = (() => {
     box.replaceChildren(showSearch ? h('div', { class: 'set-top' }, search) : '', h('div', { class: 'set-wrap' }, nav, main));
     if (typeof Account !== 'undefined') Account.render(document.getElementById('setAccount'));
     if (document.getElementById('setUpdate')) Update.render(document.getElementById('setUpdate'));
+    if (document.getElementById('setHttps')) Secure.render(document.getElementById('setHttps'));
     if (typeof ServerUI !== 'undefined') ServerUI.render(document.getElementById('setServer'));
   }
 

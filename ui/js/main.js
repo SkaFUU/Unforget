@@ -154,6 +154,8 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     $('#moreSheet').onclick = e => { if (e.target === e.currentTarget) e.currentTarget.hidden = true; };
     document.querySelectorAll('#moreSheet [data-go]').forEach(b => { b.onclick = () => show(b.dataset.go); });
     Theme.onChange(() => { if (App.view === 'settings') SettingsView.render(); });
+    // 1.3 Browser am Server, sicher verbunden (HTTPS/localhost): als App installierbar (sw.js speichert nichts)
+    if (Api.server && window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 
     $('#tlAdd').onclick = () => SettingsView.addFolder();
     $('#tlBackup').onclick = () => show('backup');
@@ -309,6 +311,8 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     // neue Fotos (schneller Weg: Kamera am Handy, neue Datei im Ordner am PC/Server): Raster sofort, der Rest gebündelt.
     // Das Raster hält dabei die Stelle (wer oben ist, sieht das neue Foto oben; wer weiter unten ist, bleibt dort).
     await Api.listen('library-new', () => Timeline.reload());
+    // 1.3: laufende Fernseher-Wiedergabe (Fernbedienung unten rechts)
+    Cast.init();
     // Windows: Fenster zum ersten Mal geschlossen -> einmal fragen, ob Unforget im Hintergrund weiterlaufen soll
     if (Api.desktop) await Api.listen('bg-ask', askBackground);
     // Updates: einmal fragen, dann nur nach Zustimmung automatisch (nicht beim Testen mit UNFORGET_VIEW).

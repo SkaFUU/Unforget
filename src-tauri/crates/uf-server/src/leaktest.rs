@@ -40,7 +40,7 @@ fn no_leaks_between_accounts() {
     let host = Arc::new(ServerHost { data: data.clone(), res: dir.clone(), subs: Mutex::new(vec![]) });
     let app = AppHandle::new(host.clone());
     uf_app::init(&app).unwrap();
-    let srv = Srv { app: app.clone(), host, auth: auth::Auth::load(&data), ui: dir.clone(), allow: vec![], upd: Arc::new(crate::update::Updater::load(&data)) };
+    let srv = Srv { app: app.clone(), host, auth: auth::Auth::load(&data), ui: dir.clone(), allow: vec![], upd: Arc::new(crate::update::Updater::load(&data)), https: crate::https::Https::with_port(&data, "127.0.0.1:1", &[], 0), tv: crate::tv::Tv::load(&data) };
     // Konten
     let code = srv.auth.setup_code.lock().clone().unwrap();
     let s_admin = srv.auth.setup("1.1.1.1", &code, "Michael", "verwalter-1").unwrap();

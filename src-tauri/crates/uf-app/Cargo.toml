@@ -25,6 +25,9 @@ http = "1"
 smb2 = "0.43"
 base64 = "0.22"
 blake3 = "1"
+# 1.3 Cast: TLS zum Fernseher (Port 8009, selbst ausgestellte Zertifikate), Zufall fuer die Zugangsmarken
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+getrandom = "0.3"
 
 # 1.2.1 Netzlaufwerke einrichten (winmap.rs): Laufwerke verbinden, Anmeldung speichern, Beschriftung im Explorer
 [target.'cfg(windows)'.dependencies]
@@ -33,3 +36,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkMana
 # PC/Server: Bibliotheksordner ueberwachen (neue Dateien sofort in der Galerie, watch.rs); am Handy meldet Android
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+
+[dev-dependencies]
+# 1.3 Cast: Zertifikat fuer den Fake-Fernseher im Test
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

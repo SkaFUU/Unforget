@@ -1,6 +1,6 @@
 [package]
 name = "uf-server"
-version = "1.2.13"
+version = "1.3.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Unforget Server-Edition: ohne Bildschirm (Linux), Browser-Oberflaeche mit Anmeldung, nur LAN/VPN"
@@ -24,6 +24,13 @@ blake3 = "1"
 # 0.4.3 Update-Prüfung (latest.json) und Ortszeit des nächtlichen Fensters
 ureq = "3"
 chrono = "0.4"
+# 1.3 HTTPS mit eigener lokaler CA (https.rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
+ring = "0.17"
+getrandom = "0.3"
+# 1.4 Fernseher koppeln: QR-Code mit dem Kopplungs-Code (tv.rs)
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 # 1.1.0 (A9 M2): SIGTERM/SIGINT abfangen (docker stop, Strg+C) und sauber beenden
 [target.'cfg(unix)'.dependencies]

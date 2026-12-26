@@ -217,6 +217,7 @@ const Files = (() => {
     menu = h('div', { class: 'ctxmenu' },
       one ? null : h('div', { class: 'cm-head' }, T('{0} ausgewählt', n(ids.length))),
       ...Share.appItems(ids).map(([l, fn, hint]) => item(l, fn, hint)),
+      photo ? item(T('Auf Fernseher zeigen …'), () => Cast.pick(ids, 0), T('Über Google Cast, z. B. Chromecast oder Google TV')) : null,
       // Dokumente öffnet „Öffnen“ in Unforget (große Ansicht); hier das eigene Programm bzw. die Datei im Browser
       one && Api.can.open ? item(Api.can.share ? T('Öffnen mit …') : doc ? T('Mit Programm öffnen') : T('Öffnen'), () => open(ids[0])) : null,
       one && doc && Api.server ? item(T('Datei öffnen'), () => open(ids[0]), T('Im Browser öffnen bzw. herunterladen')) : null,

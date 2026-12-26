@@ -2,6 +2,7 @@
 // uf-Protokoll. Huellen: Tauri (src-tauri/src, PC und Handy) und unforget-server (crates/uf-server, Linux + Browser).
 // Beide rufen die Befehle ueber `dispatch` (Name + JSON) auf; die Huelle ist nur ein `Host` (host.rs).
 pub mod bg;
+pub mod cast;
 pub mod cmd;
 pub mod filenet;
 pub mod fview;
@@ -869,6 +870,13 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "move_start" => servermove::move_start::call(app, args),
         "move_status" => servermove::move_status::call(app, args),
         "move_cancel" => servermove::move_cancel::call(app, args),
+        // 1.3 Auf Fernseher abspielen
+        "cast_devices" => cast::cast_devices::call(app, args),
+        "cast_add_ip" => cast::cast_add_ip::call(app, args),
+        "cast_remove_ip" => cast::cast_remove_ip::call(app, args),
+        "cast_start" => cast::cast_start::call(app, args),
+        "cast_ctl" => cast::cast_ctl::call(app, args),
+        "cast_status" => cast::cast_status::call(app, args),
         _ => return None,
     })
 }
@@ -1123,4 +1131,10 @@ pub const COMMANDS: &[&str] = &[
     "fm_trash_restore",
     "fm_trash_purge",
     "fm_open",
+    "cast_devices",
+    "cast_add_ip",
+    "cast_remove_ip",
+    "cast_start",
+    "cast_ctl",
+    "cast_status",
 ];

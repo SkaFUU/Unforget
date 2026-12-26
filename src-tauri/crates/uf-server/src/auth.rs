@@ -84,7 +84,7 @@ pub struct Auth {
 }
 
 /// Sitzungskennung nur als Hash speichern (die Datei verrät keine gültige Sitzung)
-fn skey(sid: &str) -> String {
+pub(crate) fn skey(sid: &str) -> String {
     blake3::hash(sid.as_bytes()).to_hex().to_string()
 }
 
@@ -92,7 +92,7 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     uf_core::syncwire::new_key()[..n].iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -172,11 +172,11 @@ impl Auth {
         !self.accounts.lock().0.is_empty()
     }
 
-    fn locked(&self, ip: &str) -> bool {
+    pub(crate) fn locked(&self, ip: &str) -> bool {
         let f = self.fails.lock();
         matches!(f.get(ip), Some((n, t)) if *n >= MAX_FAILS && t.elapsed() < LOCK)
     }
-    fn fail(&self, ip: &str) {
+    pub(crate) fn fail(&self, ip: &str) {
         let mut f = self.fails.lock();
         let e = f.entry(ip.to_string()).or_insert((0, Instant::now()));
         if e.1.elapsed() >= LOCK {
@@ -195,7 +195,32 @@ impl Auth {
         }
     }
 
-    fn new_session(&self, account: i64) -> String {
+    /// 1.4 Fernseher: Sitzung verlängern, solange er benutzt wird (höchstens einmal am Tag auf die Platte)
+    pub(crate) fn renew(&self, sid: &str) {
+        let changed = match self.sessions.lock().get_mut(&skey(sid)) {
+            Some((_, t)) if now_ms().saturating_sub(*t) > 24 * 3600 * 1000 => {
+                *t = now_ms();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.save_sessions();
+        }
+    }
+
+    /// 1.4: gibt es die Sitzung (nach Hash) noch? – für die Liste der Fernseher
+    pub(crate) fn has_key(&self, key: &str) -> bool {
+        self.sessions.lock().get(key).is_some_and(|(_, t)| now_ms().saturating_sub(*t) < SESSION.as_millis() as u64)
+    }
+
+    /// 1.4: Sitzung (nach Hash) beenden – Fernseher abmelden
+    pub(crate) fn end_key(&self, key: &str) {
+        self.sessions.lock().remove(key);
+        self.save_sessions();
+    }
+
+    pub(crate) fn new_session(&self, account: i64) -> String {
         let id = random_hex(24);
         {
             let mut s = self.sessions.lock();

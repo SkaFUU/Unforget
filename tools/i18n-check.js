@@ -13,9 +13,10 @@ const add = s => { if (s && /[A-Za-zÄÖÜäöüß]/.test(s)) keys.add(s.trim())
 const unq = s => s.replace(/\\n/g, '\n').replace(/\\'/g, "'").replace(/\\"/g, '"');
 
 // 1. T('…') in den Skripten (auch T(a ? '…' : '…'))
-for (const f of fs.readdirSync(path.join(ui, 'js'))) {
-  if (f === 'i18n.js') continue;
-  const code = fs.readFileSync(path.join(ui, 'js', f), 'utf8');
+// 1.4: auch die Fernseher-Seite (ui/tv)
+for (const f of [...fs.readdirSync(path.join(ui, 'js')).map(n => path.join('js', n)), ...fs.readdirSync(path.join(ui, 'tv')).filter(n => n.endsWith('.js')).map(n => path.join('tv', n))]) {
+  if (f.endsWith('i18n.js')) continue;
+  const code = fs.readFileSync(path.join(ui, f), 'utf8');
   for (const m of code.matchAll(/\bT\(\s*((?:'(?:[^'\\]|\\.)*'\s*(?:[,)?:]|$)|[^)'"]*\?\s*'(?:[^'\\]|\\.)*'\s*:\s*'(?:[^'\\]|\\.)*'))/g)) {
     for (const s of m[1].matchAll(/'((?:[^'\\]|\\.)*)'/g)) add(unq(s[1]));
   }

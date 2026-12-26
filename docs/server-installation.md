@@ -12,6 +12,8 @@ Für den Zugriff von unterwegs nimmst du dein VPN (WireGuard, Tailscale).
 |---|---|
 | 8080 | Browser-Oberfläche (`--listen`) |
 | 47833 | Abgleich mit den Handys |
+| 8443 | Sichere Verbindung (HTTPS, ab 1.3, nur wenn eingeschaltet; anderer Port: `UNFORGET_HTTPS_PORT`) |
+| 47834 | Fernseher holt Fotos und Videos vom Server („Auf Fernseher zeigen“, ab 1.3; belegt → freier Port) |
 
 ## Proxmox: eine Zeile (empfohlen)
 
@@ -131,8 +133,10 @@ Foto-Ordner fügst du dort als `/fotos` hinzu.
   können; zum Aufräumen, Umbenennen und Löschen auch schreiben. Am einfachsten setzt du `PUID`/`PGID` auf den Besitzer
   der Fotos (`id -u`, `id -g` bzw. `ls -n /pfad/zu/den/fotos`). Den Datenordner übergibt der Container beim Start
   selbst an diesen Benutzer.
-- **`network_mode: host`** ist nötig, damit Handys den Server unter seiner echten Adresse finden. Ports: 8080
-  (Browser) und 47833 (Handys).
+- **`network_mode: host`** ist nötig, damit Handys den Server unter seiner echten Adresse finden und der Server
+  Fernseher im Netz findet („Auf Fernseher zeigen“, ab 1.3). Ports: 8080 (Browser), 47833 (Handys) und – nur wenn
+  eingeschaltet – 8443 (sichere Verbindung, siehe unten). Anderer HTTPS-Port: `UNFORGET_HTTPS_PORT` unter
+  `environment:` setzen.
 - **Healthcheck:** `docker compose ps` zeigt `healthy`, sobald der Server antwortet.
 - **Update:** `docker compose pull && docker compose up -d` im Ordner mit `docker-compose.yml`. Der Datenordner
   bleibt. Der Knopf „Jetzt aktualisieren“ im Browser zeigt im Container nur diesen Befehl.
@@ -164,6 +168,56 @@ Foto-Ordner fügst du dort als `/fotos` hinzu.
    docker compose up -d
    ```
    (Nicht `docker exec … --pair`: das startet einen zweiten Server neben dem laufenden.)
+
+## Sichere Verbindung (HTTPS, ab 1.3)
+
+Standardmäßig spricht der Browser mit dem Server über `http://` – im eigenen Netz in Ordnung, aber unverschlüsselt.
+Unter **Einstellungen → Sichere Verbindung** schaltet der Verwalter HTTPS ein. Der Server legt dafür eine eigene,
+lokale Zertifizierungsstelle an (10 Jahre gültig) und ein Server-Zertifikat für seine Namen und Adressen (2 Jahre,
+erneuert sich selbst). Erreichbar ist er dann zusätzlich unter `https://<Server-Adresse>:8443`; `http://` bleibt.
+
+- **Einmal je Gerät:** Auf jedem Gerät, das HTTPS nutzen soll, unter **Einstellungen → Sichere Verbindung** das
+  Zertifikat herunterladen und installieren. Die Anleitung für Android, iPhone, Windows und Mac steht dort. Wer
+  sichergehen will, vergleicht den angezeigten Fingerabdruck (SHA-256) mit dem auf einem schon eingerichteten Gerät.
+- **Ausschalten** trennt offene HTTPS-Verbindungen sofort. Zertifikate bleiben im Datenordner (`https/`) und gelten
+  beim Wiedereinschalten weiter.
+- **Als App installieren:** Über HTTPS lässt sich die Oberfläche im Browser als App anlegen („Zum Startbildschirm“).
+  Dabei wird nichts von deinen Fotos im Browser gespeichert.
+- Nur im eigenen Netz bzw. über VPN – auch mit HTTPS keine Portfreigabe ins Internet.
+
+## Auf Fernseher zeigen (Google Cast, ab 1.3)
+
+Fotos und Videos lassen sich auf Fernseher mit Google Cast zeigen (Chromecast, Google TV, viele Smart-TVs): in der
+großen Ansicht über **⋮ → Auf Fernseher zeigen …** oder für eine Auswahl über das Kontextmenü, auf Wunsch als
+Diashow. Im Browser schickt der **Server** die Fotos an den Fernseher, in der App das Gerät selbst.
+
+- Der Fernseher holt die Bilder über einen Link mit einem zufälligen Schlüssel, der nur 4 Stunden gilt und nur im
+  eigenen Netz funktioniert. Bilder gehen höchstens in 3840 Pixeln (4K) hinüber. Dafür öffnet der Server Port
+  47834 (der Fernseher verbindet sich dorthin); eine Firewall zwischen Fernseher und Server muss ihn durchlassen.
+- **Videos** gehen unverändert hinüber, ohne Umwandeln. Was der Fernseher nicht abspielen kann (oft HEVC/H.265 bei
+  älteren Chromecasts), meldet Unforget mit einem Hinweis und springt in der Diashow zum nächsten.
+- Lautsprecher ohne Bildschirm (z. B. Nest Mini, AV-Receiver) erscheinen nicht in der Liste.
+- Findet die Suche keinen Fernseher (Gäste-WLAN, getrennte Netze, Docker ohne `network_mode: host`), hilft
+  **„TV-IP eingeben …“** mit der IP-Adresse aus den Netzwerk-Einstellungen des Fernsehers.
+
+## Fernseher-App (Android TV / Google TV, ab 1.3)
+
+Statt vom Handy aus zu „casten“ kann der Fernseher die Fotos auch selbst durchblättern – nur mit der Fernbedienung
+(Steuerkreuz, OK, Zurück). Die App „Unforget TV“ zeigt Zuletzt, Ordner und Jahre, ein Raster je Ordner und eine
+Vollbild-Ansicht mit Diashow (5, 10 oder 20 Sekunden; läuft im Kreis). OK zeigt Datum und Dateiname und hält an.
+
+- **Server finden:** Beim ersten Start sucht die App im eigenen Netz (gleiches /24) nach Unforget-Servern auf
+  Port 8080. Läuft der Server auf einem anderen Port oder in einem anderen Netz: **„Adresse eingeben“**.
+- **Anmelden:** Der Fernseher zeigt einen 6-stelligen Code und einen QR-Code (10 Minuten gültig). Am Handy oder PC
+  unter **Einstellungen → Konto → Fernseher anmelden** den Code eingeben oder den QR-Code scannen. Der Fernseher
+  bekommt die Rechte des Kontos, das ihn angemeldet hat, und bleibt angemeldet. Dort steht auch die Liste der
+  Fernseher, die sich einzeln abmelden lassen.
+- **HTTPS:** Ist die sichere Verbindung eingeschaltet, zeigt die App beim Einrichten den Fingerabdruck der
+  Zertifizierungsstelle. Stimmt er mit **Einstellungen → Sichere Verbindung** überein, merkt sich die App das
+  Zertifikat und verbindet sich über Port 8443. Ein Zertifikat muss am Fernseher nicht installiert werden.
+- **Server aus:** Die App meldet „Server nicht erreichbar“ mit **Erneut versuchen**; die Anmeldung bleibt erhalten.
+- Ohne die App geht es auch im Browser des Fernsehers: `http://<Server-Adresse>:8080/tv`.
+- Die Seite lädt Vorschaubilder sparsam (höchstens 3 gleichzeitig) und in der Diashow nur das nächste Bild vorab.
 
 ## Freigaben im Windows-Netz (NAS, ab 0.4, nur LXC/Debian)
 
