@@ -623,6 +623,19 @@ fn handle(srv: &Srv, mut req: Request) {
         let _ = req.respond(static_file(srv, &path));
         return;
     }
+    // 1.4: leerer Rahmen für Dokumente (docview.js) – nichts Geheimes darin; einbetten nur in eigene Seiten
+    if path == "/uf/docframe" {
+        let csp = format!("{}; frame-ancestors 'self'", uf_app::protocol::DOCFRAME_CSP);
+        let r = Response::from_string(uf_app::protocol::DOCFRAME_HTML)
+            .with_header(header("Content-Type", "text/html; charset=utf-8"))
+            .with_header(header("Content-Security-Policy", &csp))
+            .with_header(header("Cache-Control", "no-cache"))
+            .with_header(header("X-Content-Type-Options", "nosniff"))
+            .with_header(header("X-Frame-Options", "SAMEORIGIN"))
+            .with_header(header("Referrer-Policy", "no-referrer"));
+        let _ = req.respond(r);
+        return;
+    }
     // 1.2.12 Kopieren aus der Server-Ansicht der PC-App: nur mit Einmal-Schlüssel (copyticket), ohne Anmeldung.
     // Ohne i: Namen und Größen; mit i: das Original Nummer i (Rechte wurden beim Ausstellen geprüft)
     if path == "/uf/ticket" {
@@ -1015,7 +1028,8 @@ fn handle(srv: &Srv, mut req: Request) {
     }
     drop(slot);
     // Oberflaeche
-    let _ = req.respond(static_file(srv, &path));
+    let inm = req.headers().iter().find(|h| h.field.equiv("If-None-Match")).map(|h| h.value.as_str().to_string());
+    let _ = req.respond(static_file_inm(srv, &path, inm.as_deref()));
 }
 
 fn json_body(req: &mut Request, max: u64) -> Option<Value> {
@@ -1630,6 +1644,12 @@ fn public_tv(path: &str) -> bool {
 }
 
 fn static_file(srv: &Srv, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    static_file_inm(srv, path, None)
+}
+
+/// inm = If-None-Match des Browsers: passt das Kennzeichen (Größe + Änderungszeit), nur 304 – die 8 MB des
+/// Dokument-Betrachters (vendor/odr) kommen so nur einmal über die Leitung (1.4)
+fn static_file_inm(srv: &Srv, path: &str, inm: Option<&str>) -> Response<std::io::Cursor<Vec<u8>>> {
     let path = if path == "/favicon.ico" { "/icons/favicon.ico" } else { path };
     let rel = if path == "/" || path.is_empty() { "index.html" } else { path.trim_start_matches('/') };
     let rel = percent_decode(rel);
@@ -1638,6 +1658,15 @@ fn static_file(srv: &Srv, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         return text(400, "Pfad nicht erlaubt");
     }
     let file = srv.ui.join(p);
+    let tag = std::fs::metadata(&file).ok().map(|m| {
+        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+        format!("\"{:x}-{:x}\"", m.len(), t)
+    });
+    if let (Some(tag), Some(inm)) = (&tag, inm) {
+        if inm.split(',').any(|x| x.trim() == tag) {
+            return secure(Response::from_data(Vec::new()).with_status_code(304).with_header(header("ETag", tag)).with_header(header("Cache-Control", "no-cache")));
+        }
+    }
     let Ok(data) = std::fs::read(&file) else { return text(404, "nicht gefunden") };
     let ct = match file.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" => "text/html; charset=utf-8",
@@ -1650,10 +1679,15 @@ fn static_file(srv: &Srv, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         "json" => "application/json",
         "webmanifest" => "application/manifest+json",
         "woff2" => "font/woff2",
+        "wasm" => "application/wasm",
         "onnx" | "bin" => "application/octet-stream",
         _ => "application/octet-stream",
     };
-    secure(Response::from_data(data).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", "no-cache")))
+    let r = secure(Response::from_data(data).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", "no-cache")));
+    match tag {
+        Some(t) => r.with_header(header("ETag", &t)),
+        None => r,
+    }
 }
 
 /// Server-Sent Events: Kopf selbst schreiben und jedes Ereignis sofort schicken (alle 20 s ein Lebenszeichen)

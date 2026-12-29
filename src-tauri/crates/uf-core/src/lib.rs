@@ -31,7 +31,6 @@ pub mod motion;
 pub mod nas;
 pub mod ocr;
 // 1.1 A5: Word/Excel ansehen
-pub mod officeview;
 pub mod organize;
 pub mod orient;
 pub mod packs;

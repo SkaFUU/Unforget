@@ -199,27 +199,6 @@ fn layer_line(x: &Value) -> Option<uf_core::docs::LayerLine> {
     Some(uf_core::docs::LayerLine { text: x.get("text")?.as_str()?.to_string(), cx: f("cx")?, cy: f("cy")?, lw: f("lw")?, lh: f("lh")?, angle: f("angle").unwrap_or(0.0) })
 }
 
-/// 1.1 A5: Word/Excel-Dokument der Bibliothek ansehen – Word als HTML, Tabelle je Blatt (sheet, sonst das erste).
-/// Sichtbarkeit am Server: guard A::See("id")
-#[uf_cmd::command]
-pub async fn docs_office(state: State<'_, AppState>, id: i64, sheet: Option<usize>) -> R<Value> {
-    let db = state.db.clone();
-    crate::async_runtime::spawn_blocking(move || -> anyhow::Result<Value> {
-        let p = uf_core::library::asset_path(&db.conn()?, id)?;
-        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if uf_core::officeview::SHEET.contains(&ext.as_str()) {
-            Ok(serde_json::json!({ "sheet": uf_core::officeview::sheet(&p, sheet.unwrap_or(0))? }))
-        } else if uf_core::officeview::WORD.contains(&ext.as_str()) {
-            Ok(serde_json::json!({ "doc": uf_core::officeview::word(&p, &ext)? }))
-        } else {
-            anyhow::bail!("Dieses Format kann Unforget nicht anzeigen.")
-        }
-    })
-    .await
-    .map_err(err)?
-    .map_err(err)
-}
-
 /// Anzeige drehen (nur in Unforget, die Datei bleibt): deg = neue Lage der Seite; None = wieder automatisch
 #[uf_cmd::command]
 pub async fn docs_rotate(state: State<'_, AppState>, id: i64, page: usize, deg: Option<u32>) -> R<()> {

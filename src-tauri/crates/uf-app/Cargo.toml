@@ -38,5 +38,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkMana
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 
 [dev-dependencies]
+# 1.4: Hash der Rahmen-Richtlinie im Test
+sha2 = "0.10"
 # 1.3 Cast: Zertifikat fuer den Fake-Fernseher im Test
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

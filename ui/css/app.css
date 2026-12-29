@@ -1308,14 +1308,15 @@ html.mobile .tool-tabs button { flex:none; }
 .xv-title b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .xv-title .hint { color:#aaa; font-size:13px; }
 .xv-count { color:#ccc; font-size:13px; flex:none; }
-.xv-stage { flex:1; min-height:0; overflow:auto; display:flex; align-items:center; justify-content:center; }
+.xv-stage { flex:1; min-height:0; overflow:auto; display:flex; align-items:center; justify-content:center; touch-action:pan-x pan-y; }
 .xv-img { max-width:100%; max-height:100%; object-fit:contain; cursor:zoom-in; }
 .xv.zoom .xv-stage { display:block; }
 .xv.zoom .xv-img { max-width:none; max-height:none; cursor:zoom-out; }
 .xv-video { max-width:100%; max-height:100%; }
 .xv-stage.pdf { display:block; background:#2a2c30; }
-.xv-pages { display:flex; flex-direction:column; align-items:center; gap:12px; padding:12px; }
-.xv-pages img { width:min(100%, 1000px); background:#fff; box-shadow:0 2px 10px #0008; min-height:200px; }
+/* --z: Zoom mit zwei Fingern (extview.js pinchZoom) */
+.xv-pages { width:calc(100% * var(--z, 1)); display:flex; flex-direction:column; align-items:center; gap:12px; padding:12px; }
+.xv-pages img { width:min(100%, 1000px * var(--z, 1)); background:#fff; box-shadow:0 2px 10px #0008; min-height:200px; }
 .xv-msg { color:#ccc; padding:24px; text-align:center; }
 .xv-note { flex:none; text-align:center; font-size:13px; color:#aaa; padding:6px 12px calc(8px + env(safe-area-inset-bottom)); }
 /* 0.4 Ansehen aus „Dateien“: Fortschritt beim Holen, vor/zurück (PC), Wischen (Handy), Info */
@@ -1360,10 +1361,11 @@ html.mobile .xv-top .xv-printbtn span { display:none; }
 .xv-textw { width:100%; height:100%; display:flex; }
 .xv-pre { flex:1; margin:0; padding:12px 14px calc(12px + env(safe-area-inset-bottom)); overflow:auto; white-space:pre; font:13px/1.45 ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; tab-size:4; }
 .xv-ta { flex:1; width:100%; height:100%; margin:0; border:0; border-radius:0; resize:none; padding:12px 14px; background:var(--panel); color:var(--fg); white-space:pre; overflow:auto; font:13px/1.45 ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", monospace; tab-size:4; outline:none; }
-.mobile .xv-pre, .mobile .xv-ta { font-size:14px; }
+.mobile .xv-pre, .mobile .xv-ta { font-size:calc(14px * var(--z, 1)); }
 /* 1.2.13 wie die Fotoanzeige: Zoom per transform, Bildleiste unten, Info rechts, Diashow */
 .xv-stage:has(> .xv-imgw) { overflow:hidden; position:relative; }
 .xv-imgw { transform-origin:0 0; }
+.xv.zoomed .xv-imgw { touch-action:none; }
 .xv.zoomed .xv-imgw { cursor:grab; }
 .xv.zoomed .xv-img { cursor:inherit; }
 .xv-imgw.panning { transition:none; cursor:grabbing; }
@@ -1373,6 +1375,7 @@ html.mobile .xv-top .xv-printbtn span { display:none; }
 .xv-strip-in { position:relative; height:100%; }
 .xv-th { position:absolute; top:4px; width:64px; height:56px; padding:0; border:2px solid transparent; border-radius:4px; background:#222; overflow:hidden; }
 .xv-th img { width:100%; height:100%; object-fit:cover; display:block; }
+.xv-th-ext { display:grid; place-items:center; height:100%; font-size:12px; font-weight:600; color:#ccc; }
 .xv-th.on { border-color:var(--brand); }
 .xv-th.vid::after { content:'▶'; position:absolute; right:3px; bottom:1px; font-size:11px; color:#fff; text-shadow:0 0 3px #000; }
 .xv-th:hover:not(.on) { border-color:#fff6; }
@@ -2341,51 +2344,26 @@ html.mobile .sp-check { min-height:40px; margin:0; }
   .ed-top button { padding:8px 12px; font-size:15px; }
 }
 @media (max-width: 330px) { .ed-title { visibility:hidden; } }
-/* ---------- 1.1 A5 Office anzeigen (officeview.js): Word als Seite, Excel als Tabelle mit Blättern ---------- */
+/* ---------- 1.4 Dokumente ansehen (docview.js, OpenDocument.core): Rahmen mit dem Dokument, Blätter als Reiter ---------- */
 .xv-stage.office { display:block; align-items:stretch; background:var(--bg); }
-.xv-office { min-height:100%; display:flex; flex-direction:column; }
-.xv-office > .xv-prog { position:static; transform:none; margin:40px auto; }
-.ov { color:var(--fg); }
-.ov-note { margin:10px auto 0; padding:8px 12px; max-width:860px; border-radius:var(--r-m); background:var(--warn-soft, var(--tile)); color:var(--fg); font-size:13px; }
-.ov-doc { padding:12px 12px 32px; }
-.ov-page { box-sizing:border-box; max-width:860px; margin:12px auto 0; padding:40px 48px; background:var(--panel); border:1px solid var(--line); border-radius:4px; box-shadow:0 2px 10px var(--shadow, #0003); font:15px/1.55 Calibri,"Segoe UI",Roboto,system-ui,sans-serif; overflow-wrap:anywhere; user-select:text; }
-.ov-page h1, .ov-page h2, .ov-page h3, .ov-page h4, .ov-page h5, .ov-page h6 { color:var(--fg); text-transform:none; letter-spacing:0; margin:1.1em 0 .45em; line-height:1.25; font-weight:600; }
-.ov-page h1 { font-size:26px; } .ov-page h2 { font-size:20px; } .ov-page h3 { font-size:17px; } .ov-page h4, .ov-page h5, .ov-page h6 { font-size:15px; }
-.ov-page > :first-child { margin-top:0; }
-.ov-page p { margin:0 0 .55em; }
-.ov-page p.e { min-height:1em; }
-.ov-page ul, .ov-page ol { margin:0 0 .55em; padding-left:1.6em; }
-.ov-page li > p { margin:0; }
-.ov-page .tab { display:inline-block; width:2.5em; }
-.ov-page img { max-width:100%; height:auto; vertical-align:middle; }
-.ov-page table { display:block; max-width:100%; overflow-x:auto; border-collapse:collapse; margin:.4em 0 .8em; }
-.ov-page td { border:1px solid var(--line); padding:4px 8px; vertical-align:top; min-width:2em; }
-.ov-page td p { margin:0; }
-/* Tabelle: Gitter mit Spaltenbuchstaben und Zeilennummern, Blätter unten */
-.xv-office .ov-sheet, .dv-office .ov-sheet { flex:1; min-height:0; }
-.ov-sheet { display:flex; flex-direction:column; height:100%; }
-.ov-sheet.busy { opacity:.6; pointer-events:none; }
-.ov-sheet > .ov-note { margin:8px; max-width:none; }
-.ov-grid { flex:1; min-height:0; overflow:auto; background:var(--panel); outline:none; user-select:text; -webkit-overflow-scrolling:touch; }
-.ov-table { border-collapse:separate; border-spacing:0; font-size:13px; }
-.ov-table th, .ov-table td { border-right:1px solid var(--line); border-bottom:1px solid var(--line); padding:3px 8px; white-space:nowrap; max-width:420px; overflow:hidden; text-overflow:ellipsis; height:22px; }
-.ov-table td.n { text-align:right; font-variant-numeric:tabular-nums; }
-.ov-table td.b { text-align:center; }
-.ov-table td.e { color:var(--acc); }
-.ov-table thead th { position:sticky; top:0; z-index:2; background:var(--btn); color:var(--muted); font-weight:500; text-align:center; }
-.ov-table tbody th { position:sticky; left:0; z-index:1; background:var(--btn); color:var(--muted); font-weight:500; text-align:right; min-width:28px; }
-.ov-table thead .ov-corner { left:0; z-index:3; }
-.ov-more td { color:var(--muted); text-align:left; }
-.ov-empty { padding:24px; }
-.ov-tabs { display:flex; gap:2px; overflow-x:auto; padding:4px 6px calc(4px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); flex:none; }
-.ov-tabs button { min-height:36px; padding:0 14px; border-radius:0 0 var(--r-ctl) var(--r-ctl); background:transparent; color:var(--muted); font-weight:400; max-width:220px; overflow:hidden; text-overflow:ellipsis; }
-.ov-tabs button.on { background:var(--panel); color:var(--fg); font-weight:600; box-shadow:inset 0 2px var(--brand); }
-html.mobile .ov-doc { padding:6px 6px 24px; }
-html.mobile .ov-page { padding:18px 16px; font-size:15px; }
-html.mobile .ov-page h1 { font-size:22px; } html.mobile .ov-page h2 { font-size:18px; }
-/* „Dokumente“ (große Ansicht): Word/Excel statt nur des Texts */
-.dv-office { min-height:100%; display:flex; flex-direction:column; }
-.dv-office .ov-sheet { height:calc(100vh - 160px); }
+.dvw { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--fg); }
+.dvw-stage { flex:1; min-height:0; display:flex; flex-direction:column; }
+.dvw-frame { flex:1; width:100%; min-height:0; border:0; display:block; background:#fff; }
+.dvw-wait { margin:48px auto; display:flex; flex-direction:column; align-items:center; gap:10px; color:var(--muted); font-size:14px; }
+.dvw-wait .pbar { width:220px; height:4px; border-radius:2px; background:var(--line); overflow:hidden; }
+.dvw-wait .pbar i { display:block; height:100%; background:var(--brand); }
+.dvw-msg { margin:40px auto; padding:0 16px; max-width:560px; text-align:center; }
+.dvw-msg > p { margin:0 0 12px; }
+.dvw-msg .dv-nopreview { text-align:left; }
+.dvw-pwrow { display:flex; gap:8px; justify-content:center; margin:0 0 12px; }
+.dvw-pw { min-width:0; flex:0 1 240px; }
+.dvw-tabs { order:2; display:flex; gap:2px; overflow-x:auto; padding:4px 6px calc(4px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); flex:none; }
+.dvw-tabs[hidden], .dvw-note[hidden] { display:none; }
+.dvw-note { flex:none; padding:6px 12px; font-size:13px; background:var(--panel); color:var(--fg); border-bottom:1px solid var(--line); }
+.dvw-tabs button { min-height:36px; padding:0 14px; border-radius:0 0 var(--r-ctl) var(--r-ctl); background:transparent; color:var(--muted); font-weight:400; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dvw-tabs button[aria-selected="true"] { background:var(--panel); color:var(--fg); font-weight:600; box-shadow:inset 0 2px var(--brand); }
+/* „Dokumente“ (große Ansicht): das Dokument statt nur des Texts */
+.dv-office { height:calc(100vh - 160px); display:flex; flex-direction:column; }
 
 /* rc.5: QR-Scanner im WebView (qrscan.js) – Kamera bildfüllend, Rahmen in der Mitte, Knöpfe unten */
 .qrs { position:fixed; inset:0; z-index:2500; background:#000; color:#fff; overflow:hidden; }

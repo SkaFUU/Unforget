@@ -395,6 +395,54 @@ const ExtView = (() => {
     wrap.addEventListener('pointercancel', up);
   }
 
+  // 1.4 zwei Finger (Handy; die Seite selbst zoomt nicht mehr): Bild per transform, PDF-Seiten breiter, Text größer.
+  // Gilt nur für die offene Datei – render() baut die Ansicht neu, damit ist der Zoom beim Schließen/Blättern weg.
+  let pz = 1; // Zoom von PDF und Text (--z an der Bühne)
+  function pinchZoom(stage, kind) {
+    pz = 1;
+    let p = null, pan = null;
+    const at = t => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.max(1, Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)) });
+    const box = () => kind === 'text' ? stage.querySelector('.xv-pre, .xv-ta') : stage;
+    const start = e => {
+      p = pan = null;
+      if (e.touches.length === 2) {
+        const c = stage.firstElementChild, b = box(), r = b?.getBoundingClientRect();
+        if (!b) return;
+        p = { ...at(e.touches), z: kind === 'image' ? z.s : pz, b, r, l: b.scrollLeft, t: b.scrollTop };
+        if (kind === 'image') imgW()?.classList.add('panning');
+        else if (c) c.style.transform = ''; // angefangenes Wischen zurück
+      } else if (e.touches.length === 1 && kind === 'image' && zoomed()) {
+        pan = { x: e.touches[0].clientX - z.x, y: e.touches[0].clientY - z.y };
+        imgW()?.classList.add('panning');
+      }
+    };
+    stage.addEventListener('touchstart', start, { passive: true });
+    stage.addEventListener('touchmove', e => {
+      if (p && e.touches.length === 2) {
+        e.preventDefault();
+        const n = at(e.touches);
+        if (kind === 'image') {
+          zoomAt(n.x, n.y, p.z * n.d / p.d);
+          if (zoomed()) { z.x += n.x - p.x; z.y += n.y - p.y; applyZoom(); }
+          p.x = n.x; p.y = n.y;
+          return;
+        }
+        pz = Math.max(1, Math.min(5, p.z * n.d / p.d));
+        stage.style.setProperty('--z', pz);
+        const k = pz / p.z;
+        p.b.scrollLeft = (p.l + p.x - p.r.left) * k - (n.x - p.r.left);
+        p.b.scrollTop = (p.t + p.y - p.r.top) * k - (n.y - p.r.top);
+      } else if (pan && e.touches.length === 1) {
+        e.preventDefault();
+        z.x = e.touches[0].clientX - pan.x; z.y = e.touches[0].clientY - pan.y;
+        applyZoom();
+      }
+    }, { passive: false });
+    const end = e => { imgW()?.classList.remove('panning'); start(e); };
+    stage.addEventListener('touchend', end);
+    stage.addEventListener('touchcancel', end);
+  }
+
   // ---------- 1.2.13 Diashow (F5): alle 4 s weiter, Videos bis zum Ende; am Ende von vorn ----------
   let show = null;
   const SHOW_MS = 4000;
@@ -450,8 +498,10 @@ const ExtView = (() => {
       let c = have.get(f);
       if (!c) {
         const src = url.thumb(f);
+        // ohne Vorschaubild (Dokumente, Text …): die Endung statt eines leeren Kästchens
+        const ext = () => h('span', { class: 'xv-th-ext' }, (/\.([^.\\/]{1,5})$/.exec(f.name || '')?.[1] || '').toUpperCase());
         c = h('button', { class: 'xv-th' + (f.kind === 'video' ? ' vid' : ''), title: f.name, role: 'option', tabindex: '-1', onclick: () => jump(files.indexOf(f)) },
-          src ? h('img', { src, alt: '', loading: 'lazy', draggable: 'false', onerror: e => e.target.remove() }) : null);
+          src ? h('img', { src, alt: '', loading: 'lazy', draggable: 'false', onerror: e => e.target.replaceWith(ext()) }) : ext());
         c._f = f;
         inner.append(c);
       }
@@ -538,20 +588,13 @@ const ExtView = (() => {
       }
       return box;
     }
-    // 1.1 A5: Word/Excel – der Kern holt die Datei (Fortschritt wie PDF) und liefert HTML bzw. ein Tabellenblatt
+    // 1.4: Word, Excel, PowerPoint, OpenDocument, RTF – OpenDocument.core (docview.js) rechnet in der Seite
     if (f.kind === 'office') {
-      const box = h('div', { class: 'xv-office' });
-      const pg = progress(f);
-      box.append(pg);
-      const me = f;
-      const args = { path: f.path, size: f.size, mtime: f.mtime, k: kOf(f.path) };
-      const load = sheet => Api.invoke('fv_office', { ...args, sheet });
-      load(0).then(r => {
-        if (files[i] !== me) return;
-        progDone();
-        box.replaceChildren(OfficeView.render(r, load));
-      }).catch(e => { if (files[i] === me) { progDone(); box.replaceChildren(h('div', { class: 'xv-msg' }, I18n.msg(String(e).replace(/^Error:\s*/, '')), ops ? h('p', { class: 'hint' }, T('Über ⋯ → „Öffnen mit …“ geht es mit einer anderen App.')) : '')); } });
-      return box;
+      shownAt = Date.now();
+      return DocView.mount({ url: url.raw(f), name: f.name }, {
+        hint: () => ops ? h('p', { class: 'hint' }, T('Über ⋯ → „Öffnen mit …“ geht es mit einer anderen App.')) : null,
+        onSwipe: d => { if (!zoomed()) step(d); },
+      });
     }
     const wrap = h('div', { class: 'xv-imgw' });
     const img = h('img', { class: 'xv-img', alt: '', draggable: 'false' });
@@ -607,6 +650,7 @@ const ExtView = (() => {
       nav(-1, 'i-back', T('Voriges')), nav(1, 'i-fwd', T('Nächstes')),
       ops ? null : h('div', { class: 'xv-note' }, T('Nur angesehen – nicht in deiner Bibliothek.')));
     if (f.kind !== 'text') swipe(stage);
+    if (f.kind === 'image' || f.kind === 'pdf' || f.kind === 'text') pinchZoom(stage, f.kind); else pz = 1;
     // 1.2.13 Mausrad: ohne Strg blättern, mit Strg zoomen (nur Bilder/Videos – PDF und Tabellen scrollen)
     if (media) stage.addEventListener('wheel', wheel, { passive: false });
     // 1.2.10: als Standardprogramm geöffnet, während die Server-Ansicht darüber liegt → sonst sähe man nur den Kopf
@@ -646,17 +690,15 @@ const ExtView = (() => {
     let t0 = null;
     stage.addEventListener('touchstart', e => {
       t0 = null;
-      if (zoomed() || e.touches.length !== 1) return;
+      if (zoomed() || pz > 1.02 || e.touches.length !== 1) return;
       const t = e.touches[0];
       // Bedienleiste eines Videos (unten) nicht als Wischen nehmen (1.0 A6: eigene Leiste .vc-bar)
-      if (e.target.closest?.('.vc-bar, .ov-tabs')) return;
-      // 1.1 A5-K4: breite Tabelle scrollt zuerst selbst; nur ein Wisch, der an ihrem Rand beginnt, blättert weiter
-      const ov = typeof OfficeView !== 'undefined' ? OfficeView.touchInfo(e.target) : null;
-      const sc = ov?.sc;
-      t0 = { x: t.clientX, y: t.clientY, top: stage.scrollTop + (sc?.scrollTop || 0), sc, ov };
+      // 1.4: Reiter der Tabellenblätter nicht als Wischen; im Dokument selbst (Rahmen) meldet docview.js das Wischen
+      if (e.target.closest?.('.vc-bar, .dvw-tabs')) return;
+      t0 = { x: t.clientX, y: t.clientY, top: stage.scrollTop };
     }, { passive: true });
-    const atTop = () => stage.scrollTop <= 0 && (t0.sc?.scrollTop || 0) <= 0;
-    const mayPage = dx => typeof OfficeView === 'undefined' || OfficeView.mayPage(t0.ov, dx);
+    const atTop = () => stage.scrollTop <= 0;
+    const mayPage = () => true;
     stage.addEventListener('touchmove', e => {
       if (!t0) return;
       const t = e.touches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y;
@@ -748,8 +790,6 @@ const ExtView = (() => {
     else if (lk === 't' && f?.kind === 'image' && !ctrl) startText();
     // 1.0 A6: Video – Leertaste/K, ←/→, J/L steuern das Video (Blättern über die Knöpfe oder Wischen)
     else if (vctl?.video.isConnected && !(k === ' ' && e.target?.closest?.('button')) && vctl.key(e)) { e.stopPropagation(); return; }
-    // 1.1 A5: in der Tabelle scrollen die Pfeile die Tabelle (Blättern über die Knöpfe)
-    else if (k.startsWith('Arrow') && e.target?.closest?.('.ov-grid')) return;
     else if (k === 'ArrowLeft') step(-1);
     else if (k === 'ArrowRight') step(1);
     else if (k === 'Home' && files.length > 1 && media) jump(0);

@@ -1,6 +1,6 @@
 {
   "name": "unforget",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Unforget – photos, videos and documents on your phone, PC and own server, without the cloud. Successor of Sort My Pictures.",
   "scripts": {
@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@googleapis/androidpublisher": "^42.3.1",
+    "@opendocument/odr-core": "7.18.0",
     "@tauri-apps/cli": "^2.12.4",
     "leaflet": "^1.9.4",
     "zxing-wasm": "3.1.8"

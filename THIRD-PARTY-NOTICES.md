@@ -15,6 +15,7 @@ Settings → About → Show licenses).
 | Leaflet 1.9.4 | Volodymyr Agafonkin, CloudMade | BSD-2-Clause | `licenses/LICENSE-leaflet.txt` |
 | zxing-wasm 3.1.8 (QR scanner, Android app; `ui/vendor/zxing-reader.js`, `zxing_reader.wasm`) | Ze-Zheng Wu | MIT | `licenses/LICENSE-zxing-wasm.txt` |
 | ZXing-C++ (inside zxing-wasm, as WebAssembly) | ZXing authors | Apache-2.0 | `licenses/LICENSE-zxing-wasm.txt` |
+| OpenDocument.core 7.18.0 (document viewer: Word, Excel, PowerPoint, OpenDocument, RTF; `ui/vendor/odr/`, unchanged; source: github.com/opendocument-app/OpenDocument.core) | opendocument-app and contributors | MPL-2.0 | `licenses/LICENSE-odr-core.txt` |
 | AndroidX, Material Components, Kotlin (Android app) | Google, JetBrains | Apache-2.0 | `licenses/LICENSE-Apache-2.0.txt` |
 
 ## Recognition models

@@ -195,6 +195,8 @@ const Api = (() => {
     fview: (path, size, mtime, k) => `${base}fview?p=${encodeURIComponent(path)}&s=${size || 0}&t=${mtime || 0}${k ? `&k=${k}` : ''}`,
     fraw: path => `${base}fraw?p=${encodeURIComponent(path)}`,
     fpage: (path, size, mtime, n) => `${base}fpage?p=${encodeURIComponent(path)}&s=${size || 0}&t=${mtime || 0}&n=${n}`,
+    // 1.4: abgeschotteter Rahmen für Dokumente (docview.js) – eigene Sicherheitsrichtlinie, erlaubt das HTML von odr
+    docFrame: () => `${base}docframe`,
     face: id => `${base}face/${id}`,
     faceCtx: id => `${base}facectx/${id}`,
     // Handy und Server: eigene Ordnerliste (Android gibt bei der Auswahl keine Pfade heraus, der Browser kennt die

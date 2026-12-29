@@ -37,10 +37,10 @@ Gesichter erkennt nur der PC oder Server; am Handy sind Inhaltssuche und Texterk
 
 ## Schnellstart
 
-**Windows** – [`Unforget-Setup-1.3.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.3.0/Unforget-Setup-1.3.0.exe) laden und starten. Spätere Updates kommen in der App.
+**Windows** – [`Unforget-Setup-1.4.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/Unforget-Setup-1.4.0.exe) laden und starten. Spätere Updates kommen in der App.
 
 <!-- play-android -->
-**Android** – [Unforget im Google Play Store](https://play.google.com/store/apps/details?id=com.skafuu.unforget) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [`Unforget-1.3.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.3.0/Unforget-1.3.0-arm64.apk) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.
+**Android** – [Unforget im Google Play Store](https://play.google.com/store/apps/details?id=com.skafuu.unforget) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [`Unforget-1.4.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/Unforget-1.4.0-arm64.apk) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.
 <!-- /play-android -->
 
 **Proxmox – eine Zeile** (empfohlen; in der Proxmox-Shell als root, Proxmox VE 8 oder 9):
@@ -58,8 +58,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/pro
 **Linux-Server ohne Proxmox-Script** (Debian 12, x64, als root):
 
 ```sh
-wget https://github.com/SkaFUU/Unforget/releases/download/v1.3.0/unforget-server-linux-x64.tar.gz
-echo "cd98e1277bb7a7b29f06a8fc446f8055820cf5b79efeaf1fc13df4440cd501f7  unforget-server-linux-x64.tar.gz" | sha256sum -c
+wget https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/unforget-server-linux-x64.tar.gz
+echo "bc77df75ceb238e4a9fbbe30def1d9bafb62db5fbbc994bbb3a8e646770b9a32  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # nur Server – oder: sh install.sh --nas-off (Samba-Helfer, einschalten in Verwalten → Freigaben)
 ```

@@ -31,6 +31,7 @@ Website: https://www.mt-automation.at/unforget/ · Downloads: [latest release](h
 ### 2. Documents
 
 - **Text:** PDF (with [PDFium](https://pdfium.googlesource.com/pdfium/)), Word (docx, odt), spreadsheets (xlsx, xls, ods) and scanned or photographed receipts (text recognition [PP-OCRv5](https://github.com/PaddlePaddle/PaddleOCR), even sideways or skewed; an add-on on the phone). Full-text search, even inside compound words.
+- **Viewing:** Word, Excel, PowerPoint, OpenDocument and RTF files (doc, docx, odt, rtf, xls, xlsx, ods, ppt, pptx, odp, odg) open for reading right in the app, on the PC and in the browser – with [OpenDocument.core](https://github.com/opendocument-app/OpenDocument.core), also in "Files".
 - **Deadlines:** Unforget detects the type (invoice, receipt, warranty, contract, authority …), date, amount and sender, and shows under "Due soon" what has to be paid or expires shortly. Everything can be corrected by hand; your correction always wins.
 
 ### 3. Files and storage

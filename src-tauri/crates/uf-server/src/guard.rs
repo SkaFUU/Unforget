@@ -76,8 +76,6 @@ const MEMBER: &[(&str, A)] = &[
     ("fm_trash_purge", A::No),
     // 0.4 Ansehen aus „Dateien“: PDF-Seitenzahl (Rechte prüft fview::src je Pfad wie in „Dateien“)
     ("fv_pdf", A::No),
-    // 1.1 A5: Word/Excel ansehen (Rechte wie fv_pdf über fview::src)
-    ("fv_office", A::No),
     // Textdateien: lesen/schreiben/neu – Lese- bzw. Schreibrecht prüft der Kern je Pfad (fileman::allow)
     ("ft_read", A::No),
     ("ft_save", A::No),
@@ -112,7 +110,6 @@ const MEMBER: &[(&str, A)] = &[
     ("docs_rules", A::No),
     ("docs_detail", A::See("id")),
     ("docs_layer", A::See("id")),
-    ("docs_office", A::See("id")),
     ("docs_region", A::See("id")),
     // 0.4.2 „Text“ im Betrachter: nur lesen, nichts gespeichert
     ("photo_text", A::See("id")),

@@ -904,7 +904,7 @@ const Docs = (() => {
     const pane = sec().querySelector('#docPane');
     const d = detail;
     if (suggOpen && sugg?.length) return;
-    if (!d || d.id !== cur) { pane.hidden = true; if (!App.mobile && mvOpen()) mv.root.hidden = true; return; }
+    if (!d || d.id !== cur) { pane.hidden = true; if (!App.mobile && mvOpen()) mvHide(); return; }
     // Handy: Vollbild statt Seitenleiste
     if (App.mobile) { pane.hidden = true; return renderMobile(d); }
     // PC: große Ansicht offen -> mitführen (die Seitenleiste darunter bleibt, wie sie war)
@@ -999,10 +999,11 @@ const Docs = (() => {
   // Vorschau. Seiten untereinander, Zoom (Strg+Mausrad, Doppelklick, + / −), Text markieren und kopieren, ← → blättern,
   // Esc schließt (zurück zur Liste mit demselben Dokument).
   const mvOpen = () => !!mv && !mv.root.hidden;
+  // auch leeren: Ein nur verstecktes Dokument hielte Rahmen und Worker (viel Speicher) fest
+  function mvHide() { mv.root.hidden = true; mv.root.dataset.id = ''; mv.stage.replaceChildren(); }
   function mvClose() {
     if (!mv) return;
-    mv.root.hidden = true;
-    mv.root.dataset.id = '';
+    mvHide();
     if (!App.mobile) { renderDetail(); sec().querySelector(`#docList [data-id="${cur}"]`)?.scrollIntoView({ block: 'nearest' }); return; }
     cur = null; detail = null;
     render();
@@ -1032,8 +1033,6 @@ const Docs = (() => {
     // vorher das Feld verlassen, damit seine Änderung gespeichert wird
     if (e.key === 'Escape' && e.target.closest('input, textarea, select') && mv.root.contains(e.target)) { e.preventDefault(); e.target.blur(); mvClose(); return; }
     if (e.target.closest('input, textarea, select')) return;
-    // 1.1 A5: Pfeile scrollen die Excel-Tabelle
-    if (e.key.startsWith('Arrow') && e.target.closest('.ov-grid')) return;
     const k = e.key;
     if (k === 'Escape') { e.preventDefault(); mvClose(); }
     else if ((k === 'ArrowRight' || k === 'ArrowLeft') && !e.ctrlKey && !e.altKey) { e.preventDefault(); mvGo(k === 'ArrowRight' ? 1 : -1); }
@@ -1068,9 +1067,8 @@ const Docs = (() => {
     const atBottom = () => stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 4;
     stage.addEventListener('touchstart', e => {
       if (e.touches.length === 2) { pinch = { d: dist(e.touches), z: mv.zoom }; t0 = null; }
-      // 1.1 A5: auf den Blatt-Knöpfen nicht wischen. A5-K4: in einer Tabelle (scrollt selbst) blättert nur ein Wisch,
-      // der an ihrem Rand beginnt (OfficeView.mayPage); hochziehen der Angaben dort nicht
-      else if (e.touches.length === 1 && !e.target.closest?.('.ov-tabs')) t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dir: null, bottom: atBottom(), ov: OfficeView.touchInfo(e.target) };
+      // 1.4: auf den Blatt-Knöpfen nicht wischen; im Dokument selbst (eigener Rahmen) meldet docview.js das Wischen
+      else if (e.touches.length === 1 && !e.target.closest?.('.dvw-tabs')) t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dir: null, bottom: atBottom() };
       else t0 = null;
     }, { passive: true });
     stage.addEventListener('touchmove', e => {
@@ -1083,11 +1081,11 @@ const Docs = (() => {
       if (!t0 || mv.zoom > 1.02) return;
       const dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
       if (!t0.dir && Math.hypot(dx, dy) > 8) {
-        t0.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? (OfficeView.mayPage(t0.ov, dx) ? 'h' : 'scroll') : dy < 0 && t0.bottom && !t0.ov ? 'up' : 'scroll';
+        t0.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'h' : dy < 0 && t0.bottom ? 'up' : 'scroll';
         if (t0.dir === 'up') mv.drag.begin();
       }
       // beim Blaettern nach unten das Ende erreicht: dieselbe Bewegung zieht jetzt die Angaben hoch
-      if (t0.dir === 'scroll' && dy < 0 && atBottom() && !t0.ov) { t0.dir = 'up'; t0.y = e.touches[0].clientY; mv.drag.begin(); return; }
+      if (t0.dir === 'scroll' && dy < 0 && atBottom()) { t0.dir = 'up'; t0.y = e.touches[0].clientY; mv.drag.begin(); return; }
       if (t0.dir === 'h') { e.preventDefault(); const c = content(); if (c) { c.style.transition = 'none'; c.style.transform = `translateX(${dx}px)`; } }
       else if (t0.dir === 'up') { e.preventDefault(); mv.drag.move(dy); }
     }, { passive: false });
@@ -1100,8 +1098,6 @@ const Docs = (() => {
       if (s.dir === 'up') { mv.drag.end(dy); return; }
       if (s.dir !== 'h') return;
       const k = dx < 0 ? 1 : -1, i = (items || []).findIndex(d => d.id === cur), c = content();
-      // A5-K4: Richtung gewechselt oder Tabelle doch gescrollt – nicht blättern
-      if (!OfficeView.mayPage(s.ov, dx)) { if (c) Util.springBack(c); return; }
       // das neue Dokument kommt erst nach dem Laden: renderMobile laesst es dann hereingleiten (mv.slideIn)
       if (Math.abs(dx) > 60 && i + k >= 0 && i + k < items.length && c) Util.slideTo(c, k, () => { mv.slideIn = k; mvGo(k); }, () => null);
       else if (c) Util.springBack(c);
@@ -1120,15 +1116,12 @@ const Docs = (() => {
     if (mv.drag.dragged()) return;  // Loslassen nach dem Ziehen ist kein Tippen
     mv.drag.set(open);
   }
-  // 1.1 A5: Word als Seite, Excel als Tabelle (docs_office); geht das nicht, der gelesene Text wie bisher
+  // 1.4: Word, Excel, PowerPoint, OpenDocument mit OpenDocument.core (docview.js); geht das nicht, der gelesene Text wie bisher
   function officeBox(d, fallback) {
-    const box = h('div', { class: 'dv-office' }, h('p', { class: 'hint ov-empty loading' }, T('Wird geladen …')));
-    const load = sheet => Api.invoke('docs_office', { id: d.id, sheet });
-    load(0).then(r => {
-      if (!box.isConnected && mv.root.dataset.id !== String(d.id)) return;
-      box.replaceChildren(OfficeView.render(r, load));
-    }).catch(e => box.replaceChildren(h('div', { class: 'ov-note' }, I18n.msg(String(e).replace(/^Error:\s*/, ''))), fallback()));
-    return box;
+    return h('div', { class: 'dv-office' }, DocView.mount({ url: Api.file(d.id), name: d.name }, {
+      hint: () => d.text ? fallback() : null,
+      onSwipe: k => { if (mv.zoom <= 1.02) mvGo(k); },
+    }));
   }
   function renderMobile(d) {
     if (!mv) mvBuild();
@@ -1185,7 +1178,7 @@ const Docs = (() => {
       const noPreview = () => h('div', { class: 'dv-nopreview' }, badge(d), h('pre', { class: 'doc-text' }, (d.text || '').slice(0, 4000)));
       mv.stage.replaceChildren(imgs.length
         ? h('div', { class: 'dv-pages tl-scope' }, ...imgs)
-        : ['word', 'sheet'].includes(TYPE[d.ext]?.[1]) ? officeBox(d, noPreview) : noPreview());
+        : DocView.isDoc(d.name || '.' + d.ext) ? officeBox(d, noPreview) : noPreview());
       mv.stage.scrollTop = 0;
       // nach dem Wischen: von der Seite hereingleiten
       const nb = mv.stage.firstElementChild;

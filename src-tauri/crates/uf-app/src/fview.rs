@@ -379,27 +379,6 @@ pub async fn fv_pdf(app: AppHandle, path: String, size: Option<u64>, mtime: Opti
     .await
 }
 
-/// 1.1 A5: Word/Excel aus „Dateien“ ansehen: holen (Fortschritt mit k), dann Word als HTML bzw. ein Tabellenblatt
-/// (sheet = Nummer des Blatts, sonst das erste)
-#[uf_cmd::command]
-pub async fn fv_office(app: AppHandle, path: String, size: Option<u64>, mtime: Option<i64>, k: Option<String>, sheet: Option<usize>) -> R<Value> {
-    blocking(move || {
-        let st = app.state::<AppState>();
-        let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        if !uf_core::officeview::is_office(&ext) {
-            anyhow::bail!("Dieses Format kann Unforget nicht anzeigen.");
-        }
-        let s = src(&st, &path)?;
-        let local = fetch(&st, &s, &path, size.unwrap_or(0), mtime.unwrap_or(0), k.as_deref().unwrap_or(""))?;
-        Ok(if uf_core::officeview::SHEET.contains(&ext.as_str()) {
-            serde_json::json!({ "sheet": uf_core::officeview::sheet(&local, sheet.unwrap_or(0))? })
-        } else {
-            serde_json::json!({ "doc": uf_core::officeview::word(&local, &ext)? })
-        })
-    })
-    .await
-}
-
 /// lokale Kopie in einem Ordner, den andere Apps lesen dürfen (Android: FileProvider auf den Cache der App)
 fn shareable(app: &AppHandle, state: &AppState, s: &Src, path: &str, size: u64, mtime: i64, k: &str) -> anyhow::Result<PathBuf> {
     let local = fetch(state, s, path, size, mtime, k)?;

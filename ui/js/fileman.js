@@ -106,8 +106,8 @@ const FileMan = (() => {
     if (/^(mp4|m4v|mov|3gp|webm|mkv)$/.test(e)) return 'video';
     // Nachtrag C: reiner Text bis 5 MB (größer: „Öffnen mit …“)
     if (/^(txt|log|csv|md)$/.test(e) && (it.size || 0) <= 5 * 1024 * 1024) return oldPeer(it.path) ? null : 'text';
-    // 1.1 A5: Word/Excel ansehen (ältere Gegenstellen kennen fv_office nicht)
-    if (OfficeView.isOffice(it.name)) return oldPeer(it.path) ? null : 'office';
+    // 1.4: Word, Excel, PowerPoint, OpenDocument, RTF ansehen – docview.js liest die Datei selbst (wie bei Bildern)
+    if (DocView.isDoc(it.name)) return 'office';
     return null;
   };
 
@@ -824,7 +824,9 @@ const FileMan = (() => {
     return openWith(it);
   }
   function viewIn(it) {
-    const list = view.filter(x => viewKind(x));
+    // 1.4: nach dem Pfad suchen – wurde die Liste inzwischen neu geladen, ist „it“ ein altes Objekt (sonst ginge die erste Datei auf)
+    const list = view.filter(x => viewKind(x)).map(x => x.path === it.path ? it : x);
+    if (!list.includes(it)) list.unshift(it);
     ExtView.openFiles(list.map(x => ({ path: x.path, name: x.name, size: x.size, mtime: x.mtime, kind: viewKind(x), remote: far(x.path), it: x,
       writable: (placeOf(x.path)?.level ?? 0) >= 2 })),
       list.indexOf(it), { menu: viewerMenu,

@@ -2,6 +2,8 @@
 // - Leaflet (BSD-2-Clause): Karte
 // - zxing-wasm (MIT, darin ZXing-C++ Apache-2.0): QR-Scanner am Handy (ui/js/qrscan.js); IIFE-Ausgabe, damit sie ohne
 //   Bundler als <script> läuft. Die WASM-Datei wird gegen die im Leser hinterlegte SHA-256 geprüft.
+// - OpenDocument.core (MPL-2.0): Dokumente ansehen (ui/js/docview.js, Worker ui/js/docworker.js) – unverändert
+//   nach ui/vendor/odr/
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -14,7 +16,11 @@ const copies = [
   ['leaflet/dist/leaflet.css', 'leaflet.css'],
   ['zxing-wasm/dist/iife/reader/index.js', 'zxing-reader.js'],
   ['zxing-wasm/dist/reader/zxing_reader.wasm', 'zxing_reader.wasm'],
+  ['@opendocument/odr-core/index.js', 'odr/index.js'],
+  ['@opendocument/odr-core/odr-core.mjs', 'odr/odr-core.mjs'],
+  ['@opendocument/odr-core/odr-core.wasm', 'odr/odr-core.wasm'],
 ];
+fs.mkdirSync(out('odr'), { recursive: true });
 for (const [from, to] of copies) {
   fs.copyFileSync(nm(from), out(to));
   console.log(`${from} -> ui/vendor/${to}`);

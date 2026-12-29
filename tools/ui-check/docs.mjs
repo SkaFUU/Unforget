@@ -104,16 +104,19 @@ const v = await ev(`const r = $$('#docList .doc-row, #docList .doc-tile')[0]; if
   const pane = document.getElementById('docPane');
   const paneOk = !pane.hidden && pane.querySelector('img, .doc-text, .doc-preview') != null;
   const dv = document.getElementById('docView');
-  const mobOk = Docs.viewerOpen() && dv.getBoundingClientRect().height > 50 && dv.querySelector('.dv-page, .dv-nopreview') != null;
+  const mobOk = Docs.viewerOpen() && dv.getBoundingClientRect().height > 50 && dv.querySelector('.dv-page, .dv-nopreview, .dv-office iframe') != null;
   return { paneOk, mobOk, mobile: App.mobile }`);
 check(!v.none && (v.mobile ? v.mobOk : v.paneOk), mobile ? 'Dokument öffnen (Handy)' : 'Vorschau rechts', JSON.stringify(v));
 await shot('vorschau');
 const big = await ev(`const r = $$('#docList .doc-row, #docList .doc-tile')[0];
   if (!Docs.viewerOpen()) r?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-  await sleep(2000); const open = Docs.viewerOpen();
+  // Office-Dokumente (ab 1.4) stehen im Rahmen .dv-office statt in Seitenbildern
+  const office = () => $$('#docView .dv-office iframe').filter(f => f.getBoundingClientRect().height > 50).length;
+  await sleep(2000); for (let k = 0; k < 40 && !office() && !$$('#docView .dv-page').length; k++) await sleep(250);
+  const open = Docs.viewerOpen();
   const pages = $$('#docView .dv-page').length, img = $$('#docView .dv-page img').filter(i => i.complete && i.naturalWidth > 0).length;
-  return { open, pages, img }`);
-check(big.open && big.pages > 0, 'Große Ansicht', `${big.pages} Seiten, ${big.img} Bilder geladen`);
+  return { open, pages, img, office: office() }`);
+check(big.open && (big.pages > 0 || big.office > 0), 'Große Ansicht', `${big.pages} Seiten, ${big.img} Bilder geladen, ${big.office} Office-Rahmen`);
 await shot('gross');
 await ev(`Docs.closeViewer(); const i = document.getElementById('docSearch'); i.value = ''; i.dispatchEvent(new Event('input')); await sleep(800); return 1`);
 

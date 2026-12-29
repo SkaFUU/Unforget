@@ -31,6 +31,7 @@ Website: https://www.mt-automation.at/unforget/ · Herunterladen: [neueste Versi
 ### 2. Dokumente
 
 - **Text:** PDF (mit [PDFium](https://pdfium.googlesource.com/pdfium/)), Word (docx, odt), Tabellen (xlsx, xls, ods) und gescannte oder fotografierte Belege (Texterkennung [PP-OCRv5](https://github.com/PaddlePaddle/PaddleOCR), auch quer oder schräg; am Handy als Zusatzpaket). Volltextsuche, auch mitten in zusammengesetzten Wörtern.
+- **Ansehen:** Word-, Excel-, PowerPoint-, OpenDocument- und RTF-Dateien (doc, docx, odt, rtf, xls, xlsx, ods, ppt, pptx, odp, odg) öffnen sich zum Lesen direkt in der App, am PC und im Browser – mit [OpenDocument.core](https://github.com/opendocument-app/OpenDocument.core), auch unter „Dateien“.
 - **Fristen:** Unforget erkennt Art (Rechnung, Kassenbon, Garantie, Vertrag, Behörde …), Datum, Betrag und Absender und zeigt unter „Demnächst fällig“, was bald zu zahlen ist oder abläuft. Alles lässt sich von Hand korrigieren; deine Korrektur gilt immer.
 
 ### 3. Dateien und Speicher

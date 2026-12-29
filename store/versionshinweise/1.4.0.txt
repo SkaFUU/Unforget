@@ -1,0 +1,14 @@
+<en-US>
+New in 1.4:
+• New document viewer (OpenDocument.core): Word, Excel, PowerPoint and OpenDocument now look much closer to the original, with images, slides and sheets, and password-protected files
+• Works in the app and in the browser; documents are only viewed, never changed
+• Two-finger zoom now enlarges only the content, not the whole app
+• Large files open without freezing the app
+</en-US>
+<de-DE>
+Neu in 1.4:
+• Neuer Dokument-Betrachter (OpenDocument.core): Word, Excel, PowerPoint und OpenDocument sehen viel mehr wie das Original aus, mit Bildern, Folien, Tabellenblättern und Passwort-Dateien
+• In der App und im Browser; Dokumente werden nur angesehen, nie verändert
+• Zoom mit zwei Fingern vergrößert nur den Inhalt, nicht die ganze App
+• Große Dateien öffnen, ohne dass die App hängt
+</de-DE>

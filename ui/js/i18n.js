@@ -2304,6 +2304,15 @@ const I18n = (() => {
     'Nichts gefunden': 'Nothing found', 'Noch kein Fernseher angemeldet.': 'No TV signed in yet.', 'Server nicht erreichbar': 'Server not reachable',
     'Unforget am Fernseher öffnen – er zeigt einen Code. Gib ihn hier ein; der Fernseher sieht dann, was dein Konto sieht.': 'Open Unforget on the TV – it shows a code. Enter it here; the TV then sees what your account sees.',
     'Zu viele offene Codes – bitte etwas warten.': 'Too many open codes – please wait a little.', 'Zuletzt': 'Recent', 'angemeldet am {0}': 'signed in on {0}',
+    'Das Passwort stimmt nicht.': 'The password is wrong.',
+    'Der Dokument-Betrachter konnte nicht starten.': 'The document viewer could not start.',
+    'Die Datei ist zu groß zum Ansehen ({0}).': 'The file is too large to view ({0}).',
+    'Diese Datei ist mit einem Passwort geschützt.': 'This file is password protected.',
+    'Diese Datei ist verschlüsselt und lässt sich hier nicht öffnen.': 'This file is encrypted and cannot be opened here.',
+    'Dieses Format kann hier nicht angezeigt werden.': 'This format cannot be shown here.',
+    'Wird aufbereitet …': 'Preparing …',
+    '„{0}“ ist beschädigt oder unvollständig und lässt sich nicht anzeigen.': '“{0}” is damaged or incomplete and cannot be shown.',
+    'Datum und Uhrzeit können hier anders aussehen als in Excel, zum Beispiel als Zahl oder mit dem Monat zuerst.': 'Dates and times may look different here than in Excel, for example as a number or with the month first.',
   };
 
   const KEY = 'unforget.lang';

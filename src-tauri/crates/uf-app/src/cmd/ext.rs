@@ -48,6 +48,8 @@ pub fn kind_of(p: &Path) -> Option<&'static str> {
         "pdf" => Some("pdf"),
         e if uf_core::meta::is_video_ext(e) => Some("video"),
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" | "heif" | "avif" | "tif" | "tiff" | "dng" => Some("image"),
+        // 1.4: Dokumente zeigt die Oberfläche mit OpenDocument.core (ui/js/docview.js, gleiche Liste)
+        "doc" | "docx" | "docm" | "odt" | "rtf" | "xls" | "xlsx" | "xlsm" | "ods" | "ppt" | "pptx" | "pptm" | "odp" | "odg" => Some("office"),
         _ => None,
     }
 }
@@ -121,7 +123,7 @@ pub async fn ext_dir(id: usize) -> R<Value> {
         for e in rd.flatten() {
             let path = e.path();
             // PDFs nicht: blaettern nur durch Bilder und Videos wie die Fotoanzeige
-            let Some(kind) = kind_of(&path).filter(|k| *k != "pdf") else { continue };
+            let Some(kind) = kind_of(&path).filter(|k| *k != "pdf" && *k != "office") else { continue };
             // Windows: die Angaben kommen schon mit der Liste (kein eigener Zugriff je Datei, wichtig am Netzlaufwerk)
             let Ok(md) = e.metadata() else { continue };
             if !md.is_file() {

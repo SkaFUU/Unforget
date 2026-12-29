@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'web');
-const V = '1.3.0';
-const APK_V = '1.3.0'; // APK/Play nicht in jedem Release neu: eigene Version fuer den APK-Link
-const SHA = 'cd98e1277bb7a7b29f06a8fc446f8055820cf5b79efeaf1fc13df4440cd501f7';
+const V = '1.4.0';
+const APK_V = '1.4.0'; // APK/Play nicht in jedem Release neu: eigene Version fuer den APK-Link
+const SHA = 'bc77df75ceb238e4a9fbbe30def1d9bafb62db5fbbc994bbb3a8e646770b9a32';
 const REL = `https://github.com/SkaFUU/Unforget/releases/download/v${V}`;
 const SITE = 'https://skafuu.github.io/Unforget/';
 const DL = { win: `${REL}/Unforget-Setup-${V}.exe`, apk: `https://github.com/SkaFUU/Unforget/releases/download/v${APK_V}/Unforget-${APK_V}-arm64.apk`, srv: `${REL}/unforget-server-linux-x64.tar.gz` };

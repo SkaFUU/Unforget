@@ -115,7 +115,155 @@ fn ranged(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
         .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
         .header(header::CONTENT_LENGTH, buf.len().to_string())
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        // 1.4: docview.js liest die Gesamtgröße (Datei in Stücken holen)
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Range")
         .body(buf)
+        .unwrap()
+}
+
+/// 1.4 Dokumente ansehen (ui/js/docview.js): leerer Rahmen, der das HTML von OpenDocument.core per Nachricht von der
+/// Seite nimmt. Er führt nichts aus dem Dokument aus: das HTML wird mit DOMParser gelesen (Skripte darin laufen so nie),
+/// bereinigt (Skripte, Rahmen, Objekte, on…-Attribute, javascript:-Adressen raus) und als Seite eingesetzt.
+/// Die Sicherheitsrichtlinie lässt nur genau dieses eine Skript zu (sha256), dazu Inline-Stile und eingebettete
+/// Schriften/Bilder; kein Netz, keine Formulare. Wichtig für Android: dort bekommt auch ein Rahmen mit sandbox die
+/// Brücke zur App – fremdes Skript darf darin deshalb nie laufen. Die Seite lädt ihn mit sandbox ohne
+/// allow-same-origin. Das Skript meldet Wischen am Rand, hält Links fest und passt Text/Folien auf die Breite an und
+/// zoomt mit zwei Fingern nur den Inhalt (die App selbst zoomt nicht).
+/// Ändert sich DOCFRAME_JS, muss der Hash in DOCFRAME_CSP mit (Test docframe_hash).
+pub const DOCFRAME_CSP: &str = "default-src 'none'; script-src 'sha256-jxqDQCsZFh7ckbVIrDWBIcp9WmCuk4Yve26cbTMP2eI='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'";
+macro_rules! docframe_js { () => { r#"(function () {
+  var fit = false, t = null, done = false, f = 1, z = 1, pw = 0, pin = null;
+  var BAD = 'script,noscript,iframe,frame,frameset,object,embed,applet,base,form,portal,meta[http-equiv],link';
+  var URLA = /^(href|src|xlink:href|action|formaction|data|poster|background)$/i;
+  function clean(d) {
+    var n = d.querySelectorAll(BAD), i, j;
+    for (i = n.length - 1; i >= 0; i--) n[i].remove();
+    var all = d.getElementsByTagName('*');
+    for (i = 0; i < all.length; i++) {
+      var el = all[i];
+      for (j = el.attributes.length - 1; j >= 0; j--) {
+        var a = el.attributes[j];
+        if (/^on/i.test(a.name) || (URLA.test(a.name) && /^\s*(javascript|vbscript|data:text\/html)/i.test(a.value))) el.removeAttribute(a.name);
+      }
+    }
+  }
+  // Text, Folien, Zeichnung: auf die Breite des Fensters verkleinern (Handy); Tabellen bleiben waagrecht scrollbar
+  function fitW() {
+    var b = document.body, r = document.documentElement, x = scrollX, y = scrollY;
+    if (!fit || !b || pin) return;
+    b.style.zoom = b.style.width = '';
+    var w = r.scrollWidth, v = r.clientWidth;
+    f = w > v + 1 ? Math.max(0.25, v / w) : 1;
+    pw = 0;
+    put();
+    if (z > 1) scrollTo(x, y);
+  }
+  // f = Einpassen, z = Zoom des Nutzers; gezoomt bleibt die Breite fest, sonst bräche der Text neu um
+  function put() {
+    var b = document.body;
+    if (z > 1 && !pw) {
+      b.style.zoom = f === 1 ? '' : String(f);
+      var c = getComputedStyle(b);
+      pw = b.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+    }
+    b.style.boxSizing = z > 1 ? 'content-box' : '';
+    b.style.width = z > 1 ? pw + 'px' : '';
+    b.style.zoom = f * z === 1 ? '' : String(f * z);
+  }
+  function mid(e) {
+    var a = e.touches[0], b = e.touches[1];
+    return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) };
+  }
+  // Lage im Fenster; ältere WebViews geben sie bei CSS-Zoom ungezoomt an
+  function box(el) {
+    var r = el.getBoundingClientRect(), k = 'currentCSSZoom' in el ? 1 : f * z;
+    return { x: r.left * k, y: r.top * k, w: r.width * k, h: r.height * k };
+  }
+  // Während der Geste nur verschieben und vergrößern (auch bei großen Dateien flüssig), am Ende richtig setzen
+  function pinEnd() {
+    var p = pin, s = document.documentElement.style;
+    pin = null;
+    if (!p) return;
+    s.transform = s.transformOrigin = '';
+    if (!p.m) return;
+    var el = document.elementFromPoint(p.x, p.y), a = el && box(el), k = p.n / z;
+    var fx = a && a.w ? (p.x - a.x) / a.w : 0, fy = a && a.h ? (p.y - a.y) / a.h : 0;
+    z = p.n < 1.02 ? 1 : p.n;
+    put();
+    scrollTo((p.sx + p.x) * k - p.m.x, (p.sy + p.y) * k - p.m.y);
+    if (!a || el === document.body || el === document.documentElement) return;
+    a = box(el);
+    scrollBy(a.x + fx * a.w - p.m.x, a.y + fy * a.h - p.m.y);
+  }
+  addEventListener('touchmove', function (e) {
+    if (!pin || e.touches.length !== 2) return;
+    e.preventDefault();
+    var m = pin.m = mid(e), s = document.documentElement.style;
+    pin.n = Math.max(1, Math.min(5, z * m.d / pin.d));
+    s.transformOrigin = (pin.sx + pin.x) + 'px ' + (pin.sy + pin.y) + 'px';
+    s.transform = 'translate(' + (m.x - pin.x) + 'px,' + (m.y - pin.y) + 'px) scale(' + pin.n / z + ')';
+  }, { passive: false, capture: true });
+  addEventListener('touchcancel', function () { t = null; pinEnd(); }, { passive: true, capture: true });
+  function can(el, d) {
+    for (; el && el.nodeType === 1; el = el.parentElement) {
+      var s = getComputedStyle(el);
+      if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(s.overflowX)) {
+        if (d > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0) return true;
+      }
+    }
+    var r = document.scrollingElement;
+    return !!r && (d > 0 ? r.scrollLeft + r.clientWidth < r.scrollWidth - 1 : r.scrollLeft > 0);
+  }
+  addEventListener('load', function () { if (z === 1) fitW(); }, true);
+  addEventListener('resize', fitW);
+  addEventListener('touchstart', function (e) {
+    var p = e.touches[0];
+    if (e.touches.length === 2) { pin = mid(e); pin.n = z; pin.sx = scrollX; pin.sy = scrollY; } else pinEnd();
+    t = e.touches.length === 1 ? { x: p.clientX, y: p.clientY, r: can(e.target, 1), l: can(e.target, -1) } : null;
+  }, { passive: true, capture: true });
+  addEventListener('touchend', function (e) {
+    pinEnd();
+    if (!t) return;
+    var p = e.changedTouches[0], dx = p.clientX - t.x, dy = p.clientY - t.y, s = t;
+    t = null;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || z > 1) return;
+    if (dx < 0 && !s.r) parent.postMessage({ ufSwipe: 1 }, '*');
+    if (dx > 0 && !s.l) parent.postMessage({ ufSwipe: -1 }, '*');
+  }, { passive: true, capture: true });
+  addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (a && a.getAttribute('href').charAt(0) !== '#') e.preventDefault();
+  }, true);
+  addEventListener('message', function (e) {
+    if (done || e.source !== parent || !e.data || typeof e.data.ufHtml !== 'string') return;
+    done = true;
+    fit = !!e.data.ufFit;
+    var d = new DOMParser().parseFromString(e.data.ufHtml, 'text/html');
+    clean(d);
+    // odr blendet Folien/Zeilenblöcke per Stil aus und mit seinem Skript ein (hier gesperrt): der Browser zeichnet bei Bedarf
+    var st = d.createElement('style');
+    st.textContent = '@media screen{.odr-document .odr-chunk{content-visibility:auto!important}}html{touch-action:pan-x pan-y}';
+    d.head.appendChild(st);
+    document.replaceChild(document.adoptNode(d.documentElement), document.documentElement);
+    fitW();
+    requestAnimationFrame(fitW);
+  });
+  parent.postMessage({ ufFrame: 'ready' }, '*');
+})();"# }; }
+pub const DOCFRAME_JS: &str = docframe_js!();
+pub const DOCFRAME_HTML: &str = concat!(
+    r#"<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body><script>"#,
+    docframe_js!(),
+    "</script></body></html>"
+);
+
+fn docframe() -> Response<Vec<u8>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CONTENT_SECURITY_POLICY, DOCFRAME_CSP)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(DOCFRAME_HTML.as_bytes().to_vec())
         .unwrap()
 }
 
@@ -166,6 +314,7 @@ fn ranged_src(app: &crate::AppHandle, s: &crate::fview::Src, name: &str, range: 
         .header(header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", start + buf.len() as u64 - 1))
         .header(header::CONTENT_LENGTH, buf.len().to_string())
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Range")
         .body(buf)
         .unwrap()
 }
@@ -216,6 +365,9 @@ pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let path = req.uri().path().trim_start_matches('/');
     if remote_kind(path) {
         return fview(state, req, path);
+    }
+    if path == "docframe" {
+        return docframe();
     }
     // Vorschaubild einer beliebigen Datei in „Dateien“: fthumb?p=<Pfad> (Rechte wie beim Auflisten; am Server mit
     // dem Sichtbereich des Kontos)
@@ -322,5 +474,20 @@ pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             }
         }
         _ => status(StatusCode::BAD_REQUEST, "unbekannte Adresse"),
+    }
+}
+
+#[cfg(test)]
+mod docframe_tests {
+    use base64::Engine;
+    use sha2::Digest;
+
+    // 1.4: die Richtlinie des Dokument-Rahmens lässt nur genau sein eigenes Skript zu
+    #[test]
+    fn docframe_hash() {
+        let h = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(super::DOCFRAME_JS.as_bytes()));
+        assert!(super::DOCFRAME_CSP.contains(&format!("script-src 'sha256-{h}';")), "Hash in DOCFRAME_CSP neu setzen: {h}");
+        assert!(super::DOCFRAME_HTML.contains(&format!("<script>{}</script>", super::DOCFRAME_JS)));
+        assert!(!super::DOCFRAME_CSP.contains("script-src 'unsafe-inline'"));
     }
 }
