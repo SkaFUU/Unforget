@@ -19,6 +19,18 @@ const Update = (() => {
     await SettingsView.set('updateAsked', true);
   }
 
+  // Der Updater meldet auf Englisch und technisch: ins Protokoll damit, der Nutzer bekommt einen klaren Satz
+  function report(e, start, show = true) {
+    const s = String(e);
+    Api.log('update', s);
+    if (!show) return;
+    if (/^(Kein Update gefunden|Testbuild)/.test(s)) return Ask.alert(s);
+    const why = /minisign|signature|signed|base64|Invalid (symbol|byte|last|padding|input)/i.test(s) ? T('Das Paket ist nicht richtig signiert und wurde nicht installiert.')
+      : /error sending request|valid release JSON|request failed|connect|timed? ?out|dns|decoding response/i.test(s) ? T('Der Update-Server ist nicht erreichbar. Bitte Internetverbindung prüfen und später noch einmal versuchen.')
+      : T('Bitte später noch einmal versuchen.');
+    return Ask.alert(start + ' ' + why + '\n\n' + T('Es wurde nichts verändert.'));
+  }
+
   // Nach Updates suchen; manual: auch „aktuell“ bzw. Fehler melden
   async function check(manual = false) {
     if (Api.server) return srvCheck(manual);
@@ -31,12 +43,12 @@ const Update = (() => {
         '\n\n' + T('Jetzt installieren? Unforget wird dafür kurz beendet und startet danach neu.');
       if (await Ask.confirm(text, { ok: T('Jetzt installieren'), cancel: T('Später') })) await install();
     } catch (e) {
-      if (manual) Ask.alert(String(e));
-      else Api.log('update', String(e));
+      report(e, T('Die Suche nach Updates ist fehlgeschlagen.'), manual);
     } finally { busy = false; }
   }
 
   async function install() {
+    if (!await App.mayQuit()) return;
     const bar = h('i'), info = h('div', { class: 'hint' }, T('Lade herunter …'));
     const back = h('div', { class: 'ask-back' },
       h('div', { class: 'ask' }, h('div', { class: 'ask-text' }, T('Update wird installiert')), h('div', { class: 'upd-bar' }, bar), info));
@@ -50,7 +62,7 @@ const Update = (() => {
       await Api.invoke('update_install');   // beendet Unforget, der Installer startet es neu
     } catch (e) {
       back.remove();
-      Ask.alert(String(e));
+      report(e, T('Das Update ist fehlgeschlagen.'));
     } finally { off?.(); }
   }
 

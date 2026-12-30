@@ -121,10 +121,12 @@ const ExtView = (() => {
 
   // ---------- Textdateien (Nachtrag C): Festbreitenschrift, „Bearbeiten“ → Textfeld → „Speichern“ ----------
   // Kodierung/BOM/Zeilenenden bleiben (uf-core/textfile.rs); geänderte Datei seit dem Öffnen -> Frage
-  let edit = null; // { ta, orig } solange bearbeitet wird
+  let edit = null; // { ta, orig } bzw. { doc } (Word/odt, docview.js editor) solange bearbeitet wird
   const ENC = { utf8: 'UTF-8', utf8bom: 'UTF-8 (BOM)', cp1252: 'Windows-1252' };
   const textSub = f => [f.txt ? `${ENC[f.txt.enc] || f.txt.enc} · ${f.txt.mixed ? T('gemischte Zeilenenden') : f.txt.eol.toUpperCase()}` : '', f.size != null ? fmtBytes(f.size) : ''].filter(Boolean).join(' · ');
-  const dirty = () => !!edit && edit.ta.value !== edit.orig;
+  const dirty = () => !!edit && (edit.doc ? edit.doc.dirty() : edit.ta.value !== edit.orig);
+  // Browser: Tab neu laden oder schließen (auch der Sprung zur Anmeldung) fragt mit dem Fenster des Browsers nach
+  if (Api.server) addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
   /// vor dem Verlassen (Schließen, Weiter, Zurück): ungespeicherte Änderungen verwerfen?
   async function mayLeave() {
     if (!dirty()) return true;
@@ -148,6 +150,7 @@ const ExtView = (() => {
   }
   function startEdit() {
     const f = files[i];
+    if (f?.kind === 'office') return startDoc(f);
     if (!f?.txt || edit) return;
     const ta = h('textarea', { class: 'xv-ta', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', wrap: 'off' });
     ta.value = f.txt.text;
@@ -164,24 +167,43 @@ const ExtView = (() => {
     edit = null;
     el?.classList.remove('editing');
     const f = files[i];
+    if (el && f?.kind === 'office') { fitKeyboard(); render(); return true; }
     if (el && f?.txt) el.querySelector('.xv-textw')?.replaceChildren(h('pre', { class: 'xv-pre', tabindex: '0' }, f.txt.text || ' '));
     paintTop();
     fitKeyboard();
     return true;
   }
-  async function save(mode = 'replace') {
+  /// Datei inzwischen geändert bzw. nicht mehr da (r.gone: nur noch als Kopie)
+  const askConflict = r => Ask.confirm(r.gone
+    ? h('div', {}, h('b', {}, T('Die Datei ist nicht mehr da.')), h('p', { class: 'hint' }, T('Sie wurde inzwischen gelöscht oder umbenannt. Deine Änderungen sind noch offen und lassen sich als Kopie speichern.')))
+    : h('div', {}, h('b', {}, T('Die Datei wurde inzwischen geändert.')), h('p', { class: 'hint' }, T('Überschreiben ersetzt die andere Änderung. Als Kopie bleiben beide erhalten.'))),
+  { ok: T('Als Kopie speichern'), extra: r.gone ? [] : [{ label: T('Überschreiben'), value: 'force' }] });
+  let saving = null; // läuft gerade (samt Rückfragen)
+  const save = mode => (saving = doSave(mode).finally(() => { saving = null; }));
+  /// vor dem Beenden der App: true = nichts offen, gespeichert oder verworfen
+  async function mayQuit() {
+    if (saving) await saving;
+    if (!dirty()) return true;
+    const me = edit;
+    const c = await Ask.confirm(h('div', {}, h('b', {}, T('Änderungen speichern?')), h('p', { class: 'hint' }, T('„{0}“ hat ungespeicherte Änderungen. Beim Beenden gehen sie sonst verloren.', files[i].name))),
+      { ok: T('Speichern'), extra: [{ label: T('Verwerfen'), value: 'drop', danger: true }] });
+    if (c !== true) return c === 'drop';
+    if (edit === me) await save();
+    return !dirty();
+  }
+  async function doSave(mode = 'replace') {
     const f = files[i];
     if (!edit || !f) return;
+    if (edit.doc) return saveDoc(mode);
     const text = edit.ta.value;
     const b = el.querySelector('.xv-save');
     if (b) b.disabled = true;
     try {
       const r = await Api.invoke('ft_save', { path: f.path, text, size: f.txt.size ?? f.size, mtime: f.txt.mtime ?? f.mtime, mode });
       if (r.conflict) {
-        const c = await Ask.confirm(h('div', {}, h('b', {}, T('Die Datei wurde inzwischen geändert.')), h('p', { class: 'hint' }, T('Überschreiben ersetzt die andere Änderung. Als Kopie bleiben beide erhalten.'))),
-          { ok: T('Überschreiben'), extra: [{ label: T('Als Kopie speichern'), value: 'copy' }] });
-        if (c === true) return save('force');
-        if (c === 'copy') return save('copy');
+        const c = await askConflict(r);
+        if (c === 'force') return doSave('force');
+        if (c === true) return doSave('copy');
         return;
       }
       if (mode === 'copy') {
@@ -196,10 +218,87 @@ const ExtView = (() => {
     } catch (e) { Ask.alert(I18n.msg(String(e).replace(/^Error:\s*/, ''))); }
     finally { if (b) b.disabled = false; }
   }
+  // ---------- Word/odt bearbeiten: Stand merken (fd_stat), Bytes holen, im Rahmen bearbeiten, speichern (fd_save) ----------
+  const docEditable = f => f?.kind === 'office' && !!ops && f.path != null && DocView.canEdit(f.name);
+  /// Stand der Datei: gibt es eine Sicherung („Original wiederherstellen“ im ⋯-Menü)?
+  function docStat(f) {
+    if (!docEditable(f) || !f.writable) return;
+    Api.invoke('fd_stat', { path: f.path }).then(s => { f.backup = s.backup; if (files[i] === f && !edit) paintTop(); }).catch(() => {});
+  }
+  async function startDoc(f) {
+    if (edit || busy || !docEditable(f) || !f.shown) return;
+    busy = true;
+    let s;
+    try { s = await Api.invoke('fd_stat', { path: f.path }); } catch (e) { busy = false; return Ask.alert(errMsg(e)); }
+    busy = false;
+    if (files[i] !== f || edit || !el) return;
+    if (s.size > DocView.EDIT_MAX) return Ask.alert(T('Die Datei ist zu groß zum Bearbeiten ({0}).', fmtBytes(s.size)));
+    const me = { stamp: s, ready: false, busy: false };
+    const mine = fn => (...a) => { if (edit === me) fn(...a); };
+    me.doc = DocView.editor({ url: url.raw(f), name: f.name, pw: f.pw, size: s.size }, {
+      onReady: mine(() => { me.ready = true; paintTop(); }), onChange: mine(() => paintTop()), onKey: mine(() => save()),
+      onFail: mine(() => { me.ready = false; paintTop(); }),
+    });
+    edit = me;
+    el.querySelector('.xv-stage').replaceChildren(me.doc.box);
+    el.classList.add('editing');
+    paintTop();
+    fitKeyboard();
+  }
+  async function saveDoc(mode) {
+    const f = files[i], me = edit;
+    if (me.busy || !me.ready) return;
+    if (me.doc.only()) mode = 'copy';
+    if (mode === 'replace' && !me.doc.dirty()) return stopEdit(false);
+    me.busy = me.doc.box.inert = true; // während des Speicherns nichts ändern
+    paintTop();
+    const end = () => { me.busy = me.doc.box.inert = false; if (edit === me) paintTop(); };
+    try {
+      const data = await DocView.b64(await me.doc.data());
+      const r = await Api.invoke('fd_save', { path: f.path, data, size: me.stamp.size, mtime: me.stamp.mtime, mode });
+      end();
+      if (r.conflict) {
+        const c = await askConflict(r);
+        if (edit === me && (c === true || c === 'force')) return saveDoc(c === true ? 'copy' : 'force');
+        return;
+      }
+      f.size = r.size; f.mtime = r.mtime;
+      if (mode === 'copy') { f.path = r.path; f.name = r.path.split(/[\\/]/).pop(); f.backup = ''; Files.toast(T('Als Kopie gespeichert: {0}', f.name)); }
+      else Files.toast(T('Gespeichert.'));
+      if (edit === me) await stopEdit(false);
+    } catch (e) { end(); Ask.alert(errMsg(e)); }
+  }
+  async function restoreDoc(f) {
+    const orig = f.backup === 'orig';
+    if (!await Ask.confirm(h('div', {}, h('b', {}, orig ? T('Original wiederherstellen?') : T('Bearbeitete Fassung zurückholen?')), h('p', { class: 'hint' }, T('Die jetzige Fassung wird aufgehoben und lässt sich 30 Tage lang zurückholen.'))), { ok: T('Wiederherstellen') })) return;
+    try {
+      const s = await Api.invoke('fd_stat', { path: f.path });
+      const r = s.backup === f.backup ? await Api.invoke('fd_restore', { path: f.path, size: s.size, mtime: s.mtime }) : { conflict: true };
+      if (r.conflict) { docStat(f); return Ask.alert(r.gone ? T('Die Datei ist nicht mehr da.') : T('Die Datei wurde inzwischen geändert.')); }
+      f.size = r.size; f.mtime = r.mtime;
+      Files.toast(T('Wiederhergestellt.'));
+      if (files[i] === f && !edit) render();
+    } catch (e) { Ask.alert(errMsg(e)); }
+  }
+  const menuOf = f => [
+    ...(docEditable(f) && f.backup ? [{ ic: 'i-undo', label: f.backup === 'orig' ? T('Original wiederherstellen') : T('Bearbeitete Fassung zurückholen'), fn: () => restoreDoc(f) }] : []),
+    ...(ops ? ops.menu(f) : isExt(f) ? extMenu(f) : []),
+  ];
+  function docActs() {
+    const { doc, ready, busy: b } = edit, c = doc.can(), off = !ready || b, only = !!doc.only();
+    const ib = (ic, label, on, fn, cls = '') => { const x = Util.ibtn(ic, label, fn); x.disabled = off || !on; if (cls) x.classList.add(cls); return x; };
+    return [
+      ib('i-undo', T('Rückgängig'), c.undo, () => doc.undo()), ib('i-undo', T('Wiederholen'), c.redo, () => doc.redo(), 'xv-redo'),
+      h('button', { class: 'xv-tbtn', disabled: b, onclick: () => stopEdit() }, T('Abbrechen')),
+      h('button', { class: 'xv-tbtn primary xv-save', disabled: off || (only && !doc.dirty()), onclick: () => save() }, b ? T('Speichert …') : only ? T('Als Kopie speichern') : T('Speichern')),
+      only ? '' : ib('i-more', T('Weitere Aktionen'), true, e => Util.menu(e.currentTarget, [{ ic: 'i-copy', label: T('Als Kopie speichern'), fn: () => save('copy') }]), 'xv-more'),
+    ].filter(Boolean);
+  }
   // Kopfzeile je nach Zustand: ansehen (Bearbeiten, ⋯) bzw. bearbeiten (Abbrechen, Speichern)
   function paintTop() {
     const f = files[i], box = el?.querySelector('.xv-acts');
     if (!box || !f) return;
+    if (edit?.doc) return box.replaceChildren(...docActs());
     if (edit) {
       box.replaceChildren(h('button', { class: 'xv-tbtn', onclick: () => stopEdit() }, T('Abbrechen')), h('button', { class: 'xv-tbtn primary xv-save', onclick: () => save() }, T('Speichern')));
       return;
@@ -209,15 +308,14 @@ const ExtView = (() => {
     if (f.kind === 'image') kids.push(h('button', { class: 'xv-tbtn xv-textbtn', title: T('Text aus dem Foto kopieren (T)'), onclick: startText }, Util.icon('i-textscan', 'ic sm'), h('span', {}, T('Text'))));
     // 1.2 P13 Drucken (auch als Standardprogramm geöffnet); am Handy nur Dateien dieses Handys
     if (printable(f)) kids.push(h('button', { class: 'xv-tbtn xv-printbtn', title: T('Drucken (Strg+P)'), onclick: () => printCur() }, Util.icon('i-print', 'ic sm'), h('span', {}, T('Drucken'))));
-    if (f.kind === 'text' && ops) {
+    if ((f.kind === 'text' && ops) || docEditable(f)) {
       const ro = !f.writable;
-      kids.push(h('button', { class: 'xv-tbtn xv-edit-btn', hidden: !f.txt, disabled: ro, title: ro ? T('Kein Schreibrecht in diesem Ordner – nur ansehen.') : T('Bearbeiten'), onclick: startEdit }, Util.icon('i-pen', 'ic sm'), h('span', {}, T('Bearbeiten'))));
+      kids.push(h('button', { class: 'xv-tbtn xv-edit-btn', hidden: f.kind === 'text' ? !f.txt : !f.shown, disabled: ro, title: ro ? T('Kein Schreibrecht in diesem Ordner – nur ansehen.') : T('Bearbeiten'), onclick: startEdit }, Util.icon('i-pen', 'ic sm'), h('span', {}, T('Bearbeiten'))));
       if (ro) kids.push(h('span', { class: 'xv-ro hint' }, T('nur lesen')));
     }
     // 1.2.13 „Öffnen mit“: Info und ⋯ (Drehen, Kopieren, Im Explorer zeigen, Drucken, Löschen)
     if (isExt(f) && f.kind !== 'pdf') kids.push(Util.ibtn('i-info', T('Info (I)'), toggleInfo));
-    const menu = ops ? ops.menu(f) : isExt(f) ? extMenu(f) : null;
-    if (menu?.length) { const more = Util.ibtn('i-more', T('Weitere Aktionen'), e => Util.menu(e.currentTarget, ops ? ops.menu(f) : extMenu(f))); more.classList.add('xv-more'); more.setAttribute('aria-haspopup', 'menu'); kids.push(more); }
+    if (menuOf(f).length) { const more = Util.ibtn('i-more', T('Weitere Aktionen'), e => Util.menu(e.currentTarget, menuOf(f))); more.classList.add('xv-more'); more.setAttribute('aria-haspopup', 'menu'); kids.push(more); }
     box.replaceChildren(...kids);
   }
   // Handy: der Druckdienst braucht eine Datei auf dem Handy (nicht PC/Server, Netzlaufwerk, anderes Handy)
@@ -591,9 +689,12 @@ const ExtView = (() => {
     // 1.4: Word, Excel, PowerPoint, OpenDocument, RTF – OpenDocument.core (docview.js) rechnet in der Seite
     if (f.kind === 'office') {
       shownAt = Date.now();
+      f.shown = false;
+      docStat(f);
       return DocView.mount({ url: url.raw(f), name: f.name }, {
         hint: () => ops ? h('p', { class: 'hint' }, T('Über ⋯ → „Öffnen mit …“ geht es mit einer anderen App.')) : null,
-        onSwipe: d => { if (!zoomed()) step(d); },
+        onSwipe: d => { if (!zoomed() && !edit) step(d); },
+        onShown: pw => { f.pw = pw; f.shown = true; if (files[i] === f && !edit) paintTop(); },
       });
     }
     const wrap = h('div', { class: 'xv-imgw' });
@@ -690,7 +791,7 @@ const ExtView = (() => {
     let t0 = null;
     stage.addEventListener('touchstart', e => {
       t0 = null;
-      if (zoomed() || pz > 1.02 || e.touches.length !== 1) return;
+      if (edit || zoomed() || pz > 1.02 || e.touches.length !== 1) return;
       const t = e.touches[0];
       // Bedienleiste eines Videos (unten) nicht als Wischen nehmen (1.0 A6: eigene Leiste .vc-bar)
       // 1.4: Reiter der Tabellenblätter nicht als Wischen; im Dokument selbst (Rahmen) meldet docview.js das Wischen
@@ -820,7 +921,7 @@ const ExtView = (() => {
     addEventListener('focus', () => check(0));
   }
 
-  return { init, check, close, openFiles, remove, isOpen: () => !!el, current: () => cur, startText,
+  return { init, check, close, mayQuit, openFiles, remove, isOpen: () => !!el, current: () => cur, startText,
     // Textdateien: bearbeiten (auch für Tests), Zustand
     edit: startEdit, save, editing: () => !!edit, dirty,
     // 1.2.13 Tests: Ordner, Stelle, Zoom, Zeitpunkt „Bild da“

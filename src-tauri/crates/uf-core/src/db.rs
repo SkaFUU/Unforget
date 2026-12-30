@@ -48,11 +48,54 @@ pub struct Db {
     path: PathBuf,
 }
 
+const FULL: &str = "Der Speicherplatz ist voll.";
+const TROUBLE: &str = "Unforget kommt gerade nicht an seine Datenbank. Bitte noch einmal versuchen.";
+/// Ordner der zuletzt geöffneten Datenbank (für die Frage nach dem freien Platz)
+static DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Fehler beim Lesen/Schreiben der Datenbank in verständlichen Worten; alles andere bleibt. Auf ganz voller Platte
+/// meldet SQLite oft nur „disk I/O error“, darum zählt dann der freie Platz. Die Meldung von SQLite hängt als Ursache dran.
+pub fn plain(e: anyhow::Error) -> anyhow::Error {
+    let free = || {
+        let d = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        Some(crate::platform::disk_space(&d)?.0)
+    };
+    plain_with(e, free)
+}
+fn plain_with(e: anyhow::Error, free: impl FnOnce() -> Option<u64>) -> anyhow::Error {
+    use rusqlite::ErrorCode as K;
+    let head = e.to_string();
+    if head == FULL || head == TROUBLE {
+        return e;
+    }
+    let Some(code) = e.downcast_ref::<rusqlite::Error>().and_then(|x| x.sqlite_error_code()) else { return e };
+    let s = match code {
+        K::DiskFull => FULL,
+        K::SystemIoFailure | K::CannotOpen => match free() {
+            Some(n) if n < 1 << 20 => FULL,
+            _ => TROUBLE,
+        },
+        _ => return e,
+    };
+    crate::uflog!("db", "{s} ({head})");
+    e.context(s)
+}
+/// wie plain, für Befehle, die speichern
+pub fn unsaved(e: anyhow::Error) -> anyhow::Error {
+    let e = plain(e);
+    match e.to_string().as_str() {
+        FULL => e.context("Der Speicherplatz ist voll. Nichts gespeichert."),
+        TROUBLE => e.context("Unforget kommt gerade nicht an seine Datenbank. Nichts gespeichert."),
+        _ => e,
+    }
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        *DIR.lock().unwrap_or_else(|e| e.into_inner()) = path.parent().map(Path::to_path_buf);
         let db = Db { path: path.to_path_buf() };
         let c = db.conn()?;
         // WAL bleibt in der Datei gespeichert; einmal beim Öffnen reicht. In conn() wartete es auf jede
@@ -64,6 +107,9 @@ impl Db {
     }
 
     pub fn conn(&self) -> Result<Connection> {
+        self.connect().map_err(plain)
+    }
+    fn connect(&self) -> Result<Connection> {
         let mut c = Connection::open(&self.path)?;
         c.busy_timeout(Duration::from_secs(15))?;
         c.pragma_update(None, "synchronous", "NORMAL")?;
@@ -743,6 +789,22 @@ pub fn settings_all(c: &Connection) -> Result<serde_json::Map<String, serde_json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fehler der Datenbank in verständlichen Worten; ganz voll heißt bei SQLite oft „disk I/O error“
+    #[test]
+    fn clear_messages() {
+        let e = |c: i32| anyhow::Error::from(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(c), None));
+        let p = |c, free: Option<u64>| plain_with(e(c), || free).to_string();
+        assert_eq!(p(13, None), FULL);
+        for c in [10, 778, 4874, 14] {
+            assert_eq!(p(c, Some(8192)), FULL);
+            assert_eq!(p(c, Some(1 << 30)), TROUBLE);
+            assert_eq!(p(c, None), TROUBLE);
+        }
+        assert_eq!(p(5, Some(0)), e(5).to_string(), "gesperrt bleibt");
+        assert_eq!(unsaved(plain(e(13))).to_string(), "Der Speicherplatz ist voll. Nichts gespeichert.");
+        assert_eq!(unsaved(anyhow::anyhow!("anderes")).to_string(), "anderes");
+    }
 
     /// Jede alte Version (mit Daten) laesst sich auf die neueste hochstufen; die Daten bleiben, die Abfragen laufen.
     #[test]

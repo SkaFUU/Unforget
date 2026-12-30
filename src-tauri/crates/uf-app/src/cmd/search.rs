@@ -4,13 +4,23 @@ use crate::*;
 
 // ---------- Suche, Ordner, Zonen ----------
 #[uf_cmd::command]
-pub async fn search(app: AppHandle, state: State<'_, AppState>, q: uf_core::search::Query, scope: Option<Vec<String>>) -> R<library::Timeline> {
-    let tl = search_all(&app, &state, &q)?;
+pub async fn search(app: AppHandle, state: State<'_, AppState>, q: uf_core::search::Query, scope: Option<Vec<String>>, quick: Option<bool>) -> R<library::Timeline> {
+    let (tl, pending) = search_all(&app, &state, &q, quick.unwrap_or(false))?;
     let c = state.db.conn().map_err(err)?;
-    library::for_view(&c, tl, scope.as_deref().unwrap_or_default()).map_err(err)
+    let mut tl = library::for_view(&c, tl, scope.as_deref().unwrap_or_default()).map_err(err)?;
+    tl.pending = pending;
+    Ok(tl)
 }
 
-fn search_all(app: &AppHandle, state: &State<'_, AppState>, q: &uf_core::search::Query) -> R<library::Timeline> {
+/// Suchfeld angetippt: Inhaltssuche schon laden, solange getippt wird
+#[uf_cmd::command]
+pub async fn search_warm(app: AppHandle) -> R<()> {
+    clip_warm(&app);
+    Ok(())
+}
+
+/// Treffer und ob die Bildinhalte noch fehlen (nur bei quick)
+fn search_all(app: &AppHandle, state: &State<'_, AppState>, q: &uf_core::search::Query, quick: bool) -> R<(library::Timeline, bool)> {
     let (app, state, q) = (app.clone(), state, q.clone());
     let c = state.db.conn().map_err(err)?;
     let persons = state.people.lock().by_item(&state.db).unwrap_or_default();
@@ -23,8 +33,12 @@ fn search_all(app: &AppHandle, state: &State<'_, AppState>, q: &uf_core::search:
     // Bildinhalt nicht durchsuchen, wenn der Text genau ein Personenname ist (sonst kaemen zufaellige Treffer dazu)
     let t = q.text.trim().to_lowercase();
     let is_person = !t.is_empty() && persons.values().flatten().any(|n| n.to_lowercase() == t);
-    let content = if is_person { None } else { clip_hits(&app, &state, &q.text)? };
-    uf_core::search::search(&c, &q, &persons, &ix, content.as_ref()).map_err(err)
+    let (content, pending) = match if is_person { ClipHits::Off } else { clip_hits(&app, &state, &q.text, quick)? } {
+        ClipHits::Off => (None, false),
+        ClipHits::Hits(m) => (Some(m), false),
+        ClipHits::Pending => (None, true),
+    };
+    Ok((uf_core::search::search(&c, &q, &persons, &ix, content.as_ref()).map_err(err)?, pending))
 }
 
 #[derive(serde::Serialize)]

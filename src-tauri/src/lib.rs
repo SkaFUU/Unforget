@@ -377,6 +377,30 @@ async fn bg_apply(app: tauri::AppHandle, hide: bool) -> R<()> {
     Ok(())
 }
 
+/// Beenden (tray.rs ask_quit): Oberfläche hört zu
+#[tauri::command]
+async fn quit_ready() {
+    #[cfg(desktop)]
+    tray::quit_ready();
+}
+#[tauri::command]
+async fn quit_ack(app: tauri::AppHandle, open: bool) {
+    #[cfg(desktop)]
+    tray::quit_ack(&app, open);
+    let _ = (&app, open);
+}
+/// Änderungen in der Server-Ansicht? true = beenden ok
+#[tauri::command]
+async fn quit_srv(app: tauri::AppHandle) -> R<bool> {
+    #[cfg(desktop)]
+    return tauri::async_runtime::spawn_blocking(move || tray::quit_srv(&app, SRV)).await.map_err(err);
+    #[allow(unreachable_code)]
+    {
+        let _ = app;
+        Ok(true)
+    }
+}
+
 #[tauri::command]
 async fn autostart_get(app: tauri::AppHandle) -> R<bool> {
     // Testbuild: der Eintrag gehört der echten App
@@ -485,7 +509,7 @@ pub fn run() {
             }
             let _ = (window, event);
         })
-        .invoke_handler(tauri::generate_handler![uf, test_build, update_check, update_install, share_files, tray_status, bg_apply, autostart_get, autostart_set])
+        .invoke_handler(tauri::generate_handler![uf, test_build, update_check, update_install, share_files, tray_status, bg_apply, quit_ready, quit_ack, quit_srv, autostart_get, autostart_set])
         .run(tauri::generate_context!())
         .expect("Unforget konnte nicht starten");
 }

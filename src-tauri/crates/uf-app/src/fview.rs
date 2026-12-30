@@ -76,9 +76,12 @@ pub fn peer_of(state: &AppState, s: &Src) -> Option<String> {
 
 /// Textdateien auf einem fremden Ort brauchen dort 0.4.0 (fm textget/textput/textnew)
 fn need_new_peer(state: &AppState, s: &Src) -> anyhow::Result<()> {
+    need_peer(state, s, 1)
+}
+fn need_peer(state: &AppState, s: &Src, level: u32) -> anyhow::Result<()> {
     if let Some(dev) = peer_of(state, s) {
         anyhow::ensure!(
-            crate::syncnet::peer_can(&state.db.conn()?, &dev, 1),
+            crate::syncnet::peer_can(&state.db.conn()?, &dev, level),
             if matches!(s, Src::Phone(..)) { "Auf dem Handy läuft eine ältere Unforget-Version – bitte dort aktualisieren." } else { "Auf dem PC läuft eine ältere Unforget-Version – bitte dort aktualisieren." }
         );
     }
@@ -364,7 +367,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Sen
     })
     .await
     .map_err(err)?
-    .map_err(err)
+    .map_err(|e| err(uf_core::db::plain(e)))
+}
+/// wie blocking, für Befehle, die speichern
+async fn saving<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> R<T> {
+    blocking(move || f().map_err(uf_core::db::unsaved)).await
 }
 
 /// PDF aus „Dateien“ ansehen: holen (Fortschritt mit k), Seitenzahl
@@ -452,14 +459,20 @@ pub async fn fv_save(app: AppHandle, path: String, size: Option<u64>, mtime: Opt
 
 // ---------- Textdateien (Nachtrag C): ansehen, bearbeiten, neu ----------
 /// Dateibefehl am PC/Server (vom Handy) bzw. am Handy (vom PC/Server): textget, textput, textnew
-fn far_fm(app: &AppHandle, s: &Src, mut args: Value) -> anyhow::Result<Value> {
+fn far_fm(app: &AppHandle, s: &Src, args: Value) -> anyhow::Result<Value> {
+    far_fm_bytes(app, s, args, &[])
+}
+fn far_fm_bytes(app: &AppHandle, s: &Src, mut args: Value, bytes: &[u8]) -> anyhow::Result<Value> {
     match s {
         Src::Pc(p) => {
             args["path"] = Value::from(p.clone());
-            crate::filenet::pc_call(app, args)
+            crate::filenet::pc_call(app, args, bytes)
         }
         Src::Phone(d, p) => {
             args["path"] = Value::from(p.clone());
+            if !bytes.is_empty() {
+                args["data"] = Value::from(crate::live::b64(bytes));
+            }
             crate::live::rpc(d, "fm", args, Duration::from_secs(60)).map_err(|e| anyhow::anyhow!(e))
         }
         _ => anyhow::bail!("nicht hier"),
@@ -504,20 +517,12 @@ pub async fn ft_read(app: AppHandle, path: String) -> R<Value> {
 /// Antwort: { conflict, path (Pfad wie in „Dateien“), size, mtime }
 #[uf_cmd::command]
 pub async fn ft_save(app: AppHandle, path: String, text: String, size: u64, mtime: i64, mode: Option<String>) -> R<Value> {
-    blocking(move || {
+    saving(move || {
         let mode = mode.unwrap_or_else(|| "replace".into());
         anyhow::ensure!(matches!(mode.as_str(), "replace" | "force" | "copy"), "unbekannt");
         let st = app.state::<AppState>();
         let s = parse(&st, &path, true)?;
         need_new_peer(&st, &s)?;
-        // Pfad einer Kopie: Ordner wie in „Dateien“ + neuer Name
-        let ui = |saved: &str| -> String {
-            let name = saved.rsplit(['/', '\\']).next().unwrap_or_default();
-            match path.rfind(['/', '\\']) {
-                Some(i) => format!("{}{name}", &path[..=i]),
-                None => name.to_string(),
-            }
-        };
         let mut v = match &s {
             Src::Local(p) => serde_json::to_value(uf_core::textfile::save(p, &text, (size, mtime), &mode)?)?,
             Src::Net(p) => {
@@ -526,8 +531,7 @@ pub async fn ft_save(app: AppHandle, path: String, text: String, size: u64, mtim
             }
             _ => far_fm(&app, &s, serde_json::json!({ "cmd": "textput", "text": text, "total": size, "mtime": mtime, "mode": mode }))?,
         };
-        let saved = v.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
-        v["path"] = Value::from(if mode == "copy" { ui(&saved) } else { path.clone() });
+        ui_path(&mut v, &path, mode == "copy");
         if !v.get("conflict").and_then(Value::as_bool).unwrap_or(false) {
             let _ = app.emit("files-changed", ());
         }
@@ -536,10 +540,112 @@ pub async fn ft_save(app: AppHandle, path: String, text: String, size: u64, mtim
     .await
 }
 
+/// Pfad in der Antwort so, wie ihn „Dateien“ kennt (Kopie: Ordner wie bisher + neuer Name)
+fn ui_path(v: &mut Value, path: &str, copy: bool) {
+    let saved = v.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+    let name = saved.rsplit(['/', '\\']).next().unwrap_or_default();
+    v["path"] = Value::from(match path.rfind(['/', '\\']) {
+        _ if !copy => path.to_string(),
+        Some(i) => format!("{}{name}", &path[..=i]),
+        None => name.to_string(),
+    });
+}
+
+// ---------- Word-/odt-Dateien bearbeiten (uf-core/docfile.rs) ----------
+fn doc_saved(app: &AppHandle, s: &Src, v: &mut Value, path: &str, copy: bool) {
+    ui_path(v, path, copy);
+    if !v.get("conflict").and_then(Value::as_bool).unwrap_or(false) {
+        let _ = app.emit("files-changed", ());
+        if let Src::Local(_) = s {
+            start_index(app); // liegt sie in einem Bibliotheksordner: Suche und Vorschau nachziehen
+        }
+    }
+}
+
+/// Dokument zum Bearbeiten öffnen: Stand für die Konfliktprüfung, vorhandene Sicherung ("orig" | "edited" | "").
+/// Fehler, wenn hier nicht geschrieben werden darf.
+#[uf_cmd::command]
+pub async fn fd_stat(app: AppHandle, path: String) -> R<Value> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let s = parse(&st, &path, true)?;
+        need_peer(&st, &s, 2)?;
+        let ((size, mtime), backup) = match &s {
+            Src::Local(p) => uf_core::docfile::stat(&crate::filenet::docs(&app), p)?,
+            Src::Net(p) => {
+                let (a, p2) = (app.clone(), p.clone());
+                let x = crate::netdrive::block(async move { crate::netdrive::stamp(&a, &p2).await }).map_err(|e| anyhow::anyhow!(e))?;
+                (x, crate::filenet::docs(&app).state(p, x))
+            }
+            _ => return far_fm(&app, &s, serde_json::json!({ "cmd": "docstat" })),
+        };
+        Ok(serde_json::json!({ "size": size, "mtime": mtime, "backup": backup }))
+    })
+    .await
+}
+
+/// Dokument speichern: data = ganzer neuer Inhalt (base64). mode: replace (mit Konfliktprüfung gegen size/mtime vom
+/// Öffnen), force, copy. Antwort wie ft_save.
+#[uf_cmd::command]
+pub async fn fd_save(app: AppHandle, path: String, data: String, size: u64, mtime: i64, mode: Option<String>) -> R<Value> {
+    saving(move || {
+        let mode = mode.unwrap_or_else(|| "replace".into());
+        anyhow::ensure!(matches!(mode.as_str(), "replace" | "force" | "copy"), "unbekannt");
+        let st = app.state::<AppState>();
+        let s = parse(&st, &path, true)?;
+        need_peer(&st, &s, 2)?;
+        let bytes = crate::live::unb64(&data)?;
+        drop(data);
+        let name = path.rsplit(['/', '\\', ':']).next().unwrap_or_default();
+        uf_core::docfile::check(name, &bytes)?;
+        let mut v = match &s {
+            Src::Local(p) => serde_json::to_value(uf_core::docfile::save(&crate::filenet::docs(&app), p, &bytes, (size, mtime), &mode)?)?,
+            Src::Net(p) => {
+                let (a, p2, m2) = (app.clone(), p.clone(), mode.clone());
+                serde_json::to_value(crate::netdrive::block(async move { crate::netdrive::doc_save(&a, &crate::filenet::docs(&a), &p2, bytes, (size, mtime), &m2).await }).map_err(|e| anyhow::anyhow!(e))?)?
+            }
+            _ => {
+                let hash = blake3::hash(&bytes).to_hex().to_string();
+                let (mut off, mut last) = (0u64, Value::Null);
+                for b in bytes.chunks(PIECE as usize) {
+                    last = far_fm_bytes(&app, &s, serde_json::json!({ "cmd": "docput", "offset": off, "total": bytes.len(), "hash": hash, "size": size, "mtime": mtime, "mode": mode }), b)?;
+                    off += b.len() as u64;
+                }
+                anyhow::ensure!(last.get("path").is_some(), "Übertragung unterbrochen – bitte erneut speichern.");
+                last
+            }
+        };
+        doc_saved(&app, &s, &mut v, &path, mode == "copy");
+        Ok(v)
+    })
+    .await
+}
+
+/// Sicherung zurückholen (tauscht mit der jetzigen Fassung). Antwort wie ft_save.
+#[uf_cmd::command]
+pub async fn fd_restore(app: AppHandle, path: String, size: u64, mtime: i64) -> R<Value> {
+    saving(move || {
+        let st = app.state::<AppState>();
+        let s = parse(&st, &path, true)?;
+        need_peer(&st, &s, 2)?;
+        let mut v = match &s {
+            Src::Local(p) => serde_json::to_value(uf_core::docfile::restore(&crate::filenet::docs(&app), p, (size, mtime))?)?,
+            Src::Net(p) => {
+                let (a, p2) = (app.clone(), p.clone());
+                serde_json::to_value(crate::netdrive::block(async move { crate::netdrive::doc_restore(&a, &crate::filenet::docs(&a), &p2, (size, mtime)).await }).map_err(|e| anyhow::anyhow!(e))?)?
+            }
+            _ => far_fm(&app, &s, serde_json::json!({ "cmd": "docback", "size": size, "mtime": mtime }))?,
+        };
+        doc_saved(&app, &s, &mut v, &path, false);
+        Ok(v)
+    })
+    .await
+}
+
 /// neue leere Textdatei im Ordner dir (nur mit Schreibrecht); Antwort: Pfad wie in „Dateien“
 #[uf_cmd::command]
 pub async fn ft_new(app: AppHandle, dir: String, name: Option<String>) -> R<String> {
-    blocking(move || {
+    saving(move || {
         let st = app.state::<AppState>();
         let s = parse(&st, &dir, true)?;
         need_new_peer(&st, &s)?;

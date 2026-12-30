@@ -257,13 +257,13 @@ pub const DOCFRAME_HTML: &str = concat!(
     "</script></body></html>"
 );
 
-fn docframe() -> Response<Vec<u8>> {
+fn docframe(html: &str, csp: &str) -> Response<Vec<u8>> {
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(header::CONTENT_SECURITY_POLICY, DOCFRAME_CSP)
+        .header(header::CONTENT_SECURITY_POLICY, csp)
         .header(header::CACHE_CONTROL, "no-cache")
         .header("X-Content-Type-Options", "nosniff")
-        .body(DOCFRAME_HTML.as_bytes().to_vec())
+        .body(html.as_bytes().to_vec())
         .unwrap()
 }
 
@@ -367,7 +367,10 @@ pub fn handle(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         return fview(state, req, path);
     }
     if path == "docframe" {
-        return docframe();
+        return docframe(DOCFRAME_HTML, DOCFRAME_CSP);
+    }
+    if path == "editframe" {
+        return docframe(crate::editframe::EDITFRAME_HTML, &crate::editframe::csp());
     }
     // Vorschaubild einer beliebigen Datei in „Dateien“: fthumb?p=<Pfad> (Rechte wie beim Auflisten; am Server mit
     // dem Sichtbereich des Kontos)

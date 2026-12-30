@@ -141,11 +141,10 @@ pub async fn print_ids(state: State<'_, AppState>, ids: Vec<i64>) -> R<Vec<i64>>
 
 /// Webadressen, die „open_system“ öffnen darf (nur https, keine Pfad-Tricks)
 fn allowed_web(u: &str) -> bool {
-    const PREFIX: [&str; 4] = [
+    const PREFIX: [&str; 3] = [
         "https://www.mt-automation.at/unforget/",
         "https://skafuu.github.io/Unforget/",
         "https://github.com/SkaFUU/Unforget/",
-        "https://skafuu.github.io/Unforget-Releases/",
     ];
     const EXACT: [&str; 4] = [
         "https://www.mt-automation.at/unforget",

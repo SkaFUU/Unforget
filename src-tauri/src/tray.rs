@@ -4,6 +4,7 @@
 // Beim ersten Schließen fragt die Oberfläche einmal (Ereignis „bg-ask“); danach gilt die Einstellung „bgRun“
 // (Einstellungen → Allgemein). Nur eine Instanz: der zweite Start holt das Fenster nach vorn (lib.rs,
 // tauri-plugin-single-instance). Testinstanzen (UNFORGET_DATA) tragen sich nie in den Autostart ein.
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -34,7 +35,7 @@ pub fn show(app: &AppHandle) {
     match app.get_window("main") {
         Some(w) => {
             let vis = w.is_visible().unwrap_or(false);
-            let r = w.unminimize().and_then(|_| w.show()).and_then(|_| w.set_focus());
+            let r = w.unminimize().and_then(|_| w.show()).and_then(|_| if std::env::var("UNFORGET_TEST_NOFOCUS").is_ok() { Ok(()) } else { w.set_focus() });
             uf_core::uflog!("fenster", "zeigen (war sichtbar: {vis}){}", r.err().map(|e| format!(" Fehler: {e}")).unwrap_or_default());
         }
         None => uf_core::uflog!("fenster", "zeigen: kein Hauptfenster"),
@@ -53,7 +54,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => show(app),
-            "quit" => app.exit(0),
+            "quit" => ask_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, e| {
@@ -102,13 +103,95 @@ pub fn on_close(window: &tauri::Window) -> bool {
             let _ = window.hide();
             true
         }
-        Some(false) => false,
+        Some(false) => {
+            ask_quit(app);
+            true
+        }
         None => {
             // die Oberfläche fragt einmal und ruft dann bg_apply
-            let _ = app.emit("bg-ask", ());
+            ask_ui(app, "bg-ask");
             true
         }
     }
+}
+
+// ---------- Beenden: vorher nach ungespeicherten Änderungen fragen ----------
+// ask_ui → „quit-ask“ (beim ersten Schließen „bg-ask“) an die Oberfläche; sie antwortet sofort mit quit_ack, fragt (Speichern/Verwerfen/Abbrechen,
+// main.js) und ruft dann bg_apply. Kommt keine Antwort, hängt sie: Windows-Frage, damit Beenden immer geht.
+static READY: AtomicBool = AtomicBool::new(false);
+static WAITING: AtomicBool = AtomicBool::new(false);
+static ACKS: AtomicU64 = AtomicU64::new(0);
+const ACK_MS: u64 = 5000;
+
+/// Oberfläche hört auf „quit-ask“
+pub fn quit_ready() {
+    READY.store(true, Ordering::Relaxed);
+}
+/// Oberfläche hat die Frage bekommen; open = es gibt ungespeicherte Änderungen (Fenster zeigen)
+pub fn quit_ack(app: &AppHandle, open: bool) {
+    ACKS.fetch_add(1, Ordering::Relaxed);
+    if open {
+        show(app);
+    }
+}
+
+pub fn ask_quit(app: &AppHandle) {
+    ask_ui(app, "quit-ask");
+}
+fn ask_ui(app: &AppHandle, event: &'static str) {
+    if !READY.load(Ordering::Relaxed) {
+        return app.exit(0);
+    }
+    if WAITING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let (app, n) = (app.clone(), ACKS.load(Ordering::Relaxed));
+    std::thread::spawn(move || {
+        let _ = app.emit(event, ());
+        let t = std::time::Instant::now();
+        while ACKS.load(Ordering::Relaxed) == n && t.elapsed().as_millis() < ACK_MS as u128 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if ACKS.load(Ordering::Relaxed) == n {
+            uf_core::uflog!("fenster", "Beenden: Oberfläche antwortet nicht");
+            let q = if english(&app) { "Unforget is not responding. Quit anyway? Unsaved changes will be lost." } else { "Unforget antwortet nicht. Trotzdem beenden? Ungespeicherte Änderungen gehen dabei verloren." };
+            if anyway(&app, q) {
+                app.exit(0);
+            }
+        }
+        WAITING.store(false, Ordering::Relaxed);
+    });
+}
+
+fn anyway(app: &AppHandle, text: &str) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (yes, no) = if english(app) { ("Quit anyway", "Cancel") } else { ("Trotzdem beenden", "Abbrechen") };
+    let mut d = app.dialog().message(text).title("Unforget").kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom(yes.into(), no.into()));
+    if let Some(w) = app.get_window("main") {
+        d = d.parent(&w);
+    }
+    d.blocking_show()
+}
+
+/// Server-Ansicht (eigene Seite im selben Fenster, bekommt keine Rechte): sind dort Änderungen offen? true = beenden ok.
+/// Blockiert, nicht im Hauptfaden aufrufen.
+pub fn quit_srv(app: &AppHandle, label: &str) -> bool {
+    let Some(v) = app.get_webview(label) else { return true };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let js = "(()=>{try{return typeof ExtView==='undefined'?false:ExtView.dirty?ExtView.dirty():!!document.querySelector('#extView.editing')}catch{return false}})()";
+    if v.eval_with_callback(js, move |r| { let _ = tx.send(r); }).is_err() {
+        return true;
+    }
+    let en = english(app);
+    let q = match rx.recv_timeout(std::time::Duration::from_millis(ACK_MS)) {
+        Ok(r) if r.trim() != "true" => return true,
+        Ok(_) if en => "There are unsaved changes in the server view. Quit anyway? They will be lost.",
+        Ok(_) => "In der Server-Ansicht sind ungespeicherte Änderungen. Trotzdem beenden? Sie gehen dabei verloren.",
+        Err(_) if en => "The server view is not responding. Quit anyway? Unsaved changes there will be lost.",
+        Err(_) => "Die Server-Ansicht antwortet nicht. Trotzdem beenden? Ungespeicherte Änderungen dort gehen dabei verloren.",
+    };
+    show(app);
+    anyway(app, q)
 }
 
 // ---------- Mit Windows starten (HKCU\Software\Microsoft\Windows\CurrentVersion\Run) ----------

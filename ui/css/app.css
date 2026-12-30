@@ -198,6 +198,11 @@ button.infob .ic { width:16px; height:16px; }
 .tile .vid { position:absolute; right:6px; bottom:4px; font-size:13px; color:#fff; text-shadow:0 0 4px #000, 0 0 2px #000; }
 .thead { height:46px; display:flex; align-items:flex-end; gap:10px; padding-bottom:9px; white-space:nowrap; }
 .thead b { font-weight:600; font-size:16px; }
+/* Zeile über den Suchtreffern: Bildinhalte werden noch durchsucht, am Handy auch „Keine Treffer“ */
+#tlNote { display:flex; align-items:center; gap:10px; padding:10px 24px; color:var(--muted); }
+#tlNote[hidden] { display:none; }
+#tlNote .spin { flex:none; }
+html.mobile #tlNote { padding:10px 16px; }
 /* Auswahl: Haken oben links, beim Zeigen sichtbar, waehrend einer Auswahl immer */
 .tile .chk { position:absolute; left:6px; top:6px; width:22px; height:22px; border-radius:50%; border:2px solid #fff; background:#0004; box-shadow:0 0 3px #0008; opacity:0; transition:opacity .12s; }
 .tile:hover .chk, .selecting .tile .chk { opacity:1; }
@@ -2053,14 +2058,20 @@ html.mobile .selecting #tlFilterBtn, html.mobile .selecting #tlBackup { visibili
 .nas-offer > .row:first-child { border-top:0; }
 .card.off { opacity:.6; }
 .nas-share { flex-direction:column; }
-.nas-share > .row { width:100%; align-items:flex-start; gap:12px; }
+.nas-share > .row { width:100%; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.nas-share > .row > .grow { flex:1 1 200px; min-width:0; overflow-wrap:anywhere; }
 .nas-share .chip, #usBody .chip { margin-left:8px; min-height:22px; padding:0 8px; font-size:12px; }
+.nas-share .chip { max-width:100%; margin-left:0; white-space:normal; overflow-wrap:anywhere; }
+.nas-share .row b { margin-right:8px; }
 .chip.warn { color:var(--warn-ink); border-color:var(--warn-ink); }
 .nas-rights { width:100%; border-collapse:collapse; margin-top:6px; }
 .nas-rights th { text-align:left; font-weight:600; color:var(--muted); font-size:13px; padding:4px 6px; }
 .nas-rights td { padding:4px 6px; border-top:1px solid var(--line); }
 .nas-rights tr.off td:first-child { color:var(--muted); }
 .nas-rights select { min-width:190px; }
+.nas-rights td:first-child { overflow-wrap:anywhere; }
+/* Handy: Recht unter dem Namen, sonst ist „lesen und schreiben“ abgeschnitten */
+@media (max-width:600px) { .nas-rights :is(tbody, tr, td) { display:block; } .nas-rights thead { display:none; } .nas-rights td + td { border-top:0; padding-top:0; } .nas-rights select { min-width:0; width:100%; } }
 .nas-form { max-width:520px; width:100%; }
 .nas-form .field { display:flex; flex-direction:column; align-items:stretch; gap:4px; margin-bottom:10px; }
 .nas-form .field.check { flex-direction:row; flex-wrap:wrap; align-items:center; }
@@ -2346,6 +2357,17 @@ html.mobile .sp-check { min-height:40px; margin:0; }
 @media (max-width: 330px) { .ed-title { visibility:hidden; } }
 /* ---------- 1.4 Dokumente ansehen (docview.js, OpenDocument.core): Rahmen mit dem Dokument, Blätter als Reiter ---------- */
 .xv-stage.office { display:block; align-items:stretch; background:var(--bg); }
+.xv-top .xv-redo svg { transform:scaleX(-1); }
+.xv.editing .xv-nav { display:none; }
+.xv.editing:has(.xv-redo) .xv-strip, .xv.editing:has(.xv-redo) .xv-stripbtn { display:none; }
+@media (max-width: 600px) { .xv-top .xv-acts:has(.xv-redo) .xv-tbtn { padding:0 9px; } .xv-top .xv-acts:has(.xv-redo) { gap:4px; } }
+/* große Schrift am Handy: Speichern passt nicht neben die anderen Knöpfe, also eigene Zeile (mit ⋯, wenn es da ist) */
+@media (max-width: 355px) {
+  .xv-top .xv-acts:has(.xv-redo) { flex:1 1 100%; min-width:0; flex-wrap:wrap; justify-content:flex-end; }
+  .xv-top .xv-acts:has(.xv-redo) .xv-save { flex:1 1 100%; justify-content:center; }
+  .xv-top .xv-acts:has(.xv-more) .xv-save { flex-basis:calc(100% - 52px); }
+}
+.xv-top .xv-acts button:disabled { opacity:.45; }
 .dvw { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--fg); }
 .dvw-stage { flex:1; min-height:0; display:flex; flex-direction:column; }
 .dvw-frame { flex:1; width:100%; min-height:0; border:0; display:block; background:#fff; }

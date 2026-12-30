@@ -66,10 +66,7 @@ pub async fn docs_suggest(app: AppHandle, state: State<'_, AppState>) -> R<Optio
     if cs.index.model != spec.id || cs.index.stamp != stamp {
         cs.index = uf_core::clip::Index::load(&c, &spec.id).map_err(err)?;
     }
-    if cs.text.as_ref().map(|(p, _)| p != &model).unwrap_or(true) {
-        cs.text = Some((model.clone(), uf_core::clip::Text::new(&model, 4).map_err(err)?));
-        cs.doc_q = None;
-    }
+    cs.load_text(&model)?;
     if cs.doc_q.is_none() {
         let t = &mut cs.text.as_mut().unwrap().1;
         let pos = uf_core::docs::SUGGEST_POS.iter().map(|q| t.embed(q)).collect::<anyhow::Result<Vec<_>>>().map_err(err)?;

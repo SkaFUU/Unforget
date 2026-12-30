@@ -225,7 +225,8 @@ pub fn my_name(c: &Connection) -> Result<String> {
 /// Stufe der Funktionen auf der Leitung. Erhoehen, sobald die Gegenseite etwas Neues koennen muss.
 /// 0 = vor der 0.4.0-Freigabe (schickt kein AppInfo); 1 = 0.4.0: Dateien fremder Orte mit Vorschaubildern und
 /// Textdateien (fm thumb/textget/textput/textnew, get mit len), Vorschaubilder des Handys als Ort am PC
-pub const FEATURES: u32 = 1;
+/// 2 = Word-/odt-Dateien fremder Orte bearbeiten (fm docstat/docput/docback)
+pub const FEATURES: u32 = 2;
 
 /// Was fuer eine App der Absender ist. Aeltere Staende (0.3.x, fruehe 0.4-Builds) schicken nichts = aelter.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

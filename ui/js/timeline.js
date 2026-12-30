@@ -93,7 +93,7 @@ const Timeline = (() => {
   function label(g) {
     const k = g.key, loc = Util.locale();
     if (k === 'sec:text') return T('Name, Ordner, Person, Album');
-    if (k === 'sec:content') return T('Auf dem Bild erkannt – beste Treffer zuerst');
+    if (k === 'sec:content') return T('Auf dem Bild erkannt');
     if (mode === 'year') return String(k);
     if (mode === 'month') return new Date(Math.floor(k / 100), (k % 100) - 1, 1).toLocaleDateString(loc, { month: 'long', year: 'numeric' });
     const d = new Date(Math.floor(k / 10000), Math.floor(k / 100) % 100 - 1, k % 100);
@@ -369,9 +369,9 @@ const Timeline = (() => {
     selChanged();
     const v = d.video.reduce((s, x) => s + x, 0);
     const n = x => x.toLocaleString(Util.locale());
-    countEl.textContent = query
+    countEl.textContent = query && d.pending && !d.ids.length ? '' : query
       // Ordner-Chip aktiv: sagen, dass nur dort gesucht wurde (M16)
-      ? (d.ids.length ? T('{0} Treffer', n(d.ids.length)) : PhotoFolders.current?.() ? T('Keine Treffer in „{0}“ – „Alle“ wählen, um überall zu suchen', PhotoFolders.label(PhotoFolders.current())) : T('Keine Treffer'))
+      ? (d.ids.length ? T('{0} Treffer', n(d.ids.length)) : noHits())
       : d.ids.length ? T('{0} Fotos · {1} Videos', n(d.ids.length - v), n(v)) : '';
     emptyEl.hidden = d.ids.length > 0 || !!query;
     // Reihenfolge waehlbar, sobald der Bildinhalt mitgesucht wurde
@@ -384,18 +384,34 @@ const Timeline = (() => {
   let query = null, seq = 0;
   // Bereich: am Handy der gewaehlte Ordner (photofolders.js), am PC die gewaehlten Bibliotheken (libraries.js)
   const scope = () => (typeof PhotoFolders !== 'undefined' && PhotoFolders.dirs()) || (typeof Libraries !== 'undefined' && Libraries.dirs()) || null;
-  async function reload() {
+  async function reload(fresh = false) {
     const my = ++seq;
+    // neue Suche ohne schnelle Antwort (Server ausgelastet, gerade gestartet): sagen, dass gesucht wird
+    const slow = fresh === true && query ? setTimeout(() => { if (my === seq) note({ ids: data.ids, pending: true }, T('Sucht …')); }, 350) : 0;
     try {
-      const sc = scope();
-      const d = query ? await Api.invoke('search', { q: query, scope: sc }) : await Api.invoke('timeline', { scope: sc });
-      if (my === seq) setData(d);
-    } catch (e) { Api.log('timeline', String(e)); }
+      const sc = scope(), q = query;
+      const d = q ? await Api.invoke('search', { q, scope: sc, quick: true }) : await Api.invoke('timeline', { scope: sc });
+      if (my !== seq) return;
+      setData(d);
+      note(d);
+      // Inhaltssuche lädt noch (erste Suche nach dem Start): Treffer nach Namen stehen schon da, der Rest kommt nach
+      if (d.pending) Api.invoke('search', { q, scope: sc }).then(x => { if (my === seq) { setData(x); note(x); } })
+        .catch(e => { Api.log('timeline', String(e)); if (my === seq) note({ ...d, pending: false }); });
+    } catch (e) { Api.log('timeline', String(e)); if (my === seq) note({ ids: data.ids }); }
+    finally { clearTimeout(slow); }
   }
+  // Zeile über den Treffern: Bildinhalte werden noch durchsucht; am Handy auch „Keine Treffer“ (dort fehlt der Zähler)
+  function note(d, busyText = T('Bildinhalte werden noch durchsucht …')) {
+    const el = document.getElementById('tlNote');
+    const busy = !!(query && d.pending), none = !!(M && query && !busy && !d.ids.length);
+    el.hidden = !busy && !none;
+    el.replaceChildren(...(busy ? [h('span', { class: 'spin' }), h('span', {}, busyText)] : none ? [h('span', {}, noHits())] : []));
+  }
+  const noHits = () => PhotoFolders.current?.() ? T('Keine Treffer in „{0}“ – „Alle“ wählen, um überall zu suchen', PhotoFolders.label(PhotoFolders.current())) : T('Keine Treffer');
   function setQuery(q) {
     const was = !!query;
     query = q;
-    reload().then(() => { if (was !== !!q || q) scroller.scrollTop = 0; });
+    reload(true).then(() => { if (was !== !!q || q) scroller.scrollTop = 0; });
   }
 
   function init(open) {

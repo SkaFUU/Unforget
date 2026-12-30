@@ -181,22 +181,58 @@ fn unreachable_msg() -> String {
     if cfg!(mobile) { "Netzlaufwerk nicht erreichbar (gleiches WLAN? Adresse richtig?)." } else { "Netzlaufwerk nicht erreichbar (Adresse richtig? Gerät eingeschaltet?)." }.into()
 }
 
+const NOT_FOUND: &str = "Nicht gefunden.";
 /// Fehler von SMB in verständlichen Worten
 fn nice(e: &smb2::Error) -> String {
     let s = e.to_string();
     let l = s.to_lowercase();
-    if l.contains("logon") || l.contains("access_denied") || l.contains("guest") || l.contains("auth") {
+    match e.kind() {
+        smb2::ErrorKind::SharingViolation => return IN_USE.into(),
+        smb2::ErrorKind::DiskFull => return FULL.into(),
+        smb2::ErrorKind::ConnectionLost | smb2::ErrorKind::TimedOut => return unreachable_msg(),
+        _ => {}
+    }
+    // QUOTA_EXCEEDED, DISK_QUOTA_EXCEEDED, MEDIA_WRITE_PROTECTED kennt smb2 nur als Zahl
+    if let Some(s) = e.status().and_then(|s| by_status(s.0)) {
+        s.into()
+    } else if l.contains("logon") || l.contains("access_denied") || l.contains("guest") || l.contains("auth") {
         "Anmeldung abgelehnt – Benutzer oder Passwort prüfen.".into()
     } else if l.contains("bad_network_name") || l.contains("network name") {
         "Freigabe nicht gefunden – Namen prüfen.".into()
     } else if l.contains("timed out") || l.contains("timeout") || l.contains("refused") || l.contains("unreachable") || l.contains("connect") {
         unreachable_msg()
     } else if l.contains("not_found") || l.contains("not found") {
-        "Nicht gefunden.".into()
+        NOT_FOUND.into()
     } else if l.contains("collision") || l.contains("exists") {
         "Gibt es dort schon.".into()
     } else {
-        s
+        uf_core::uflog!("netz", "Fehler vom Netzlaufwerk: {s}");
+        "Das Netzlaufwerk meldet einen Fehler. Bitte noch einmal versuchen.".into()
+    }
+}
+fn by_status(n: u32) -> Option<&'static str> {
+    match n {
+        0xC000_0044 | 0xC000_0802 => Some(FULL),
+        0xC000_00A2 => Some(LOCKED),
+        _ => None,
+    }
+}
+
+/// am Server fehlt das Recht dafür (die Anmeldung selbst hat geklappt)
+const NO_RIGHT: &str = "Kein Zugriff – dafür fehlen am Server die Rechte.";
+const FULL: &str = "Der Speicherplatz ist voll.";
+const IN_USE: &str = "Die Datei ist gerade in einem anderen Programm geöffnet.";
+const LOCKED: &str = "Das Netzlaufwerk ist schreibgeschützt.";
+const NO_WRITE: &str = "Keine Schreibrechte für diese Datei oder ihren Ordner. Nichts gespeichert.";
+fn nice_op(e: &smb2::Error) -> String {
+    let l = e.to_string().to_lowercase();
+    if l.contains("access_denied") || l.contains("access denied") { NO_RIGHT.into() } else { nice(e) }
+}
+fn no_write(e: String) -> String {
+    match e.as_str() {
+        NO_RIGHT => NO_WRITE.into(),
+        FULL | IN_USE | LOCKED => format!("{e} Nichts gespeichert."),
+        _ => e,
     }
 }
 
@@ -221,9 +257,9 @@ macro_rules! with_conn {
                 let c = open(&d, &pass).await?;
                 map.insert(d.id.clone(), c);
                 let $c = map.get_mut(&d.id).unwrap();
-                $body.map_err(|e| nice(&e))
+                $body.map_err(|e| nice_op(&e))
             }
-            Err(e) => Err(nice(&e)),
+            Err(e) => Err(nice_op(&e)),
         }
     }};
 }
@@ -322,6 +358,13 @@ pub async fn net_list_dir(app: AppHandle, path: String) -> R<Value> {
             Err(e) => Err(e),
         }
     })?;
+    // abgebrochenes Speichern: Original zurückholen, dann neu lesen
+    let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    let entries = if !stranded(&names).is_empty() && heal(&Smb { app: &app, id: &id }, &p, None, true).await.unwrap_or(false) {
+        with_conn!(&app, &id, |c| c.client.list_directory(&mut c.tree, &p).await)?
+    } else {
+        entries
+    };
     let mut out: Vec<Entry> = entries
         .into_iter()
         .filter(|e| e.name != "." && e.name != ".." && !uf_core::fileman::hidden_name(&e.name))
@@ -779,9 +822,26 @@ pub fn block<T: Send + 'static>(f: impl std::future::Future<Output = Result<T, S
 // ---------- Textdateien (0.4 Nachtrag C, uf-core/textfile.rs) ----------
 /// ganze Datei (höchstens textfile::MAX), Größe, Änderungszeit
 pub async fn text_read(app: &AppHandle, path: &str) -> Result<(Vec<u8>, u64, i64), String> {
+    match whole_read(app, path, uf_core::textfile::MAX).await {
+        Err(e) if e == NOT_FOUND && heal_file(app, path, true).await => whole_read(app, path, uf_core::textfile::MAX).await,
+        r => r,
+    }
+}
+
+/// Größe und Änderungszeit (Stand für die Konfliktprüfung)
+pub async fn stamp(app: &AppHandle, path: &str) -> Result<(u64, i64), String> {
+    let (id, p) = split(path)?;
+    let info = match with_conn!(app, &id, |c| c.client.stat(&mut c.tree, &p).await) {
+        Err(e) if e == NOT_FOUND && heal_file(app, path, true).await => with_conn!(app, &id, |c| c.client.stat(&mut c.tree, &p).await)?,
+        r => r?,
+    };
+    Ok((info.size, ms(info.modified)))
+}
+
+async fn whole_read(app: &AppHandle, path: &str, max: u64) -> Result<(Vec<u8>, u64, i64), String> {
     let (id, p) = split(path)?;
     let info = with_conn!(app, &id, |c| c.client.stat(&mut c.tree, &p).await)?;
-    if info.size > uf_core::textfile::MAX {
+    if info.size > max {
         return Err("Zu groß zum Bearbeiten – bitte mit „Öffnen mit …“ öffnen.".into());
     }
     // nichts Altes aus einer gemerkten Datei
@@ -801,57 +861,277 @@ pub async fn text_read(app: &AppHandle, path: &str) -> Result<(Vec<u8>, u64, i64
 /// Bytes als neue Datei (exklusiv: nie überschreiben)
 async fn write_new(app: &AppHandle, id: &str, target: &str, bytes: &[u8]) -> Result<(), String> {
     let mut w = with_conn!(app, id, |c| c.client.create_file_writer_exclusive(&c.tree, target).await)?;
-    if !bytes.is_empty() {
-        w.write_chunk(bytes).await.map_err(|e| nice(&e))?;
+    let mut r = Ok(());
+    for b in bytes.chunks(1 << 20) {
+        r = w.write_chunk(b).await;
+        if r.is_err() {
+            break;
+        }
     }
-    let n = w.finish().await.map_err(|e| nice(&e))?;
-    if n != bytes.len() as u64 {
-        let _ = with_conn!(app, id, |c| c.client.delete_file(&c.tree, target).await);
-        return Err("Größe stimmt nicht – bitte erneut speichern.".into());
-    }
-    Ok(())
+    let r = match r {
+        Ok(()) => w.finish().await.map_err(|e| nice_op(&e)),
+        Err(e) => {
+            let _ = w.abort().await;
+            Err(nice_op(&e))
+        }
+    };
+    let e = match r {
+        Ok(n) if n == bytes.len() as u64 => return Ok(()),
+        Ok(_) => "Größe stimmt nicht – bitte erneut speichern.".into(),
+        Err(e) => e,
+    };
+    // die angefangene Datei ist unsere (exklusiv angelegt): nicht halb liegen lassen
+    let _ = with_conn!(app, id, |c| c.client.delete_file(&c.tree, target).await);
+    Err(e)
 }
 
 /// Text speichern (mode replace/force/copy wie textfile::save): Hilfsdatei daneben ganz schreiben, dann die alte Datei
 /// beiseite, die neue an ihren Platz, die alte weg – klappt ein Schritt nicht, kommt die alte zurück.
 pub async fn text_save(app: &AppHandle, path: &str, text: &str, expect: (u64, i64), mode: &str) -> Result<uf_core::textfile::Saved, String> {
-    let (id, p) = split(path)?;
-    let (cur, size, mtime) = text_read(app, path).await?;
-    if mode == "replace" && (size, mtime) != expect {
-        return Ok(uf_core::textfile::Saved { conflict: true, path: path.into(), size, mtime });
+    whole_save(app, path, uf_core::textfile::MAX, expect, mode, |cur, _| Ok(uf_core::textfile::encode_like(cur, text)?)).await
+}
+
+/// Dokument speichern (docfile.rs): Sicherung des bisherigen Inhalts im Datenordner dieses Geräts
+pub async fn doc_save(app: &AppHandle, st: &uf_core::docfile::Store, path: &str, bytes: Vec<u8>, expect: (u64, i64), mode: &str) -> Result<uf_core::textfile::Saved, String> {
+    uf_core::docfile::check(path.rsplit('/').next().unwrap_or_default(), &bytes).map_err(err)?;
+    let copy = mode == "copy";
+    let s = whole_save(app, path, uf_core::docfile::MAX, expect, mode, |cur, stamp| {
+        if !copy {
+            st.keep(path, cur, stamp)?;
+        }
+        Ok(bytes)
+    })
+    .await?;
+    if !s.conflict && !copy {
+        // gespeichert ist gespeichert, auch wenn sich der neue Stand hier nicht merken lässt
+        let _ = st.done(path, (s.size, s.mtime));
     }
-    let bytes = uf_core::textfile::encode_like(&cur, text).map_err(|e| e.to_string())?;
-    let (dir, name) = match p.rsplit_once('/') {
-        Some((d, n)) => (d.to_string(), n.to_string()),
-        None => (String::new(), p.clone()),
+    Ok(s)
+}
+
+/// gesicherte Fassung zurückholen (docfile.rs)
+pub async fn doc_restore(app: &AppHandle, st: &uf_core::docfile::Store, path: &str, expect: (u64, i64)) -> Result<uf_core::textfile::Saved, String> {
+    let s = whole_save(app, path, uf_core::docfile::MAX, expect, "replace", |cur, stamp| st.swap_out(path, cur, stamp)).await?;
+    if !s.conflict {
+        let _ = st.swap_done(path, (s.size, s.mtime));
+    }
+    Ok(s)
+}
+
+/// gemeinsamer Weg: lesen, Konflikt prüfen, neuen Inhalt aus dem bisherigen bilden (make), sicher ersetzen
+async fn whole_save(app: &AppHandle, path: &str, max: u64, expect: (u64, i64), mode: &str, make: impl FnOnce(&[u8], (u64, i64)) -> anyhow::Result<Vec<u8>>) -> Result<uf_core::textfile::Saved, String> {
+    let (id, p) = split(path)?;
+    let mut got = whole_read(app, path, max).await;
+    if matches!(&got, Err(e) if e == NOT_FOUND) && heal_file(app, path, false).await {
+        got = whole_read(app, path, max).await;
+    }
+    let (cur, size, mtime) = match got {
+        // inzwischen gelöscht oder umbenannt: nur noch als Kopie
+        Err(e) if e == NOT_FOUND && mode == "copy" => (Vec::new(), 0, 0),
+        Err(e) if e == NOT_FOUND => return Ok(uf_core::textfile::Saved::gone(path)),
+        r => r.map_err(no_write)?,
     };
-    let entries = with_conn!(app, &id, |c| c.client.list_directory(&mut c.tree, &dir).await)?;
-    let have: std::collections::HashSet<String> = entries.into_iter().map(|e| e.name.to_lowercase()).collect();
+    if mode == "replace" && (size, mtime) != expect {
+        return Ok(uf_core::textfile::Saved { conflict: true, path: path.into(), size, mtime, gone: false });
+    }
+    if mode != "copy" {
+        // „Nur lesen“ an der Datei: Umbenennen ginge trotzdem
+        let info = with_conn!(app, &id, |c| c.client.stat(&mut c.tree, &p).await)?;
+        if info.attributes.contains(smb2::FileAttributes::READONLY) {
+            return Err(NO_WRITE.into());
+        }
+        // Samba meldet fehlende Dateirechte nicht als „Nur lesen“: zum Schreiben öffnen, ohne etwas zu ändern
+        with_conn!(app, &id, |c| match c.tree.open_file_readwrite(c.client.connection_mut(), &p).await {
+            Ok((h, _)) => c.tree.close_handle(c.client.connection_mut(), h).await,
+            Err(e) => Err(e),
+        })
+        .map_err(no_write)?;
+    }
+    let bytes = make(&cur, (size, mtime)).map_err(|e| e.to_string())?;
+    let fs = Smb { app, id: &id };
     let target = if mode == "copy" {
-        let n = uf_core::textfile::copy_name(&name, |c| have.contains(&c.to_lowercase()));
-        let t = join(&dir, &n);
-        write_new(app, &id, &t, &bytes).await?;
-        t
+        let (dir, name) = dir_name(&p);
+        fresh(&fs, &dir, &name, &bytes).await.map_err(no_write)?
     } else {
-        let tmp = join(&dir, &uf_core::textfile::tmp_name(&name));
-        let old = join(&dir, &format!(".{name}.uf-alt"));
-        let _ = with_conn!(app, &id, |c| c.client.delete_file(&c.tree, &tmp).await);
-        let _ = with_conn!(app, &id, |c| c.client.delete_file(&c.tree, &old).await);
-        write_new(app, &id, &tmp, &bytes).await?;
         forget_readers(path).await;
-        if let Err(e) = with_conn!(app, &id, |c| c.client.rename(&c.tree, &p, &old).await) {
-            let _ = with_conn!(app, &id, |c| c.client.delete_file(&c.tree, &tmp).await);
-            return Err(e);
-        }
-        if let Err(e) = with_conn!(app, &id, |c| c.client.rename(&c.tree, &tmp, &p).await) {
-            let _ = with_conn!(app, &id, |c| c.client.rename(&c.tree, &old, &p).await);
-            return Err(e);
-        }
-        let _ = with_conn!(app, &id, |c| c.client.delete_file(&c.tree, &old).await);
+        swap(&fs, &p, &bytes).await.map_err(no_write)?;
         p.clone()
     };
     let info = with_conn!(app, &id, |c| c.client.stat(&mut c.tree, &target).await)?;
-    Ok(uf_core::textfile::Saved { conflict: false, path: format!("smb:{id}:/{target}"), size: info.size, mtime: ms(info.modified) })
+    Ok(uf_core::textfile::Saved { conflict: false, path: format!("smb:{id}:/{target}"), size: info.size, mtime: ms(info.modified), gone: false })
+}
+
+// ---------- sicher austauschen ----------
+// .<name>.uf-part = wird gerade geschrieben (unvollständig), .<name>.uf-speichern = neue Fassung, vollständig,
+// .<name>.uf-alt = bisherige Datei, solange die neue an ihren Platz kommt. Bricht die Verbindung dazwischen ab, holt
+// heal() die bisherige Datei beim nächsten Zugriff zurück; überschrieben oder still gelöscht wird dabei nichts.
+trait Files: Sync {
+    fn names(&self, dir: &str) -> impl std::future::Future<Output = Result<Vec<String>, String>> + Send;
+    fn read(&self, p: &str) -> impl std::future::Future<Output = Result<Vec<u8>, String>> + Send;
+    /// neu anlegen, nie überschreiben
+    fn write(&self, p: &str, bytes: &[u8]) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    /// umbenennen, nie überschreiben
+    fn rename(&self, from: &str, to: &str) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    fn delete(&self, p: &str) -> impl std::future::Future<Output = Result<(), String>> + Send;
+}
+struct Smb<'a> {
+    app: &'a AppHandle,
+    id: &'a str,
+}
+impl Files for Smb<'_> {
+    async fn names(&self, dir: &str) -> Result<Vec<String>, String> {
+        let e = with_conn!(self.app, self.id, |c| c.client.list_directory(&mut c.tree, dir).await)?;
+        Ok(e.into_iter().map(|e| e.name).collect())
+    }
+    async fn read(&self, p: &str) -> Result<Vec<u8>, String> {
+        Ok(whole_read(self.app, &format!("smb:{}:/{p}", self.id), uf_core::docfile::MAX).await?.0)
+    }
+    async fn write(&self, p: &str, bytes: &[u8]) -> Result<(), String> {
+        write_new(self.app, self.id, p, bytes).await
+    }
+    async fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        with_conn!(self.app, self.id, |c| c.client.rename(&c.tree, from, to).await)
+    }
+    async fn delete(&self, p: &str) -> Result<(), String> {
+        with_conn!(self.app, self.id, |c| c.client.delete_file(&c.tree, p).await)
+    }
+}
+
+/// Austauschen und Zurückholen nie gleichzeitig
+static SWAP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn dir_name(p: &str) -> (String, String) {
+    p.rsplit_once('/').map(|(d, n)| (d.to_string(), n.to_string())).unwrap_or_else(|| (String::new(), p.to_string()))
+}
+fn has(names: &[String], n: &str) -> bool {
+    let n = n.to_lowercase();
+    names.iter().any(|x| x.to_lowercase() == n)
+}
+fn free_copy(names: &[String], name: &str) -> String {
+    uf_core::textfile::copy_name(name, |c| has(names, c))
+}
+fn old_name(name: &str) -> String {
+    format!(".{name}.uf-alt")
+}
+/// Dateien, von denen nur noch die beiseite gelegte Fassung da ist
+fn stranded(names: &[String]) -> Vec<String> {
+    names.iter().filter_map(|n| n.strip_prefix('.')?.strip_suffix(".uf-alt")).filter(|n| !n.is_empty() && !has(names, n)).map(String::from).collect()
+}
+
+/// nach einem Abbruch: bisherige Datei(en) im Ordner zurückholen. only = nur diese; copy = eine dabei liegen gebliebene
+/// neue Fassung als „… (Kopie)“ sichtbar machen. true = etwas zurückgeholt.
+async fn heal<F: Files>(fs: &F, dir: &str, only: Option<&str>, copy: bool) -> Result<bool, String> {
+    let _g = SWAP.lock().await;
+    let mut names = fs.names(dir).await?;
+    let mut any = false;
+    for n in stranded(&names) {
+        if only.is_some_and(|o| o.to_lowercase() != n.to_lowercase()) {
+            continue;
+        }
+        if let Err(e) = fs.rename(&join(dir, &old_name(&n)), &join(dir, &n)).await {
+            uf_core::uflog!("netz", "abgebrochenes Speichern: Zurückholen ging nicht: {e}");
+            continue;
+        }
+        any = true;
+        uf_core::uflog!("netz", "abgebrochenes Speichern: bisherige Datei zurückgeholt");
+        let tmp = uf_core::textfile::tmp_name(&n);
+        if copy && has(&names, &tmp) {
+            let c = free_copy(&names, &n);
+            if fs.rename(&join(dir, &tmp), &join(dir, &c)).await.is_ok() {
+                names.push(c);
+            }
+        }
+        names.push(n);
+    }
+    Ok(any)
+}
+async fn heal_file(app: &AppHandle, path: &str, copy: bool) -> bool {
+    let Ok((id, p)) = split(path) else { return false };
+    let (dir, name) = dir_name(&p);
+    heal(&Smb { app, id: &id }, &dir, Some(&name), copy).await.unwrap_or(false)
+}
+
+/// p (vorhanden) durch bytes ersetzen
+async fn swap<F: Files>(fs: &F, p: &str, bytes: &[u8]) -> Result<(), String> {
+    let _g = SWAP.lock().await;
+    let (dir, name) = dir_name(p);
+    let at = |n: &str| join(&dir, n);
+    let (tmp_n, old_n, part_n) = (uf_core::textfile::tmp_name(&name), old_name(&name), format!(".{name}.uf-part"));
+    let mut names = fs.names(&dir).await?;
+    // Reste eines früheren Abbruchs: gleicher Inhalt wie jetzt kann weg, alles andere wird eine sichtbare Kopie
+    for n in [&tmp_n, &old_n] {
+        if !has(&names, n) {
+            continue;
+        }
+        if fs.read(&at(n)).await? == bytes {
+            fs.delete(&at(n)).await?;
+        } else {
+            let c = free_copy(&names, &name);
+            fs.rename(&at(n), &at(&c)).await?;
+            names.push(c);
+        }
+    }
+    if has(&names, &part_n) {
+        fs.delete(&at(&part_n)).await?;
+    }
+    if let Err(e) = fs.write(&at(&part_n), bytes).await {
+        let _ = fs.delete(&at(&part_n)).await;
+        return Err(e);
+    }
+    let r = async {
+        fs.rename(&at(&part_n), &at(&tmp_n)).await?;
+        fs.rename(p, &at(&old_n)).await?;
+        fs.rename(&at(&tmp_n), p).await
+    }
+    .await;
+    if let Err(e) = r {
+        // nachsehen, wie weit es wirklich kam (die Antwort kann verloren gegangen sein)
+        let Ok(now) = fs.names(&dir).await else { return Err(e) };
+        let done = has(&now, &name) && has(&now, &old_n) && !has(&now, &tmp_n) && !has(&now, &part_n);
+        if !done {
+            let back = has(&now, &name) || (has(&now, &old_n) && fs.rename(&at(&old_n), p).await.is_ok());
+            if back {
+                // die Änderung ist noch offen, der Aufrufer meldet den Fehler
+                for n in [&tmp_n, &part_n] {
+                    if has(&now, n) {
+                        let _ = fs.delete(&at(n)).await;
+                    }
+                }
+            }
+            return Err(e);
+        }
+    }
+    let _ = fs.delete(&at(&old_n)).await;
+    Ok(())
+}
+
+/// bytes als „<name> (Kopie)“ daneben, erst ganz geschrieben unter ihrem Namen sichtbar; Antwort: Pfad
+async fn fresh<F: Files>(fs: &F, dir: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
+    let _g = SWAP.lock().await;
+    let have = fs.names(dir).await?;
+    let n = free_copy(&have, name);
+    let (t, part_n) = (join(dir, &n), format!(".{n}.uf-part"));
+    let part = join(dir, &part_n);
+    if has(&have, &part_n) {
+        fs.delete(&part).await?;
+    }
+    let mut r = fs.write(&part, bytes).await;
+    if r.is_ok() {
+        r = fs.rename(&part, &t).await;
+        if r.is_err() {
+            // die Antwort kann verloren gegangen sein
+            if let Ok(now) = fs.names(dir).await {
+                if has(&now, &n) && !has(&now, &part_n) {
+                    return Ok(t);
+                }
+            }
+        }
+    }
+    if let Err(e) = r {
+        let _ = fs.delete(&part).await;
+        return Err(e);
+    }
+    Ok(t)
 }
 
 /// neue leere Textdatei im Ordner dir (freier Name); Antwort: Pfad
@@ -860,7 +1140,7 @@ pub async fn text_new(app: &AppHandle, dir: &str, name: &str) -> Result<String, 
     let base = if name.trim().is_empty() { "Neue Textdatei.txt".to_string() } else { uf_core::fileman::valid_name(name).map_err(err)? };
     let n = free_name(app, &id, &d, &base).await?;
     let t = join(&d, &n);
-    write_new(app, &id, &t, &[]).await?;
+    write_new(app, &id, &t, &[]).await.map_err(no_write)?;
     Ok(format!("smb:{id}:/{t}"))
 }
 
@@ -907,5 +1187,145 @@ mod tests {
         assert!(dup(&have, Some("a"), "192.168.1.53", "Smb Tour", "smb-test").is_none(), "eigenes Ändern");
         assert!(dup(&have, None, "192.168.1.53", "Smb Tour", "anna").is_none(), "anderer Benutzer");
         assert!(dup(&have, None, "nas", "Smb Tour", "smb-test").is_none(), "anderer Server");
+    }
+
+    /// Ordner im Speicher; ab Schritt cut ist die Verbindung weg (landed: der Schritt kam noch an, nur die Antwort nicht)
+    #[derive(Default)]
+    struct Mem {
+        f: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+        step: std::sync::atomic::AtomicUsize,
+        cut: Option<usize>,
+        once: bool,
+        landed: bool,
+    }
+    impl Mem {
+        fn op<T>(&self, f: impl FnOnce(&mut std::collections::BTreeMap<String, Vec<u8>>) -> Result<T, String>) -> Result<T, String> {
+            let k = self.step.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let lost = self.cut.is_some_and(|c| if self.once { k == c } else { k >= c });
+            if lost && !(self.landed && Some(k) == self.cut) {
+                return Err("weg".into());
+            }
+            let r = f(&mut self.f.lock());
+            if lost { Err("weg".into()) } else { r }
+        }
+        fn get(&self, n: &str) -> Option<Vec<u8>> {
+            self.f.lock().get(n).cloned()
+        }
+    }
+    impl Files for Mem {
+        async fn names(&self, _: &str) -> Result<Vec<String>, String> {
+            self.op(|f| Ok(f.keys().cloned().collect()))
+        }
+        async fn read(&self, p: &str) -> Result<Vec<u8>, String> {
+            self.op(|f| f.get(p).cloned().ok_or(NOT_FOUND.into()))
+        }
+        async fn write(&self, p: &str, b: &[u8]) -> Result<(), String> {
+            self.op(|f| if f.contains_key(p) { Err("da".into()) } else { f.insert(p.into(), b.into()); Ok(()) })
+        }
+        async fn rename(&self, a: &str, b: &str) -> Result<(), String> {
+            self.op(|f| {
+                if f.contains_key(b) {
+                    return Err("da".into());
+                }
+                let v = f.remove(a).ok_or(NOT_FOUND)?;
+                f.insert(b.into(), v);
+                Ok(())
+            })
+        }
+        async fn delete(&self, p: &str) -> Result<(), String> {
+            self.op(|f| f.remove(p).map(|_| ()).ok_or(NOT_FOUND.into()))
+        }
+    }
+
+    /// Abbruch an jeder Stelle: nach dem nächsten Zugriff ist die Datei da, mit alter oder neuer Fassung
+    #[test]
+    fn swap_abort_anywhere() {
+        crate::async_runtime::block_on(async {
+            let (mut healed, mut fine) = (0, 0);
+            for cut in 0..14 {
+                for (once, landed) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let mut m = Mem { cut: Some(cut), once, landed, ..Default::default() };
+                    m.f.lock().insert("v.docx".into(), b"alt".to_vec());
+                    let r = swap(&m, "v.docx", b"neu").await;
+                    m.cut = None;
+                    let ctx = format!("cut {cut} once {once} landed {landed}: {r:?} {:?}", m.f.lock());
+                    let gone = m.get("v.docx").is_none();
+                    assert_eq!(heal(&m, "", None, true).await.unwrap(), gone, "{ctx}");
+                    let now = m.get("v.docx");
+                    if r.is_ok() {
+                        fine += 1;
+                        assert_eq!(now.as_deref(), Some(&b"neu"[..]), "{ctx}");
+                    } else {
+                        assert!(now.as_deref() == Some(b"alt") || now.as_deref() == Some(b"neu"), "{ctx}");
+                    }
+                    if gone {
+                        healed += 1;
+                        assert_eq!(m.get("v (Kopie).docx").as_deref(), Some(&b"neu"[..]), "neue Fassung bleibt sichtbar, {ctx}");
+                    }
+                    swap(&m, "v.docx", b"neu2").await.unwrap();
+                    assert_eq!(m.get("v.docx").as_deref(), Some(&b"neu2"[..]), "{ctx}");
+                    assert!(!m.f.lock().keys().any(|k| k.starts_with('.')), "keine Reste, {ctx}");
+                }
+            }
+            assert!(healed > 0 && fine > 0);
+        });
+    }
+
+    /// Kopie: bricht es irgendwo ab, liegt nie eine halbe Datei unter dem Namen der Kopie
+    #[test]
+    fn copy_abort_anywhere() {
+        crate::async_runtime::block_on(async {
+            for cut in 0..6 {
+                for (once, landed) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let mut m = Mem { cut: Some(cut), once, landed, ..Default::default() };
+                    m.f.lock().insert("v.docx".into(), b"alt".to_vec());
+                    let r = fresh(&m, "", "v.docx", b"neu").await;
+                    m.cut = None;
+                    let ctx = format!("cut {cut} once {once} landed {landed}: {r:?} {:?}", m.f.lock());
+                    assert_eq!(m.get("v.docx").as_deref(), Some(&b"alt"[..]), "{ctx}");
+                    let c = m.get("v (Kopie).docx");
+                    assert!(c.is_none() || c.as_deref() == Some(b"neu"), "{ctx}");
+                    assert!(r.is_err() || c.is_some(), "{ctx}");
+                    let t = fresh(&m, "", "v.docx", b"neu2").await.unwrap();
+                    assert_eq!(m.get(&t).as_deref(), Some(&b"neu2"[..]), "{ctx}");
+                    assert!(!m.f.lock().keys().any(|k| k.starts_with('.')), "keine Reste, {ctx}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn clear_messages() {
+        let p = |s| smb2::Error::Protocol { status: s, command: smb2::types::Command::Create };
+        use smb2::types::status::NtStatus as N;
+        for (s, want) in [
+            (N::SHARING_VIOLATION, "Die Datei ist gerade in einem anderen Programm geöffnet. Nichts gespeichert."),
+            (N::DISK_FULL, "Der Speicherplatz ist voll. Nichts gespeichert."),
+            (N(0xC000_0044), "Der Speicherplatz ist voll. Nichts gespeichert."),
+            (N(0xC000_00A2), "Das Netzlaufwerk ist schreibgeschützt. Nichts gespeichert."),
+            (N::ACCESS_DENIED, NO_WRITE),
+            (N(0xC000_0185), "Das Netzlaufwerk meldet einen Fehler. Bitte noch einmal versuchen."),
+        ] {
+            assert_eq!(no_write(nice_op(&p(s))), want);
+        }
+    }
+
+    #[test]
+    fn leftovers_never_lost() {
+        crate::async_runtime::block_on(async {
+            let m = Mem::default();
+            for (n, v) in [("v.docx", "jetzt"), (".v.docx.uf-alt", "einziges Original"), (".v.docx.uf-speichern", "fremd")] {
+                m.f.lock().insert(n.into(), v.into());
+            }
+            assert!(!heal(&m, "", None, true).await.unwrap(), "vorhandene Datei bleibt");
+            assert_eq!(m.get("v.docx").as_deref(), Some(&b"jetzt"[..]));
+            swap(&m, "v.docx", b"neu").await.unwrap();
+            let all: Vec<_> = m.f.lock().values().cloned().collect();
+            assert!(all.contains(&b"einziges Original".to_vec()) && all.contains(&b"fremd".to_vec()) && all.len() == 3);
+            // gleicher Inhalt: keine überflüssige Kopie
+            m.f.lock().insert(".v.docx.uf-speichern".into(), b"neu3".to_vec());
+            swap(&m, "v.docx", b"neu3").await.unwrap();
+            assert_eq!(m.f.lock().len(), 3);
+        });
     }
 }

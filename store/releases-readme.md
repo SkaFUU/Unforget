@@ -28,7 +28,7 @@ Gallery, documents, files and automatic backup to your own devices. Free, no acc
 
 - **Gallery:** photos and videos by day, month or year, motion photos, map and automatic albums. Search by what's in the picture, by people, places and period.
 - **Documents:** invoices, receipts, contracts and warranties – Unforget detects type, date, amount and sender and shows what's due soon. Full-text search, even in scans.
-- **Files & storage:** every file on your phone; view photos, videos, PDF and text, edit text files. **Free up space** removes from the phone only what is verifiably on your PC or server.
+- **Files & storage:** every file on your phone; view photos, videos, PDF, Word, Excel and text; edit text files and the text in Word and OpenDocument files (docx, odt). **Free up space** removes from the phone only what is verifiably on your PC or server.
 - **Backup to your own devices:** scan a QR code once – new photos and the folders you choose go to your PC or server by themselves, on your own Wi‑Fi, end-to-end encrypted.
 - **Unforget Server:** for a Linux machine, Proxmox or a NAS with Linux containers – one user per person, shares in Windows Explorer, used in the browser.
 - **Private:** no cloud, no account with us, no ads, no analytics. Online features (map background, place names, add-ons) are marked and off at first.
@@ -37,10 +37,10 @@ Faces are recognized on the PC or server only; on the phone, content search and 
 
 ## Quick start
 
-**Windows** – download [`Unforget-Setup-1.4.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/Unforget-Setup-1.4.0.exe) and run it. Later updates come from within the app.
+**Windows** – download [`Unforget-Setup-1.5.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.5.0/Unforget-Setup-1.5.0.exe) and run it. Later updates come from within the app.
 
 <!-- play-android -->
-**Android** – install [Unforget from Google Play](https://play.google.com/store/apps/details?id=com.skafuu.unforget) (Android 7 or newer, 64-bit). Without the Play Store: download [`Unforget-1.4.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/Unforget-1.4.0-arm64.apk) on the phone, open it and allow installing from this source – the same app with the same signing key.
+**Android** – install [Unforget from Google Play](https://play.google.com/store/apps/details?id=com.skafuu.unforget) (Android 7 or newer, 64-bit). Without the Play Store: download [`Unforget-1.5.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.5.0/Unforget-1.5.0-arm64.apk) on the phone, open it and allow installing from this source – the same app with the same signing key.
 <!-- /play-android -->
 
 **Proxmox – one line** (recommended; in the Proxmox shell as root, Proxmox VE 8 or 9):
@@ -58,8 +58,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/pro
 **Linux server without the Proxmox script** (Debian 12, x64, as root):
 
 ```sh
-wget https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/unforget-server-linux-x64.tar.gz
-echo "bc77df75ceb238e4a9fbbe30def1d9bafb62db5fbbc994bbb3a8e646770b9a32  unforget-server-linux-x64.tar.gz" | sha256sum -c
+wget https://github.com/SkaFUU/Unforget/releases/download/v1.5.0/unforget-server-linux-x64.tar.gz
+echo "c659ee4c1add64f43de99b927376e42a77cb1b8c594eade703942cbedefed67e  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # server only – or: sh install.sh --nas-off (Samba helper, switch on in Manage → Shares)
 ```

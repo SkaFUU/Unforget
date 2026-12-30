@@ -116,10 +116,22 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     Api.invoke('settings_set', { key: 'lang', value: I18n.lang }).catch(() => {});
   }
 
+  /// Darf Unforget beendet werden? Fragt nach ungespeicherten Änderungen, hier und in der Server-Ansicht
+  const mayQuit = async () => await ExtView.mayQuit() && await Api.invoke('quit_srv').catch(() => true);
+  App.mayQuit = mayQuit;
+  let quitAsking = false;
+  async function askQuit() {
+    await Api.invoke('quit_ack', { open: ExtView.dirty() });
+    if (quitAsking) return;
+    quitAsking = true;
+    try { if (await mayQuit()) await Api.invoke('bg_apply', { hide: false }); } finally { quitAsking = false; }
+  }
+
   // Erstes Schließen des Fensters (Windows): im Hintergrund weiterlaufen und mit Windows starten – oder beenden.
   // Danach gilt die Antwort (Einstellungen → Allgemein → Im Hintergrund).
   let bgAsking = false;
   async function askBackground() {
+    await Api.invoke('quit_ack', { open: false });
     if (bgAsking) return;
     bgAsking = true;
     const { h } = Util;
@@ -130,6 +142,7 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     bgAsking = false;
     if (!a) return;  // Abbrechen: Fenster bleibt offen, beim nächsten Schließen wird wieder gefragt
     const run = a !== 'quit';
+    if (!run && !await mayQuit()) return;
     await SettingsView.set('bgRun', run);
     if (run) await Api.invoke('autostart_set', { on: true }).catch(e => Api.log('autostart', String(e)));
     await Api.invoke('bg_apply', { hide: run }).catch(e => Ask.alert(T(String(e))));
@@ -314,7 +327,11 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     // 1.3: laufende Fernseher-Wiedergabe (Fernbedienung unten rechts)
     Cast.init();
     // Windows: Fenster zum ersten Mal geschlossen -> einmal fragen, ob Unforget im Hintergrund weiterlaufen soll
-    if (Api.desktop) await Api.listen('bg-ask', askBackground);
+    if (Api.desktop) {
+      await Api.listen('bg-ask', askBackground);
+      await Api.listen('quit-ask', askQuit);
+      Api.invoke('quit_ready').catch(() => {});
+    }
     // Updates: einmal fragen, dann nur nach Zustimmung automatisch (nicht beim Testen mit UNFORGET_VIEW).
     // Server (0.4.3): nur Verwalter – Ergebnis eines Updates, Frage nach der Update-Suche, Hinweis (update.js)
     if (!dev[0] && (Api.server || !App.mobile)) Update.start();

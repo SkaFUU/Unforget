@@ -3,7 +3,10 @@
 //   {id, op:'open', bytes, name, pw?} → {doc, views:[{name,index,kind,cut}]} | {error, fatal?, detail}
 //   {id, op:'render', doc, index}     → {html, dateGap?}
 //   {id, op:'close'}
+//   {id, op:'edit', bytes, name, pw?, origin}  → {html, only, hold}   zum Bearbeiten (docedit.js), nichts bleibt offen
+//   {id, op:'build', bytes, name, pw?, ops}    → {bytes}        Bearbeitung einbauen und prüfen
 import { Odr } from '../vendor/odr/index.js';
+import { openEdit, build } from './docedit.js';
 
 let odr = null, doc = null, docId = 0, docName = '';
 const load = () => odr ? Promise.resolve(odr) : Odr.load().then(o => (odr = o));
@@ -37,9 +40,13 @@ self.onmessage = async ({ data: m }) => {
       const html = doc.render(m.index).html;
       return reply({ html, dateGap: dateGap(html) });
     }
+    if (m.op === 'edit') return reply(await openEdit(o, m.bytes, m.name, m.pw, m.origin));
+    if (m.op === 'build') { const bytes = await build(o, m.bytes, m.name, m.pw, m.ops); return self.postMessage({ id: m.id, bytes }, [bytes.buffer]); }
     if (m.op === 'close') { shut(); return reply({ ok: true }); }
   } catch (e) {
-    shut();
+    if (e?.uf) return reply({ error: e.uf, detail: String(e.message) });
+    // Bearbeiten öffnet und schließt selbst; die Ansicht darunter bleibt offen
+    if (m.op !== 'edit' && m.op !== 'build') shut();
     const E = odr?.enums.ErrorCode || {};
     const c = e?.code;
     const error = !odr ? 'load' : c == null ? 'broken'

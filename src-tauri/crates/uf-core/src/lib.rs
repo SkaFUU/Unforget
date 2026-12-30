@@ -13,6 +13,7 @@ pub mod clip_de;
 pub mod cluster;
 pub mod dates;
 pub mod db;
+pub mod docfile;
 pub mod docs;
 pub mod dups;
 pub mod edit;

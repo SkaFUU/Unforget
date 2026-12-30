@@ -6091,7 +6091,7 @@ dependencies = [
 
 [[package]]
 name = "uf-server"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6115,7 +6115,7 @@ dependencies = [
 
 [[package]]
 name = "unforget"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "jni 0.21.1",

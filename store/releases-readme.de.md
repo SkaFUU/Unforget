@@ -28,7 +28,7 @@ Galerie, Dokumente, Dateien und automatisches Sichern aufs eigene Gerät. Kosten
 
 - **Galerie:** Fotos und Videos nach Tag, Monat oder Jahr, bewegte Fotos, Karte und automatische Alben. Suche nach dem, was auf dem Bild ist, nach Personen, Orten und Zeitraum.
 - **Dokumente:** Rechnungen, Kassenbons, Verträge und Garantien – Unforget erkennt Art, Datum, Betrag und Absender und zeigt, was demnächst fällig ist. Volltextsuche, auch in Scans.
-- **Dateien & Speicher:** alle Dateien des Handys; Fotos, Videos, PDF und Text ansehen, Textdateien bearbeiten. **Platz schaffen** entfernt vom Handy nur, was nachweislich auf deinem PC oder Server liegt.
+- **Dateien & Speicher:** alle Dateien des Handys; Fotos, Videos, PDF, Word, Excel und Text ansehen; Textdateien und den Text in Word- und OpenDocument-Dateien (docx, odt) bearbeiten. **Platz schaffen** entfernt vom Handy nur, was nachweislich auf deinem PC oder Server liegt.
 - **Sichern aufs eigene Gerät:** einmal QR-Code scannen – neue Fotos und die Ordner, die du wählst, gehen von selbst auf deinen PC oder Server, im eigenen WLAN, Ende-zu-Ende verschlüsselt.
 - **Unforget Server:** für Linux-Rechner, Proxmox oder ein NAS mit Linux-Containern – ein Benutzer je Person, Freigaben im Windows-Explorer, bedient im Browser.
 - **Privat:** keine Cloud, kein Konto bei uns, keine Werbung, keine Analyse. Online-Funktionen (Kartenhintergrund, Ortsnamen, Zusatzpakete) sind gekennzeichnet und anfangs aus.
@@ -37,10 +37,10 @@ Gesichter erkennt nur der PC oder Server; am Handy sind Inhaltssuche und Texterk
 
 ## Schnellstart
 
-**Windows** – [`Unforget-Setup-1.4.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/Unforget-Setup-1.4.0.exe) laden und starten. Spätere Updates kommen in der App.
+**Windows** – [`Unforget-Setup-1.5.0.exe`](https://github.com/SkaFUU/Unforget/releases/download/v1.5.0/Unforget-Setup-1.5.0.exe) laden und starten. Spätere Updates kommen in der App.
 
 <!-- play-android -->
-**Android** – [Unforget im Google Play Store](https://play.google.com/store/apps/details?id=com.skafuu.unforget) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [`Unforget-1.4.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/Unforget-1.4.0-arm64.apk) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.
+**Android** – [Unforget im Google Play Store](https://play.google.com/store/apps/details?id=com.skafuu.unforget) installieren (Android 7 oder neuer, 64 Bit). Ohne Play Store: [`Unforget-1.5.0-arm64.apk`](https://github.com/SkaFUU/Unforget/releases/download/v1.5.0/Unforget-1.5.0-arm64.apk) am Handy laden, öffnen und die Installation aus dieser Quelle erlauben – dieselbe App mit demselben Signaturschlüssel.
 <!-- /play-android -->
 
 **Proxmox – eine Zeile** (empfohlen; in der Proxmox-Shell als root, Proxmox VE 8 oder 9):
@@ -58,8 +58,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/SkaFUU/Unforget/main/pro
 **Linux-Server ohne Proxmox-Script** (Debian 12, x64, als root):
 
 ```sh
-wget https://github.com/SkaFUU/Unforget/releases/download/v1.4.0/unforget-server-linux-x64.tar.gz
-echo "bc77df75ceb238e4a9fbbe30def1d9bafb62db5fbbc994bbb3a8e646770b9a32  unforget-server-linux-x64.tar.gz" | sha256sum -c
+wget https://github.com/SkaFUU/Unforget/releases/download/v1.5.0/unforget-server-linux-x64.tar.gz
+echo "c659ee4c1add64f43de99b927376e42a77cb1b8c594eade703942cbedefed67e  unforget-server-linux-x64.tar.gz" | sha256sum -c
 tar xzf unforget-server-linux-x64.tar.gz && cd unforget-server-*
 sh install.sh          # nur Server – oder: sh install.sh --nas-off (Samba-Helfer, einschalten in Verwalten → Freigaben)
 ```

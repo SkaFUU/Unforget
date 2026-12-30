@@ -225,6 +225,9 @@ pub struct Timeline {
     /// Fotos in gerade nicht erreichbaren Ordnern (NAS aus): grau zeigen, Oeffnen mit Hinweis
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<i64>,
+    /// Suche: Treffer nach Bildinhalt fehlen noch (Textmodell laedt), sie kommen mit der zweiten Anfrage
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 /// Alle sichtbaren Fotos und Videos, neueste zuerst (kompakt, fuer das virtuelle Raster)
@@ -689,14 +692,14 @@ mod tests {
         assert_eq!(ids(&["/storage/emulated/0/DCIM/Camera"]), vec![1, 2], "Unterordner ja, Camera2 nein");
         assert_eq!(ids(&["/storage/emulated/0/DCIM/Camera/", "/storage/emulated/0/Pictures/Screenshots"]), vec![1, 2, 4]);
         assert!(ids_in_dirs(&c, &[]).unwrap().is_none(), "leer = alles");
-        let tl = Timeline { ids: vec![1, 2, 3, 4], t: vec![4, 3, 2, 1], day: vec![1; 4], video: vec![0; 4], sec: vec![("x".into(), 2), ("y".into(), 2)], off: vec![] };
+        let tl = Timeline { ids: vec![1, 2, 3, 4], t: vec![4, 3, 2, 1], day: vec![1; 4], video: vec![0; 4], sec: vec![("x".into(), 2), ("y".into(), 2)], ..Default::default() };
         let keep: std::collections::HashSet<i64> = [2, 3].into_iter().collect();
         let out = keep_ids(tl, &keep);
         assert_eq!(out.ids, vec![2, 3]);
         assert_eq!(out.sec, vec![("x".to_string(), 1), ("y".to_string(), 1)]);
         // „@fav“: nur Favoriten, auch zusammen mit einem Ordner
         c.execute("INSERT INTO fav(asset_id, added) VALUES(2, 1), (4, 1)", []).unwrap();
-        let tl = || Timeline { ids: vec![1, 2, 3, 4], t: vec![4, 3, 2, 1], day: vec![1; 4], video: vec![0; 4], sec: vec![], off: vec![] };
+        let tl = || Timeline { ids: vec![1, 2, 3, 4], t: vec![4, 3, 2, 1], day: vec![1; 4], video: vec![0; 4], ..Default::default() };
         assert_eq!(for_view(&c, tl(), &["@fav".into()]).unwrap().ids, vec![2, 4]);
         assert_eq!(for_view(&c, tl(), &["@fav".into(), "/storage/emulated/0/DCIM".into()]).unwrap().ids, vec![2]);
         // 0.4 „In ‚Alle‘ ausblenden“: -Ordner fällt weg (mit Unterordnern), der Rest bleibt

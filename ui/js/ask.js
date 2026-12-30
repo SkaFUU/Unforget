@@ -24,6 +24,8 @@ const Ask = (() => {
     return new Promise(resolve => {
       const done = v => { back.remove(); removeEventListener('keydown', key, true); resolve(v); };
       const key = e => {
+        // zwei Fragen übereinander: nur die oberste nimmt Tasten an
+        if ([...document.querySelectorAll('.ask-back')].pop() !== back) return;
         if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(false); }
         if (e.key === 'Enter') { e.stopPropagation(); e.preventDefault(); done(true); }
       };

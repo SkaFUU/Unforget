@@ -132,11 +132,11 @@ pub fn rpc(dev: &str, op: &str, args: Value, timeout: Duration) -> Result<Value,
 }
 
 // ---------- Handy: Aufrufe des PCs ausführen ----------
-fn b64(b: &[u8]) -> String {
+pub(crate) fn b64(b: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(b)
 }
-fn unb64(s: &str) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn unb64(s: &str) -> anyhow::Result<Vec<u8>> {
     use base64::Engine;
     Ok(base64::engine::general_purpose::STANDARD.decode(s)?)
 }
@@ -147,7 +147,7 @@ fn run_call(app: &AppHandle, op: &str, args: &Value) -> anyhow::Result<Value> {
     match op {
         "fm" => {
             let cmd = args.get("cmd").and_then(Value::as_str).unwrap_or_default();
-            anyhow::ensure!(matches!(cmd, "places" | "list" | "mkdir" | "rename" | "trash" | "trash_restore" | "trash_purge" | "transfer" | "hash" | "get" | "put" | "textget" | "textput" | "textnew"), "unbekannt");
+            anyhow::ensure!(matches!(cmd, "places" | "list" | "mkdir" | "rename" | "trash" | "trash_restore" | "trash_purge" | "transfer" | "hash" | "get" | "put" | "textget" | "textput" | "textnew" | "docstat" | "docput" | "docback"), "unbekannt");
             let bytes = match args.get("data").and_then(Value::as_str) {
                 Some(s) => unb64(s)?,
                 None => vec![],

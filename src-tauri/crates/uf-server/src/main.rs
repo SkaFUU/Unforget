@@ -624,9 +624,14 @@ fn handle(srv: &Srv, mut req: Request) {
         return;
     }
     // 1.4: leerer Rahmen für Dokumente (docview.js) – nichts Geheimes darin; einbetten nur in eigene Seiten
-    if path == "/uf/docframe" {
-        let csp = format!("{}; frame-ancestors 'self'", uf_app::protocol::DOCFRAME_CSP);
-        let r = Response::from_string(uf_app::protocol::DOCFRAME_HTML)
+    if path == "/uf/docframe" || path == "/uf/editframe" {
+        let (html, csp) = if path == "/uf/docframe" {
+            (uf_app::protocol::DOCFRAME_HTML, uf_app::protocol::DOCFRAME_CSP.to_string())
+        } else {
+            (uf_app::editframe::EDITFRAME_HTML, uf_app::editframe::csp())
+        };
+        let csp = format!("{csp}; frame-ancestors 'self'");
+        let r = Response::from_string(html)
             .with_header(header("Content-Type", "text/html; charset=utf-8"))
             .with_header(header("Content-Security-Policy", &csp))
             .with_header(header("Cache-Control", "no-cache"))
@@ -751,7 +756,7 @@ fn handle(srv: &Srv, mut req: Request) {
     let scope = match scope_of(srv, &me) {
         Ok(s) => s,
         Err(e) => {
-            let _ = req.respond(text(500, &e));
+            let _ = req.respond(text(500, &db_text(path.strip_prefix("/api/").unwrap_or_default(), e)));
             return;
         }
     };
@@ -1051,15 +1056,20 @@ fn json_resp(v: &Value) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 /// Sichtbereich eines Kontos. None nur fuer Verwalter, solange es keine Freigaben gibt (alles wie in 0.3).
-fn scope_of(srv: &Srv, me: &auth::Info) -> Result<Option<Arc<uf_core::nas::Scope>>, String> {
-    let c = srv.app.state::<AppState>().db.conn().map_err(|e| e.to_string())?;
-    uf_core::nas::scope_for(&c, me.id, me.role == auth::Role::Admin).map_err(|e| e.to_string())
+fn scope_of(srv: &Srv, me: &auth::Info) -> anyhow::Result<Option<Arc<uf_core::nas::Scope>>> {
+    let c = srv.app.state::<AppState>().db.conn()?;
+    uf_core::nas::scope_for(&c, me.id, me.role == auth::Role::Admin)
+}
+/// Datenbankfehler vor einem Befehl; bei Befehlen, die speichern, mit „Nichts gespeichert.“
+fn db_text(cmd: &str, e: anyhow::Error) -> String {
+    let saves = matches!(cmd, "ft_save" | "ft_new" | "fd_save" | "fd_restore");
+    if saves { uf_core::db::unsaved(e) } else { uf_core::db::plain(e) }.to_string()
 }
 
 /// Befehl mit dem Sichtbereich des Kontos ausfuehren (Pruefung, dann im selben Thread – der Scope gilt je Thread)
 fn run_cmd(srv: &Srv, scope: Option<Arc<uf_core::nas::Scope>>, cmd: &str, args: Value) -> Result<Value, String> {
     if let Some(s) = &scope {
-        let c = srv.app.state::<AppState>().db.conn().map_err(|e| e.to_string())?;
+        let c = srv.app.state::<AppState>().db.conn().map_err(|e| db_text(cmd, e))?;
         guard::check(&c, s, cmd, &args)?;
     }
     let _g = uf_core::nas::enter(scope);

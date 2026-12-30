@@ -1,0 +1,18 @@
+<en-US>
+New in 1.5:
+• Edit and save the text in Word (docx) and OpenDocument (odt) files, in the app and in the browser
+• Also on network drives and paired devices
+• The original can be restored
+• If a file was changed elsewhere, save your version as a copy
+• Zooming in documents keeps your position
+• Clearer messages, for example when storage is full or a file is read-only
+</en-US>
+<de-DE>
+Neu in 1.5:
+• Text in Word- (docx) und OpenDocument-Dateien (odt) bearbeiten und speichern, in der App und im Browser
+• Auch auf Netzlaufwerken und verbundenen Geräten
+• Das Original lässt sich wiederherstellen
+• Wurde die Datei anderswo geändert, speicherst du deine Fassung als Kopie
+• Zoom in Dokumenten behält die Stelle
+• Klarere Meldungen, etwa bei vollem Speicher oder Schreibschutz
+</de-DE>

@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'web');
-const V = '1.4.0';
-const APK_V = '1.4.0'; // APK/Play nicht in jedem Release neu: eigene Version fuer den APK-Link
-const SHA = 'bc77df75ceb238e4a9fbbe30def1d9bafb62db5fbbc994bbb3a8e646770b9a32';
+const V = '1.5.0';
+const APK_V = '1.5.0'; // APK/Play nicht in jedem Release neu: eigene Version fuer den APK-Link
+const SHA = 'c659ee4c1add64f43de99b927376e42a77cb1b8c594eade703942cbedefed67e';
 const REL = `https://github.com/SkaFUU/Unforget/releases/download/v${V}`;
 const SITE = 'https://skafuu.github.io/Unforget/';
 const DL = { win: `${REL}/Unforget-Setup-${V}.exe`, apk: `https://github.com/SkaFUU/Unforget/releases/download/v${APK_V}/Unforget-${APK_V}-arm64.apk`, srv: `${REL}/unforget-server-linux-x64.tar.gz` };
@@ -96,8 +96,8 @@ const T = {
       '<b>Kein Zugriff von unterwegs eingebaut.</b> Nur über dein eigenes VPN.'],
     roadH: 'Jetzt da. <b>Als Nächstes.</b>', roadI: 'Was es heute gibt und was geplant ist. „Später“ sind Ideen ohne Termin – keine Zusage.',
     road: [
-      ['Jetzt da', `Version ${V}`, ['Galerie mit bewegten Fotos, Karte und Alben', 'Dokumente mit Art, Betrag und Fristen', 'Dateien mit Betrachter, Textbearbeitung und „Platz schaffen“', 'Doppelte Dateien finden und aufräumen (PC und Server)','Sichern auf PC oder Server, im eigenen WLAN', 'Unforget Server mit Benutzern und Freigaben', 'Videos wie gewohnt: Doppeltippen springt, lang drücken spult', 'Anleitung Schritt für Schritt']],
-      ['Als Nächstes', 'geplant', ['Unforget im Google Play Store', 'Word- und Excel-Dateien direkt ansehen', 'Feinschliff an Bedienung und Darstellung']],
+      ['Jetzt da', `Version ${V}`, ['Galerie mit bewegten Fotos, Karte und Alben', 'Dokumente mit Art, Betrag und Fristen', 'Dateien mit Betrachter und „Platz schaffen“', 'Word, Excel und PowerPoint ansehen, Text in Word- und OpenDocument-Dateien bearbeiten', 'Doppelte Dateien finden und aufräumen (PC und Server)','Sichern auf PC oder Server, im eigenen WLAN', 'Unforget Server mit Benutzern und Freigaben', 'Videos wie gewohnt: Doppeltippen springt, lang drücken spult', 'Anleitung Schritt für Schritt']],
+      ['Als Nächstes', 'geplant', ['Feinschliff an Bedienung und Darstellung']],
       ['Später', 'Ideen, ohne Termin', ['Zugriff von unterwegs ohne eigenes VPN', 'Offline-Ordner am Handy', 'Aufräumen: überflüssige Dateien', 'Abgleich zwischen PC und Server']]],
     cmpH: 'Unforget im Vergleich', cmpHead: ['Unforget', 'Cloud-Fotodienst', 'NAS-Foto-App', 'Dateimanager-App'],
     cmp: [['Cloud nötig', 'Nein', 'Ja', 'Nein', 'Nein'], ['Dokumente erkennen (Art, Betrag, Fristen)', 'Ja', 'Selten', 'Selten', 'Nein'], ['Speicher am Handy freiräumen', 'Ja – nur was gesichert ist', 'Ja', 'Teils', 'Von Hand'],
@@ -244,8 +244,8 @@ const T = {
       '<b>No remote access built in.</b> Only through your own VPN.'],
     roadH: 'Here now. <b>Coming next.</b>', roadI: 'What exists today and what is planned. “Later” are ideas without a date – not promises.',
     road: [
-      ['Here now', `version ${V}`, ['Gallery with motion photos, map and albums', 'Documents with type, amount and due dates', 'Files with viewer, text editing and “Free up space”', 'Find and clean up duplicate files (PC and server)','Backup to PC or server, on your own Wi‑Fi', 'Unforget Server with users and shares', 'Videos as you know them: double-tap to jump, hold to speed up', 'Step-by-step guide']],
-      ['Next', 'planned', ['Unforget on Google Play', 'View Word and Excel files directly', 'Polish of handling and display']],
+      ['Here now', `version ${V}`, ['Gallery with motion photos, map and albums', 'Documents with type, amount and due dates', 'Files with viewer and “Free up space”', 'View Word, Excel and PowerPoint, edit text in Word and OpenDocument files', 'Find and clean up duplicate files (PC and server)','Backup to PC or server, on your own Wi‑Fi', 'Unforget Server with users and shares', 'Videos as you know them: double-tap to jump, hold to speed up', 'Step-by-step guide']],
+      ['Next', 'planned', ['Polish of handling and display']],
       ['Later', 'ideas, no date', ['Access while away without your own VPN', 'Offline folders on the phone', 'Clean-up: unneeded files', 'Sync between PC and server']]],
     cmpH: 'Unforget compared', cmpHead: ['Unforget', 'Cloud photo service', 'NAS photo app', 'File manager app'],
     cmp: [['Cloud required', 'No', 'Yes', 'No', 'No'], ['Recognizes documents (type, amount, due dates)', 'Yes', 'Rarely', 'Rarely', 'No'], ['Free up phone storage', 'Yes – only what is backed up', 'Yes', 'Partly', 'By hand'],

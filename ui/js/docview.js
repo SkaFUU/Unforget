@@ -41,8 +41,8 @@ const DocView = (() => {
     .then(r => { if (r.fatal) kill(); return r; });
 
   // ---------- Bytes holen: ganze Antwort oder Stück für Stück (206 mit Content-Range) ----------
-  async function grab(url, onProg) {
-    let r = await fetch(url, { credentials: 'same-origin' });
+  async function grab(url, onProg, cache = 'default') {
+    let r = await fetch(url, { credentials: 'same-origin', cache });
     if (r.status !== 200 && r.status !== 206) throw new Error((await r.text().catch(() => '')) || `HTTP ${r.status}`);
     if (r.status === 200) {
       const total = +r.headers.get('Content-Length') || 0;
@@ -68,7 +68,7 @@ const DocView = (() => {
       if (!b.length || got + b.length > total) throw new Error('length');
       out.set(b, got); got += b.length; onProg(got, total);
       if (got >= total) return out.buffer;
-      r = await fetch(url, { credentials: 'same-origin', headers: { Range: `bytes=${got}-` } });
+      r = await fetch(url, { credentials: 'same-origin', cache, headers: { Range: `bytes=${got}-` } });
       if (r.status !== 206) throw new Error((await r.text().catch(() => '')) || `HTTP ${r.status}`);
     }
   }
@@ -106,7 +106,7 @@ const DocView = (() => {
   /** Ansicht eines Dokuments als Element.
    *  src: { url, name } – url liefert die Datei (Range wird beachtet)
    *  opt: { hint: () => Element|null (unter Fehlermeldungen), onSwipe: dir => void (Wischen im Dokument, ±1),
-   *         onShown: () => void } */
+   *         onShown: pw => void (pw: eingegebenes Passwort oder undefined) } */
   function mount(src, opt = {}) {
     const box = h('div', { class: 'dvw' });
     const bar = h('div', { class: 'dvw-tabs', hidden: true, role: 'tablist' });
@@ -119,7 +119,7 @@ const DocView = (() => {
       stage.replaceChildren(p);
     };
     const fail = (text, ...more) => stage.replaceChildren(h('div', { class: 'dvw-msg' }, h('p', {}, text), ...more, opt.hint?.() || ''));
-    let buf = null, views = [], cur = -1, doc = 0;
+    let buf = null, views = [], cur = -1, doc = 0, okPw;
     const alive = () => box.isConnected;
 
     async function show(index) {
@@ -132,7 +132,7 @@ const DocView = (() => {
       if (r.error) return fail(msgOf(r, src.name));
       if (r.dateGap) note.textContent = DATE_GAP();
       stage.replaceChildren(frame(r.html, opt.onSwipe, views.find(v => v.index === index)?.kind !== 'sheet'));
-      opt.onShown?.();
+      opt.onShown?.(okPw);
     }
 
     async function open(pw) {
@@ -143,7 +143,7 @@ const DocView = (() => {
       if (r.error === 'password' || r.error === 'wrongpw') return askPw(r);
       if (r.error) { buf = null; return fail(msgOf(r, src.name)); }
       buf = null;
-      doc = r.doc;
+      doc = r.doc; okPw = pw;
       views = r.views || [];
       // Tabellen: je Blatt ein Reiter; sonst (Text, Folien, Zeichnung) das ganze Dokument untereinander
       const sheets = views.filter(v => v.kind === 'sheet');
@@ -183,5 +183,90 @@ const DocView = (() => {
     return box;
   }
 
-  return { isDoc, extOf, mount, EXT };
+  // ---------- Bearbeiten (Stufe 1: Text in docx und odt) ----------
+  const EDIT_MAX = 30 * 1024 * 1024; // wie uf-core/docfile.rs
+  const canEdit = name => ['docx', 'odt'].includes(extOf(name));
+  const editMsg = (r, name) => ({
+    noedit: T('Diese Datei lässt sich hier nicht bearbeiten.'),
+    check: T('Die Prüfung vor dem Speichern ist fehlgeschlagen. Die Datei ist unverändert, deine Änderungen sind noch da. Mach die letzten rückgängig und speichere dann noch einmal.'),
+    layout: T('Eine Änderung passt nicht zum Aufbau dieser Datei, zum Beispiel ein neuer Absatz in einem Formularfeld. Es wurde nichts gespeichert, deine Änderungen sind noch da. Mach die letzten rückgängig und speichere dann noch einmal.'),
+    frame: T('Der Bearbeiten-Modus konnte nicht starten.'),
+  })[r.error] || msgOf(r, name);
+
+  /** Dokument zum Bearbeiten als Element.
+   *  src: { url, name, pw, size } – size: Größe laut fd_stat (passt sie nicht, hat sich die Datei gerade geändert)
+   *  opt: { onReady(), onChange(), onKey('save'), onFail() }
+   *  → { box, dirty(), can(): {undo, redo}, undo(), redo(), only(): ''|'tracked'|'signed'|'unknown', data(): Promise<Uint8Array> } */
+  function editor(src, opt = {}) {
+    const box = h('div', { class: 'dvw' });
+    const note = h('div', { class: 'dvw-note', hidden: true, role: 'note' });
+    const stage = h('div', { class: 'dvw-stage' });
+    box.append(note, stage);
+    let buf = null, fr = null, st = { dirty: false, canUndo: false, canRedo: false }, only = '', n = 0, up = false, refAt = 0;
+    const asks = new Map(), alive = () => box.isConnected;
+    const wait = text => stage.replaceChildren(h('div', { class: 'dvw-wait' }, h('span', { class: 'spin' }), h('span', { class: 'dvw-wait-t' }, text)));
+    const fail = text => { if (alive()) { stage.replaceChildren(h('div', { class: 'dvw-msg' }, h('p', {}, text))); opt.onFail?.(); } };
+    // Befehl an das Dokument im Rahmen; ohne Antwort nach 20 s ein Fehler statt ewigem Warten
+    const ask = (name, args = []) => new Promise((res, rej) => {
+      if (!fr?.contentWindow) return rej(new Error('frame'));
+      const id = ++n, t = setTimeout(() => { asks.delete(id); rej(new Error('timeout')); }, 20000);
+      asks.set(id, d => { clearTimeout(t); asks.delete(id); d.error ? rej(new Error(d.error.message || String(d.error))) : res(d.value); });
+      fr.contentWindow.postMessage({ id, call: name, args }, '*');
+    });
+    const refused = () => { if (Date.now() - refAt > 4000) { refAt = Date.now(); Files.toast(T('Das lässt sich hier nicht ändern.')); } };
+    function onMsg(d) {
+      if (d.ufKey === 'save') return opt.onKey?.('save');
+      if (d.ufRefused) return refused();
+      if (typeof d !== 'string') return;
+      let m; try { m = JSON.parse(d); } catch { return; }
+      const x = m.detail || {};
+      if (m.type === 'answer') asks.get(x.id)?.(x);
+      else if (m.type === 'ready' && !up) {
+        up = true;
+        ask('editing.enable').then(ok => { if (!ok) throw new Error('enable'); if (alive()) opt.onReady?.(); }).catch(() => fail(editMsg({ error: 'frame' })));
+      } else if (m.type === 'editChange') { st = x; opt.onChange?.(); }
+      else if (m.type === 'editRefused') refused();
+    }
+    (async () => {
+      wait(T('Wird geholt …'));
+      try { buf = await grab(src.url, () => {}, 'no-store'); }
+      catch (e) { return fail(I18n.msg(String(e?.message || e))); }
+      if (!alive()) return;
+      if (src.size != null && buf.byteLength !== src.size) return fail(T('Die Datei wurde inzwischen geändert.'));
+      inUse.add(box);
+      wait(T('Wird aufbereitet …'));
+      const r = await call('edit', { bytes: buf, name: src.name, pw: src.pw, origin: location.origin });
+      if (!alive()) return;
+      if (r.error) return fail(editMsg(r, src.name));
+      only = r.only;
+      if (only) {
+        note.textContent = only === 'signed' ? T('Diese Datei ist digital unterschrieben. Änderungen werden als Kopie ohne Unterschrift gespeichert, das Original bleibt.')
+          : only === 'tracked' ? T('In dieser Datei werden Änderungen nachverfolgt. Deine Änderungen werden nicht mitgeschrieben, darum wird als Kopie gespeichert.')
+          : T('Diese Datei ließ sich nicht ganz prüfen, darum wird als Kopie gespeichert.');
+        note.hidden = false;
+      }
+      let html = r.html;
+      const hold = r.hold;
+      fr = h('iframe', { class: 'dvw-frame', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', title: T('Dokument') });
+      frames.set(fr, d => { if (d.ufFrame === 'ready' && html != null) { fr.contentWindow.postMessage({ ufHtml: html, ufHold: hold }, '*'); html = null; } else onMsg(d); });
+      fr.src = Api.editFrame();
+      stage.replaceChildren(fr);
+      setTimeout(() => { if (!up) fail(editMsg({ error: 'frame' })); }, 30000);
+    })();
+    return {
+      box, dirty: () => !!st.dirty, can: () => ({ undo: !!st.canUndo, redo: !!st.canRedo }), only: () => only,
+      undo: () => ask('editing.undo').catch(() => {}), redo: () => ask('editing.redo').catch(() => {}),
+      async data() {
+        const ops = await ask('editing.getOperations');
+        const r = await call('build', { bytes: buf, name: src.name, pw: src.pw, ops });
+        if (r.error) { Api.log?.('docview', 'Speichern: ' + (r.detail || r.error)); throw new Error(editMsg(r, src.name)); }
+        if (r.bytes.length > EDIT_MAX) throw new Error(T('Die Datei ist zu groß zum Bearbeiten ({0}).', fmtBytes(r.bytes.length)));
+        return r.bytes;
+      },
+    };
+  }
+  /// für fd_save (Befehle nehmen nur Text)
+  const b64 = bytes => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result.slice(f.result.indexOf(',') + 1)); f.onerror = () => rej(f.error); f.readAsDataURL(new Blob([bytes])); });
+
+  return { isDoc, extOf, mount, EXT, canEdit, editor, b64, EDIT_MAX };
 })();

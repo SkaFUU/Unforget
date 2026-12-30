@@ -1063,10 +1063,16 @@ const Docs = (() => {
     // nach oben am Ende der Seiten (oder bei einer Seite) zieht die Angaben hoch – ueberall, nicht nur am Griff
     let t0 = null, pinch = null;
     const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const mid = t => { const r = stage.getBoundingClientRect(); return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top }; };
     const content = () => stage.firstElementChild;
     const atBottom = () => stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 4;
     stage.addEventListener('touchstart', e => {
-      if (e.touches.length === 2) { pinch = { d: dist(e.touches), z: mv.zoom }; t0 = null; }
+      if (e.touches.length === 2) {
+        const m = mid(e.touches);
+        // die Stelle zwischen den Fingern bleibt dort (wie in „Dateien“)
+        pinch = { d: Math.max(1, dist(e.touches)), z: mv.zoom, x: stage.scrollLeft + m.x, y: stage.scrollTop + m.y };
+        t0 = null;
+      }
       // 1.4: auf den Blatt-Knöpfen nicht wischen; im Dokument selbst (eigener Rahmen) meldet docview.js das Wischen
       else if (e.touches.length === 1 && !e.target.closest?.('.dvw-tabs')) t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dir: null, bottom: atBottom() };
       else t0 = null;
@@ -1076,6 +1082,9 @@ const Docs = (() => {
         e.preventDefault();
         mv.zoom = Math.max(1, Math.min(5, pinch.z * dist(e.touches) / pinch.d));
         stage.style.setProperty('--z', mv.zoom);
+        const m = mid(e.touches), k = mv.zoom / pinch.z;
+        stage.scrollLeft = pinch.x * k - m.x;
+        stage.scrollTop = pinch.y * k - m.y;
         return;
       }
       if (!t0 || mv.zoom > 1.02) return;
@@ -1103,7 +1112,7 @@ const Docs = (() => {
       else if (c) Util.springBack(c);
     });
     // Handy: Doppeltippen 2,5-fach / zurueck; PC: Doppelklick (nicht auf Text) und Strg+Mausrad an der Mausposition
-    if (App.mobile) stage.addEventListener('dblclick', () => { mv.zoom = mv.zoom > 1.02 ? 1 : 2.5; stage.style.setProperty('--z', mv.zoom); });
+    if (App.mobile) stage.addEventListener('dblclick', e => zoomTo(stage, mv.zoom > 1.02 ? 1 : 2.5, e));
     else zoomable(stage);
     // Blatt: Tippen auf die Kurz-Info klappt auf/zu, Ziehen folgt dem Finger und rastet weich ein
     mv.drag = Util.dragSheet(sheet, {

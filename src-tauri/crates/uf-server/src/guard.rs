@@ -39,6 +39,7 @@ const MEMBER: &[(&str, A)] = &[
     ("geo", A::No),
     ("geo_place", A::No),
     ("search", A::No),
+    ("search_warm", A::No),
     // A3: Kameras und Zeitraum fuer die Suchfilter – nur aus Fotos, die das Konto sieht (search.rs)
     ("search_facets", A::No),
     ("photos_of", A::No),
@@ -79,6 +80,9 @@ const MEMBER: &[(&str, A)] = &[
     // Textdateien: lesen/schreiben/neu – Lese- bzw. Schreibrecht prüft der Kern je Pfad (fileman::allow)
     ("ft_read", A::No),
     ("ft_save", A::No),
+    ("fd_stat", A::No),
+    ("fd_save", A::No),
+    ("fd_restore", A::No),
     ("ft_new", A::No),
     // Bearbeiten (Schreibrecht in der Freigabe)
     ("edit_rotate", A::Write("id")),

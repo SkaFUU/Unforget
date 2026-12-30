@@ -4,6 +4,7 @@
 pub mod bg;
 pub mod cast;
 pub mod cmd;
+pub mod editframe;
 pub mod filenet;
 pub mod fview;
 pub mod servermove;
@@ -54,7 +55,7 @@ pub struct AppState {
     pub task_state: Mutex<uf_core::organize::RunState>,
     /// Datenordner (Datenbank; models/ darin hat Vorrang vor den Modellen im Programm)
     pub data: std::path::PathBuf,
-    /// Inhaltssuche: Textmodell (erst bei der ersten Suche geladen) und Bildmerkmale im Speicher
+    /// Inhaltssuche: Textmodell (`clip_warm` oder erste Suche) und Bildmerkmale im Speicher
     clip: Mutex<ClipState>,
     /// M23: automatische Alben, solange sich ihre Eingaben nicht aendern (Suche, Alben)
     albums: uf_core::albums::Cache,
@@ -72,10 +73,28 @@ pub struct AppState {
 struct ClipState {
     text: Option<(std::path::PathBuf, uf_core::clip::Text)>,
     index: uf_core::clip::Index,
+    /// letzter Suchtext und seine Merkmale (zweite Anfrage derselben Suche rechnet nicht noch einmal)
+    last: Option<(String, Vec<f32>)>,
     /// Merkmale der Suchtexte fuer die Dokument-Vorschlaege (einmal gerechnet)
     doc_q: Option<(Vec<Vec<f32>>, Vec<Vec<f32>>)>,
     /// Bildteil fuer Ausschnitte (erst beim ersten Ausschnitt geladen)
     vision: Option<(std::path::PathBuf, uf_core::clip::Vision)>,
+}
+
+impl ClipState {
+    /// Textmodell und Bildmerkmale dieses Modells sind im Speicher (neue Merkmale zieht `refresh` schnell nach)
+    fn ready(&self, model: &std::path::Path, id: &str) -> bool {
+        self.index.model == id && self.text.as_ref().is_some_and(|(p, _)| p == model)
+    }
+
+    fn load_text(&mut self, model: &std::path::Path) -> R<()> {
+        if self.text.as_ref().is_none_or(|(p, _)| p != model) {
+            self.text = Some((model.to_path_buf(), uf_core::clip::Text::new(model, 4).map_err(err)?));
+            self.doc_q = None;
+            self.last = None;
+        }
+        Ok(())
+    }
 }
 
 pub type R<T> = Result<T, String>;
@@ -168,25 +187,87 @@ fn ocr_opts(app: &AppHandle, state: &AppState) -> Option<index::OcrOpts> {
     Some(index::OcrOpts { model, device })
 }
 
-/// Treffer der Inhaltssuche fuer einen Suchtext (None = aus, kein Modell oder noch nichts eingelesen)
-fn clip_hits(app: &AppHandle, state: &AppState, text: &str) -> R<Option<std::collections::HashMap<i64, f32>>> {
+/// Ergebnis der Inhaltssuche
+enum ClipHits {
+    /// aus, kein Modell oder noch nichts eingelesen
+    Off,
+    Hits(std::collections::HashMap<i64, f32>),
+    /// nur bei `quick`: Textmodell oder Bildmerkmale sind noch nicht geladen, die Treffer kommen mit der zweiten Anfrage
+    Pending,
+}
+
+/// Treffer der Inhaltssuche fuer einen Suchtext. quick = hoechstens 0,3 s warten (1.5.0, A6.1): das Laden des
+/// Textmodells dauert beim ersten Mal Sekunden, und unter Last rechnet auch das geladene Modell bis ueber 1 s
+fn clip_hits(app: &AppHandle, state: &AppState, text: &str, quick: bool) -> R<ClipHits> {
     if text.trim().is_empty() || !clip_enabled(state) {
-        return Ok(None);
+        return Ok(ClipHits::Off);
     }
-    let Some(model) = clip_model(app, state) else { return Ok(None) };
+    let Some(model) = clip_model(app, state) else { return Ok(ClipHits::Off) };
     let spec = uf_core::clip::Spec::load(&model).map_err(err)?;
     let c = state.db.conn().map_err(err)?;
+    if quick {
+        {
+            // Sperre belegt = es wird gerade geladen (oder eine andere Suche rechnet)
+            let Some(cs) = state.clip.try_lock_for(Duration::from_millis(30)) else { return Ok(ClipHits::Pending) };
+            if !cs.ready(&model, &spec.id) {
+                let none = uf_core::clip::Index::stamp(&c, &spec.id).map_err(err)?.0 == 0;
+                return Ok(if none { ClipHits::Off } else { ClipHits::Pending });
+            }
+        }
+        // rechnet nach der Frist weiter; die zweite Anfrage bekommt das Ergebnis dann aus `ClipState::last`
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (h, text) = (app.clone(), text.to_string());
+        std::thread::Builder::new()
+            .name("clip-search".into())
+            .spawn(move || {
+                let _ = tx.send(clip_hits(&h, &h.state::<AppState>(), &text, false));
+            })
+            .map_err(err)?;
+        return rx.recv_timeout(Duration::from_millis(300)).unwrap_or(Ok(ClipHits::Pending));
+    }
     let mut cs = state.clip.lock();
     // M23: beim Einlesen nur die neuen Merkmale nachladen (sonst jede Suche alles neu); ein Durchlauf statt zwei
     cs.index.refresh(&c, &spec.id).map_err(err)?;
     if cs.index.ids.is_empty() {
-        return Ok(None);
+        return Ok(ClipHits::Off);
     }
-    if cs.text.as_ref().map(|(p, _)| p != &model).unwrap_or(true) {
-        cs.text = Some((model.clone(), uf_core::clip::Text::new(&model, 4).map_err(err)?));
-    }
-    let q = cs.text.as_mut().unwrap().1.embed_query(text).map_err(err)?;
-    Ok(Some(cs.index.rank(&q).into_iter().collect()))
+    cs.load_text(&model)?;
+    let q = match &cs.last {
+        Some((t, v)) if t == text => v.clone(),
+        _ => {
+            let v = cs.text.as_mut().unwrap().1.embed_query(text).map_err(err)?;
+            cs.last = Some((text.to_string(), v.clone()));
+            v
+        }
+    };
+    Ok(ClipHits::Hits(cs.index.rank(&q).into_iter().collect()))
+}
+
+/// Inhaltssuche vorab laden, damit die erste Suche nicht darauf wartet: PC/Server kurz nach dem Start, am Handy erst
+/// beim Antippen des Suchfelds (Arbeitsspeicher). Ohne eingelesene Bildinhalte wird nichts geladen.
+fn clip_warm(app: &AppHandle) {
+    let h = app.clone();
+    let _ = std::thread::Builder::new().name("clip-warm".into()).spawn(move || {
+        let state = h.state::<AppState>();
+        if !clip_enabled(&state) {
+            return;
+        }
+        let Some(model) = clip_model(&h, &state) else { return };
+        let r = (|| -> R<()> {
+            let spec = uf_core::clip::Spec::load(&model).map_err(err)?;
+            let c = state.db.conn().map_err(err)?;
+            // belegt = laedt schon jemand
+            let Some(mut cs) = state.clip.try_lock() else { return Ok(()) };
+            if cs.ready(&model, &spec.id) || uf_core::clip::Index::stamp(&c, &spec.id).map_err(err)?.0 == 0 {
+                return Ok(());
+            }
+            cs.index.refresh(&c, &spec.id).map_err(err)?;
+            cs.load_text(&model)
+        })();
+        if let Err(e) = r {
+            uf_core::uflog!("fehler", "Inhaltssuche vorab laden: {e}");
+        }
+    });
 }
 
 /// Darf die schwere Arbeit (Gesichter, Inhaltssuche) jetzt laufen? None = ja, sonst worauf gewartet wird
@@ -574,6 +655,14 @@ pub fn init(app: &AppHandle) -> anyhow::Result<()> {
                 let _ = overview(&h, &h.state::<AppState>());
             });
         }
+        // 1.5.0 PC/Server: Inhaltssuche vorab laden, sonst wartet die erste Suche Sekunden darauf
+        if cfg!(desktop) {
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                clip_warm(&h);
+            });
+        }
         // Abgleich PC <-> Handy (nur wenn gekoppelt)
         syncnet::startup(app.handle());
         syncfolders::startup(app.handle());
@@ -793,6 +882,7 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "geo_clear" => cmd::search::geo_clear::call(app, args),
         "search" => cmd::search::search::call(app, args),
         "clip_status" => cmd::search::clip_status::call(app, args),
+        "search_warm" => cmd::search::search_warm::call(app, args),
         "search_facets" => cmd::search::search_facets::call(app, args),
         "people_names" => cmd::search::people_names::call(app, args),
         "folders" => cmd::search::folders::call(app, args),
@@ -857,6 +947,9 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "fv_save" => fview::fv_save::call(app, args),
         "ft_read" => fview::ft_read::call(app, args),
         "ft_save" => fview::ft_save::call(app, args),
+        "fd_stat" => fview::fd_stat::call(app, args),
+        "fd_save" => fview::fd_save::call(app, args),
+        "fd_restore" => fview::fd_restore::call(app, args),
         "ft_new" => fview::ft_new::call(app, args),
         "server_probe" => servermove::server_probe::call(app, args),
         "server_login" => servermove::server_login::call(app, args),
@@ -1052,6 +1145,7 @@ pub const COMMANDS: &[&str] = &[
     "geo_clear",
     "search",
     "clip_status",
+    "search_warm",
     "search_facets",
     "people_names",
     "folders",
@@ -1104,6 +1198,9 @@ pub const COMMANDS: &[&str] = &[
     "fv_save",
     "ft_read",
     "ft_save",
+    "fd_stat",
+    "fd_save",
+    "fd_restore",
     "ft_new",
     "server_probe",
     "server_login",

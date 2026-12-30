@@ -40,6 +40,9 @@ struct Req {
     mode: String,
     #[serde(default)]
     mtime: i64,
+    /// Dokumente (docput/docback): Größe beim Öffnen (total ist dort die Größe des neuen Inhalts)
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,10 +64,19 @@ pub(crate) fn unpack(data: &[u8]) -> anyhow::Result<(&[u8], &[u8])> {
     Ok((&data[4..4 + n], &data[4 + n..]))
 }
 
+/// Sicherungen bearbeiteter Dokumente auf diesem Gerät
+pub(crate) fn docs(app: &AppHandle) -> uf_core::docfile::Store {
+    uf_core::docfile::Store::new(&app.state::<AppState>().data)
+}
+
 // ---------- PC/Server: Anfragen des Handys ----------
 pub fn handle(app: &AppHandle, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
     let (head, bytes) = unpack(plain)?;
     let r: Req = serde_json::from_slice(head)?;
+    let saves = matches!(r.cmd.as_str(), "textput" | "textnew" | "docput" | "docback");
+    run(app, r, bytes).map_err(if saves { uf_core::db::unsaved } else { uf_core::db::plain })
+}
+fn run(app: &AppHandle, r: Req, bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     let c = app.state::<AppState>().db.conn()?;
     let changed = |app: &AppHandle| {
         let _ = app.emit("files-changed", ());
@@ -135,6 +147,35 @@ pub fn handle(app: &AppHandle, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
             let p = uf_core::textfile::create(&d, &name)?;
             let _ = app.emit("files-changed", ());
             Value::from(fileman::plain(&p))
+        }
+        // Word-/odt-Dateien bearbeiten (uf-core/docfile.rs); der neue Inhalt kommt in Stücken
+        "docstat" => {
+            let (p, _) = fileman::allow(&c, &r.path, true)?;
+            let ((size, mtime), backup) = uf_core::docfile::stat(&docs(app), &p)?;
+            serde_json::json!({ "size": size, "mtime": mtime, "backup": backup })
+        }
+        "docput" => {
+            let (p, _) = fileman::allow(&c, &r.path, true)?;
+            anyhow::ensure!(matches!(r.mode.as_str(), "replace" | "force" | "copy"), "unbekannt");
+            let st = docs(app);
+            match st.stage(r.hash.as_deref().unwrap_or_default(), r.offset, r.total, bytes)? {
+                None => serde_json::json!({ "have": r.offset + bytes.len() as u64 }),
+                Some(all) => {
+                    let s = uf_core::docfile::save(&st, &p, &all, (r.size, r.mtime), &r.mode)?;
+                    if !s.conflict {
+                        changed(app);
+                    }
+                    serde_json::to_value(s)?
+                }
+            }
+        }
+        "docback" => {
+            let (p, _) = fileman::allow(&c, &r.path, true)?;
+            let s = uf_core::docfile::restore(&docs(app), &p, (r.size, r.mtime))?;
+            if !s.conflict {
+                changed(app);
+            }
+            serde_json::to_value(s)?
         }
         // 0.4 Vorschaubild einer Datei für „Dateien“ am Handy (Foto, Video, PDF; gerechnet hier, wo die Datei liegt)
         "thumb" => {
@@ -583,11 +624,11 @@ pub(crate) fn pc_get(app: &AppHandle, path: &str, offset: u64, len: u64) -> anyh
     Ok((b, h.total))
 }
 
-/// Dateibefehl am PC/Server mit freien Feldern (Textdateien: textget, textput, textnew)
-pub(crate) fn pc_call(app: &AppHandle, args: Value) -> anyhow::Result<Value> {
+/// Dateibefehl am PC/Server mit freien Feldern (Textdateien: textget, textput, textnew; Dokumente: docstat, docput, docback)
+pub(crate) fn pc_call(app: &AppHandle, args: Value, bytes: &[u8]) -> anyhow::Result<Value> {
     let pc = pc(app)?;
     let r: Req = serde_json::from_value(args)?;
-    call_json(&pc, &r)
+    Ok(serde_json::from_slice(&call(&pc, &r, bytes, 60)?)?)
 }
 
 /// Vorschaubild einer Datei am PC/Server (dort gerechnet). Ein PC vor dieser Version kennt „thumb“ nicht – Fehler.

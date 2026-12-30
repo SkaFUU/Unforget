@@ -107,6 +107,8 @@ const Search = (() => {
     btn = document.getElementById('tlFilterBtn');
     const typed = Util.debounce(() => { q.text = input.value; apply(); }, 250);
     input.addEventListener('input', typed);
+    // Inhaltssuche schon laden, solange getippt wird
+    input.addEventListener('focus', () => { Api.invoke('search_warm').catch(() => {}); });
     input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; q.text = ''; apply(); input.blur(); } });
     btn.onclick = () => { panel.hidden = !panel.hidden; btn.setAttribute('aria-expanded', String(!panel.hidden)); if (!panel.hidden) { facets = null; renderPanel(); } };
     if (!App.mobile) { panel.hidden = false; setTimeout(renderPanel, 0); }

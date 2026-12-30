@@ -173,10 +173,16 @@ fn micros(t: std::time::SystemTime) -> i64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
 }
 
+/// Datei inzwischen gelöscht oder umbenannt
+pub const GONE: &str = "Die Datei ist nicht mehr da. Sie wurde inzwischen gelöscht oder umbenannt.";
+pub fn gone(p: &Path) -> bool {
+    matches!(fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Stand für die Konfliktprüfung: Größe und Änderungszeit in Mikrosekunden (feiner als die Liste in „Dateien“, damit
 /// auch eine gleich große Änderung in derselben Millisekunde auffällt). Geht nur von ft_read zu ft_save.
 pub fn stamp(p: &Path) -> Result<(u64, i64)> {
-    let m = fs::metadata(p)?;
+    let m = fs::metadata(p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!(GONE) } else { anyhow::Error::from(e).context("Die Datei lässt sich gerade nicht lesen.") })?;
     Ok((m.len(), m.modified().map(micros).unwrap_or(0)))
 }
 
@@ -187,6 +193,14 @@ pub struct Saved {
     pub path: String,
     pub size: u64,
     pub mtime: i64,
+    /// mit conflict: die Datei gibt es nicht mehr (nur noch als Kopie)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+impl Saved {
+    pub fn gone(path: impl Into<String>) -> Self {
+        Saved { conflict: true, gone: true, path: path.into(), ..Default::default() }
+    }
 }
 
 /// freier Name „<Name> (Kopie).txt“, „<Name> (Kopie 2).txt“ …
@@ -206,18 +220,102 @@ pub fn tmp_name(name: &str) -> String {
 /// Text in eine Datei auf diesem Gerät speichern. mode: replace (mit Konfliktprüfung gegen expect), force (ohne),
 /// copy (als Kopie daneben). Kodierung und Zeilenenden wie die Datei jetzt.
 pub fn save(real: &Path, new_text: &str, expect: (u64, i64), mode: &str) -> Result<Saved> {
-    let cur = fs::read(real)?;
+    let gone = gone(real);
+    if gone && mode != "copy" {
+        return Ok(Saved::gone(real.to_string_lossy()));
+    }
+    // Kopie geht auch ohne die bisherige Datei (dann als UTF-8)
+    let cur = if gone { Vec::new() } else { fs::read(real).map_err(|e| crate::docfile::busy(e.into()))? };
     if mode == "replace" && stamp(real)? != expect {
         let (size, mtime) = stamp(real)?;
-        return Ok(Saved { conflict: true, path: real.to_string_lossy().to_string(), size, mtime });
+        return Ok(Saved { conflict: true, path: real.to_string_lossy().to_string(), size, mtime, gone: false });
     }
     let bytes = encode_like(&cur, new_text)?;
     let dir = real.parent().ok_or_else(|| anyhow!("Ungültiger Pfad."))?;
     let name = real.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let dst: PathBuf = if mode == "copy" { dir.join(copy_name(&name, |c| dir.join(c).exists())) } else { real.to_path_buf() };
-    write_replace(&dst, &bytes)?;
+    write_replace(&dst, &bytes).map_err(if mode == "copy" { crate::docfile::busy_new } else { crate::docfile::busy })?;
     let (size, mtime) = stamp(&dst)?;
-    Ok(Saved { conflict: false, path: dst.to_string_lossy().to_string(), size, mtime })
+    Ok(Saved { conflict: false, path: dst.to_string_lossy().to_string(), size, mtime, gone: false })
+}
+
+/// Linux (Server): Besitzer, Gruppe, Rechte, ACL und Attribute der bisherigen Datei bleiben beim Ersetzen erhalten
+#[cfg(target_os = "linux")]
+mod owner {
+    use std::ffi::{CStr, CString};
+    use std::io::{Error, Result, Seek, Write};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{fchown, MetadataExt};
+    use std::os::fd::AsRawFd;
+    use std::{fs, path::Path};
+
+    /// Attribute samt ACL. security.* und trusted.* verwaltet das System selbst.
+    fn attrs(p: &Path) -> Result<Vec<(CString, Vec<u8>)>> {
+        let c = CString::new(p.as_os_str().as_bytes())?;
+        // Aufruf mit Größe 0 nennt den Platzbedarf; wächst der Wert dazwischen, kommt ein Fehler
+        let get = |f: &dyn Fn(*mut u8, usize) -> isize| -> Result<Vec<u8>> {
+            let n = f(std::ptr::null_mut(), 0);
+            if n < 0 {
+                return Err(Error::last_os_error());
+            }
+            let mut b = vec![0u8; n as usize];
+            let n = if b.is_empty() { 0 } else { f(b.as_mut_ptr(), b.len()) };
+            if n < 0 {
+                return Err(Error::last_os_error());
+            }
+            b.truncate(n as usize);
+            Ok(b)
+        };
+        let names = match get(&|b, n| unsafe { libc::listxattr(c.as_ptr(), b.cast(), n) }) {
+            // Dateisystem ohne Attribute
+            Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) => return Ok(Vec::new()),
+            r => r?,
+        };
+        let mut v = Vec::new();
+        for n in names.split_inclusive(|b| *b == 0) {
+            let Ok(n) = CStr::from_bytes_with_nul(n) else { continue };
+            if !n.to_bytes().starts_with(b"security.") && !n.to_bytes().starts_with(b"trusted.") {
+                v.push((n.to_owned(), get(&|b, l| unsafe { libc::getxattr(c.as_ptr(), n.as_ptr(), b.cast(), l) })?));
+            }
+        }
+        Ok(v)
+    }
+
+    /// alles von der bisherigen Datei auf die Hilfsdatei übertragen; Fehler = geht nicht, dann in_place
+    pub fn copy(old: &Path, m: &fs::Metadata, tmp: &Path) -> Result<()> {
+        let f = fs::File::open(tmp)?;
+        let t = f.metadata()?;
+        if (t.uid(), t.gid()) != (m.uid(), m.gid()) {
+            fchown(&f, Some(m.uid()), Some(m.gid()))?;
+        }
+        let (want, have) = (attrs(old)?, attrs(tmp)?);
+        let fd = f.as_raw_fd();
+        // vom Ordner geerbte ACL, die die bisherige Datei nicht hat
+        for (n, _) in have.iter().filter(|h| !want.iter().any(|w| w.0 == h.0)) {
+            if unsafe { libc::fremovexattr(fd, n.as_ptr()) } != 0 {
+                return Err(Error::last_os_error());
+            }
+        }
+        for (n, v) in want.iter().filter(|w| !have.contains(w)) {
+            if unsafe { libc::fsetxattr(fd, n.as_ptr(), v.as_ptr().cast(), v.len(), 0) } != 0 {
+                return Err(Error::last_os_error());
+            }
+        }
+        f.set_permissions(m.permissions())
+    }
+
+    /// Fremder Besitzer: den Inhalt in die bestehende Datei schreiben. Die Hilfsdatei mit der ganzen neuen Fassung liegt
+    /// so lange daneben. Klappt es nicht (Platte voll), kommt der alte Inhalt zurück. Antwort im Fehlerfall: (Fehler,
+    /// alter Inhalt wieder da)
+    pub fn in_place(f: &mut fs::File, old: &[u8], new: &[u8]) -> std::result::Result<(), (Error, bool)> {
+        let mut put = |b: &[u8]| -> Result<()> {
+            f.rewind()?;
+            f.write_all(b)?;
+            f.set_len(b.len() as u64)?;
+            f.sync_all()
+        };
+        put(new).map_err(|e| (e, put(old).is_ok()))
+    }
 }
 
 /// erst die Hilfsdatei ganz schreiben, dann über die Datei legen
@@ -225,14 +323,48 @@ pub fn write_replace(dst: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let name = dst.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = dst.with_file_name(tmp_name(&name));
+    // Linux: Ersetzen ginge auch bei einer Datei, die Unforget nicht beschreiben darf (es zählt nur der Ordner) –
+    // deshalb zuerst zum Schreiben öffnen
+    #[cfg(target_os = "linux")]
+    let mut cur = match fs::OpenOptions::new().write(true).open(dst) {
+        Ok(f) => Some(f),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    #[cfg(target_os = "linux")]
+    let mut keep_tmp = false;
     let r = (|| -> Result<()> {
-        let mut f = fs::File::create(&tmp)?;
+        let mut f = fs::File::create(&tmp).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("Der Ordner ist nicht mehr da. Nichts gespeichert.") } else { e.into() })?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
+        if fs::read(&tmp)? != bytes {
+            bail!("Beim Schreiben ging etwas schief – nichts gespeichert.");
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(cur) = cur.as_mut() {
+            if owner::copy(dst, &cur.metadata()?, &tmp).is_err() {
+                let old = fs::read(dst)?;
+                owner::in_place(cur, &old, bytes).map_err(|(e, back)| {
+                    keep_tmp = !back;
+                    e
+                })?;
+                let _ = fs::remove_file(&tmp);
+                return Ok(());
+            }
+        }
+        // Rechte der bisherigen Datei behalten
+        #[cfg(all(unix, not(target_os = "linux")))]
+        if let Ok(m) = fs::metadata(dst) {
+            let _ = fs::set_permissions(&tmp, m.permissions());
+        }
         fs::rename(&tmp, dst)?;
         Ok(())
     })();
+    #[cfg(target_os = "linux")]
+    if keep_tmp {
+        return r.map_err(|_| anyhow!("Das Speichern ist mittendrin abgebrochen, die Datei ist vielleicht beschädigt. Die neue Fassung liegt vollständig daneben, versteckt und mit der Endung „.uf-speichern“."));
+    }
     if r.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -253,7 +385,7 @@ pub fn create(dir: &Path, name: &str) -> Result<PathBuf> {
         k += 1;
         p = dir.join(format!("{stem} ({k}){ext}"));
     }
-    fs::OpenOptions::new().write(true).create_new(true).open(&p)?;
+    fs::OpenOptions::new().write(true).create_new(true).open(&p).map_err(|e| crate::docfile::busy_new(e.into()))?;
     Ok(p)
 }
 
@@ -326,5 +458,79 @@ mod tests {
         let n2 = create(&d, "").unwrap();
         assert_eq!((n1.file_name().unwrap().to_str().unwrap(), n2.file_name().unwrap().to_str().unwrap()), ("Neue Textdatei.txt", "Neue Textdatei (2).txt"));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn schreibgeschuetzt() {
+        let p = std::env::temp_dir().join(format!("uf-text-ro-{}.txt", std::process::id()));
+        fs::write(&p, "alt").unwrap();
+        let mut r = fs::metadata(&p).unwrap().permissions();
+        r.set_readonly(true);
+        fs::set_permissions(&p, r.clone()).unwrap();
+        let e = save(&p, "neu", (0, 0), "force").unwrap_err().to_string();
+        assert!(e.starts_with("Die Datei ist schreibgeschützt"), "{e}");
+        assert_eq!(fs::read(&p).unwrap(), b"alt");
+        #[allow(clippy::permissions_set_readonly_false)]
+        r.set_readonly(false);
+        fs::set_permissions(&p, r).unwrap();
+        fs::remove_file(&p).unwrap();
+    }
+
+    /// Als root laufen lassen, dann wird auch der Besitzer geprüft. Als normaler Benutzer mit UF_TEST_FREMD=<Datei eines
+    /// anderen Besitzers, für alle beschreibbar> der Weg ohne Austausch.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn besitzer_bleibt() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let who = |p: &Path| { let m = fs::metadata(p).unwrap(); (m.uid(), m.gid(), m.mode() & 0o7777) };
+        let d = std::env::temp_dir().join(format!("uf-text-owner-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let root = fs::metadata(&d).unwrap().uid() == 0;
+        let p = d.join("a.txt");
+        fs::write(&p, "alt").unwrap();
+        if root {
+            std::os::unix::fs::chown(&p, Some(4321), Some(4322)).unwrap();
+        }
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
+        let before = who(&p);
+        save(&p, "neu", (0, 0), "force").unwrap();
+        assert_eq!((fs::read(&p).unwrap(), who(&p)), (b"neu".to_vec(), before));
+        // ohne Austausch: länger, kürzer
+        for t in ["ein längerer Text", "k"] {
+            let old = fs::read(&p).unwrap();
+            owner::in_place(&mut fs::OpenOptions::new().write(true).open(&p).unwrap(), &old, t.as_bytes()).unwrap();
+            assert_eq!(fs::read(&p).unwrap(), t.as_bytes());
+        }
+        if !root {
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+            let e = save(&p, "nein", (0, 0), "force").unwrap_err().to_string();
+            assert!(e.starts_with("Die Datei ist schreibgeschützt"), "{e}");
+            assert_eq!(fs::read(&p).unwrap(), b"k");
+            if let Some(q) = std::env::var_os("UF_TEST_FREMD").map(PathBuf::from) {
+                let (a, ino) = (who(&q), fs::metadata(&q).unwrap().ino());
+                save(&q, "fremd geändert", (0, 0), "force").unwrap();
+                assert_eq!((fs::read_to_string(&q).unwrap(), who(&q), fs::metadata(&q).unwrap().ino()), ("fremd geändert".into(), a, ino));
+            }
+        }
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn datei_weg() {
+        let d = std::env::temp_dir().join(format!("uf-text-weg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("a.txt");
+        for m in ["replace", "force"] {
+            let s = save(&p, "neu", (1, 1), m).unwrap();
+            assert!(s.conflict && s.gone && !p.exists());
+        }
+        let s = save(&p, "grüß", (1, 1), "copy").unwrap();
+        assert!(!s.conflict && fs::read(&s.path).unwrap() == "grüß".as_bytes());
+        assert!(stamp(&p).unwrap_err().to_string().starts_with("Die Datei ist nicht mehr da."));
+        fs::remove_dir_all(&d).unwrap();
+        assert!(save(&p, "x", (1, 1), "copy").unwrap_err().to_string().starts_with("Der Ordner ist nicht mehr da."));
     }
 }
