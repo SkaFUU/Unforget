@@ -185,6 +185,7 @@ pub fn account_removed(c: &Connection, account: i64, heir: i64) -> Result<()> {
     tx.execute("UPDATE nas_share SET personal=NULL WHERE personal=?", [account])?;
     tx.execute("UPDATE nas_phone SET account=? WHERE account=?", params![heir, account])?;
     tx.execute("DELETE FROM nas_fav WHERE account=?", [account])?;
+    tx.execute("DELETE FROM member_wait WHERE account=?", [account])?;
     tx.commit()?;
     bump();
     Ok(())
@@ -379,7 +380,7 @@ pub fn scope_for(c: &Connection, account: i64, admin: bool) -> Result<Option<Arc
 
 /// Foto-Kennung (Hash) einer Aenderung, wenn sie eines betrifft (fav, date, doc… = Hash; face = Hash#n;
 /// album_asset/doc_due = …|Hash bzw. Hash|…)
-fn change_hash(kind: &str, key: &str) -> Option<String> {
+pub(crate) fn change_hash(kind: &str, key: &str) -> Option<String> {
     match kind {
         "fav" | "date" | "doc" | "doc_pick" | "doc_rot" | "rot" => Some(key.to_string()),
         "face" => key.rsplit_once('#').map(|x| x.0.to_string()),
@@ -403,26 +404,235 @@ fn visible_hashes(c: &Connection, s: &Scope) -> Result<HashSet<String>> {
 }
 
 /// Aenderungen an das Handy eines Mitglieds: nur zu Fotos, die es sehen darf; keine gemeinsamen Favoriten (die des
-/// Mitglieds liegen in nas_fav); Regeln/Auftraege nur des eigenen Handys
+/// Mitglieds liegen in nas_fav); Regeln/Auftraege nur des eigenen Handys; Personen nur, die es sieht (people_out)
 pub fn changes_out(c: &Connection, s: &Scope, device: &str, list: Vec<crate::changes::Change>) -> Result<Vec<crate::changes::Change>> {
-    if s.admin {
+    if s.admin || list.is_empty() {
         return Ok(list);
     }
     let vis = visible_hashes(c, s)?;
     let own = format!("{device}/");
-    Ok(list
+    let list = list
         .into_iter()
         .filter(|ch| match ch.kind.as_str() {
             "fav" => false,
             "sync_rule" | "sync_job" => ch.key.starts_with(&own),
             k => change_hash(k, &ch.key).is_none_or(|h| vis.contains(&h)),
         })
-        .collect())
+        .collect();
+    people_out(c, &vis, list)
+}
+
+/// Kennung fuer den heutigen Stand einer Person (people_out), der so nicht im Protokoll steht: keine Aenderung eines Geraets
+fn stand_of(me: &str) -> String {
+    format!("{me}~")
+}
+
+/// A5.6: Name, „Fertig“ und Geburtstag nur von Personen, die auf einem sichtbaren Foto (vis) benannt sind. list: ein
+/// Stueck des Protokolls, Gesichter darin nur von sichtbaren Fotos.
+/// - Umbenennen geht mit, wenn das Handy die Person da schon unter dem alten Namen kennen kann und sie heute sichtbar ist.
+/// - „Fertig“ und Geburtstag kommen am Ende des Stuecks, mit dem heutigen Stand: Standen sie im Protokoll vor dem
+///   Gesicht, war die Person damals noch unsichtbar, und das Handy fragt nie wieder danach. Weicht der Stand vom
+///   Protokoll ab (Geburtstag nach dem Umbenennen), geht er mit der Kennung stand_of hinaus.
+fn people_out(c: &Connection, vis: &HashSet<String>, list: Vec<crate::changes::Change>) -> Result<Vec<crate::changes::Change>> {
+    use crate::changes::Change;
+    use serde_json::{json, Value};
+    if !list.iter().any(|x| x.kind == "face" || x.kind.starts_with("person")) {
+        return Ok(list);
+    }
+    let person_of = |v: &Option<Value>| v.as_ref().and_then(|v| v.get("person")).and_then(Value::as_str).map(String::from);
+    let text = |v: &Option<Value>| v.as_ref().and_then(Value::as_str).map(String::from);
+    // heute auf einem sichtbaren Foto benannt
+    let mut now: HashSet<String> = HashSet::new();
+    {
+        let mut st = c.prepare("SELECT a.hash, p.name FROM face_label l JOIN person p ON p.id=l.person_id JOIN face f ON f.id=l.face_id JOIN asset a ON a.id=f.asset_id WHERE l.state='confirmed'")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            if vis.contains(r.get_ref(0)?.as_str()?) {
+                now.insert(r.get(1)?);
+            }
+        }
+    }
+    // Protokoll: Namen sichtbarer Gesichter und Umbenennungen, der Reihe nach
+    let mut faces: Vec<(i64, String, String)> = vec![];
+    let mut renames: Vec<(i64, String, String)> = vec![];
+    {
+        let mut st = c.prepare("SELECT seq, kind, key, value FROM change WHERE kind IN ('face', 'person_rename') AND value IS NOT NULL ORDER BY seq")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            let (seq, key): (i64, String) = (r.get(0)?, r.get(2)?);
+            let face = r.get_ref(1)?.as_str()? == "face";
+            if face && !key.rsplit_once('#').is_some_and(|(h, _)| vis.contains(h)) {
+                continue;
+            }
+            let v: Option<Value> = serde_json::from_str(r.get_ref(3)?.as_str()?).ok();
+            if face {
+                if let Some(p) = person_of(&v) {
+                    faces.push((seq, key, p));
+                }
+            } else if let Some(new) = text(&v) {
+                renames.push((seq, key, new));
+            }
+        }
+    }
+    // Umbenennungen, bei denen das Handy den alten Namen kennen kann: von einem sichtbaren Gesicht davor. Derselbe Name
+    // vorher oder nachher kann jemand anderer sein, den es nicht sieht
+    let mut told: HashSet<i64> = HashSet::new();
+    {
+        // auch das Stueck selbst: Zeilen darin koennen inzwischen ersetzt sein
+        let mut steps: Vec<(i64, Option<&str>, String)> = faces.iter().map(|(seq, _, name)| (*seq, None, name.clone())).collect();
+        steps.extend(renames.iter().map(|(seq, old, new)| (*seq, Some(old.as_str()), new.clone())));
+        steps.extend(list.iter().filter(|x| x.kind == "face").filter_map(|x| Some((x.seq, None, person_of(&x.value)?))));
+        steps.extend(list.iter().filter(|x| x.kind == "person_rename").filter_map(|x| Some((x.seq, Some(x.key.as_str()), text(&x.value)?))));
+        steps.sort();
+        steps.dedup();
+        let mut known: HashSet<String> = HashSet::new();
+        for (seq, old, name) in steps {
+            if let Some(old) = old {
+                if !known.remove(old) {
+                    continue;
+                }
+                told.insert(seq);
+            }
+            known.insert(name);
+        }
+    }
+    /// Wie heisst heute, wer bei Stand seq so hiess? Nur mit fallendem seq fragen
+    struct Later<'a> {
+        renames: &'a [(i64, String, String)],
+        to: HashMap<&'a str, &'a str>,
+    }
+    impl Later<'_> {
+        fn name(&mut self, seq: i64, name: &str) -> String {
+            while let Some(((_, old, new), rest)) = self.renames.split_last().filter(|(l, _)| l.0 > seq) {
+                let end = self.to.get(new.as_str()).copied().unwrap_or(new);
+                self.to.insert(old, end);
+                self.renames = rest;
+            }
+            self.to.get(name).copied().unwrap_or(name).to_string()
+        }
+    }
+    // benannt auf einem sichtbaren Foto, dessen Gesichter hier noch nicht erkannt sind
+    let mut later = Later { renames: &renames, to: HashMap::new() };
+    let mut has = c.prepare("SELECT EXISTS(SELECT 1 FROM face f JOIN asset a ON a.id=f.asset_id WHERE a.hash=? AND f.idx=?)")?;
+    let mut logged: HashSet<String> = HashSet::new();
+    // (Name, wie die Person heute heisst): unter diesen Namen kann das Handy sie kennen
+    let mut known: HashSet<(String, String)> = HashSet::new();
+    for (seq, key, name) in faces.iter().rev() {
+        let n = later.name(*seq, name);
+        logged.insert(n.clone());
+        known.insert((name.clone(), n.clone()));
+        if !now.contains(&n) {
+            let (hash, idx) = key.rsplit_once('#').unwrap_or((key, ""));
+            if !has.query_row(params![hash, idx.parse::<i64>().unwrap_or(-1)], |r| r.get::<_, bool>(0))? {
+                now.insert(n);
+            }
+        }
+    }
+    let mut later = Later { renames: &renames, to: HashMap::new() };
+    for (seq, _, new) in renames.iter().rev().filter(|r| told.contains(&r.0)) {
+        let n = later.name(*seq, new);
+        known.insert((new.clone(), n));
+    }
+    // wen das Handy am Ende des Stuecks durch ein Gesicht kennt, mit dem Namen von dann
+    let upto = list.last().map(|x| x.seq).unwrap_or(0);
+    let mut later = Later { renames: &renames[..renames.partition_point(|r| r.0 <= upto)], to: HashMap::new() };
+    let there: HashSet<String> = faces.iter().rev().filter(|f| f.0 <= upto).map(|(seq, _, name)| later.name(*seq, name)).collect();
+    let mut later = Later { renames: &renames, to: HashMap::new() };
+    let mut back: Vec<(bool, Change)> = Vec::with_capacity(list.len());
+    for mut ch in list.into_iter().rev() {
+        let mut send = true;
+        match ch.kind.as_str() {
+            "face" => {
+                // „sicher nicht …“: auch da keine Namen von Unsichtbaren
+                if let Some(not) = ch.value.as_mut().and_then(|v| v.get_mut("not")).and_then(Value::as_array_mut) {
+                    not.retain(|n| {
+                        n.as_str().is_some_and(|n| {
+                            let today = later.name(ch.seq, n);
+                            now.contains(&today) && known.contains(&(n.to_string(), today))
+                        })
+                    });
+                }
+            }
+            "person_rename" => send = told.contains(&ch.seq) && text(&ch.value).is_some_and(|n| now.contains(&later.name(ch.seq, &n))),
+            "person" | "person_birth" => send = false,
+            _ => {}
+        }
+        back.push((send, ch));
+    }
+    // Personen dieses Stuecks, unter ihrem Namen am Ende des Stuecks
+    let mut who: Vec<String> = vec![];
+    let mut have: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(back.len());
+    for (send, ch) in back.into_iter().rev() {
+        let name = match ch.kind.as_str() {
+            "face" => person_of(&ch.value),
+            "person" | "person_birth" => Some(ch.key.clone()),
+            "person_rename" => {
+                have.remove(&ch.key);
+                text(&ch.value).filter(|_| send)
+            }
+            _ => None,
+        };
+        if let Some(n) = name {
+            if have.insert(n.clone()) {
+                who.push(n);
+            }
+        }
+        if send {
+            out.push(ch);
+        }
+    }
+    let stand = stand_of(&crate::changes::device(c)?);
+    let mut row = c.prepare("SELECT done, birth, updated FROM person WHERE name=?")?;
+    let mut log = c.prepare("SELECT at, device, value FROM change WHERE kind=? AND key=?")?;
+    for n in who {
+        // spaeter umbenannt: der Name meint heute jemand anderen, die Angaben kommen mit dem Umbenennen
+        if !have.remove(&n) || !now.contains(&n) || renames.iter().any(|r| r.0 > upto && r.1 == n) {
+            continue;
+        }
+        // das Gesicht kommt erst in einem spaeteren Stueck: „Fertig“ davor bliebe am Handy ohne Wirkung
+        if !there.contains(&n) && logged.contains(&n) {
+            continue;
+        }
+        let p: Option<(bool, Option<String>, i64)> = row.query_row([&n], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        // Der Name gehoerte frueher jemand anderem: was das Handy dazu gespeichert hat, kann die andere Person meinen
+        let moved = renames.iter().any(|r| r.1 == n || r.2 == n);
+        // seit wann der heutige Stand gilt (Umbenennen haelt „person“ fest)
+        let mut at = p.as_ref().map_or(1, |p| p.2.max(1));
+        for kind in ["person", "person_birth"] {
+            let l: Option<(i64, String, Option<String>)> = log.query_row([kind, n.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+            let l = l.map(|(at, device, v)| Change { seq: upto, at, device, kind: kind.into(), key: n.clone(), value: v.and_then(|v| serde_json::from_str(&v).ok()) });
+            // so steht es heute; im Protokoll fehlt es z. B. beim Geburtstag nach dem Umbenennen
+            let (same, value) = match (&p, kind) {
+                (None, _) => (true, None),
+                (Some((done, ..)), "person") => {
+                    let d = l.as_ref().and_then(|x| x.value.as_ref()).and_then(|v| v.get("done")).and_then(Value::as_bool).unwrap_or(false);
+                    (d == *done, done.then(|| json!({ "done": true })))
+                }
+                (Some((_, birth, _)), _) => {
+                    let b = l.as_ref().and_then(|x| x.value.as_ref()).and_then(|v| v.get("birth")).and_then(Value::as_str);
+                    (b == birth.as_deref(), birth.as_ref().map(|b| json!({ "birth": b })))
+                }
+            };
+            at = at.max(l.as_ref().map_or(1, |l| l.at + 1));
+            match l {
+                Some(l) if same && !(moved && kind == "person_birth" && p.is_some()) => out.push(l),
+                None if value.is_none() => {}
+                _ => out.push(Change { seq: upto, at, device: stand.clone(), kind: kind.into(), key: n.clone(), value }),
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Aenderungen vom Handy eines Mitglieds: Favoriten in seine eigenen (nas_fav), Foto-Aenderungen nur an Fotos, die es
-/// sieht, Regeln/Auftraege nur fuer das eigene Handy; der Rest geht wie bisher ins gemeinsame Protokoll
-pub fn changes_in(c: &Connection, s: &Scope, device: &str, list: Vec<crate::changes::Change>) -> Result<Vec<crate::changes::Change>> {
+/// sieht, Regeln/Auftraege nur fuer das eigene Handy; der Rest geht wie bisher ins gemeinsame Protokoll. Angaben zu
+/// Personen prueft danach people::merge_member (A5.5) – die Liste deshalb immer damit uebernehmen, nie mit sync::merge
+pub fn changes_in(c: &Connection, s: &Scope, device: &str, mut list: Vec<crate::changes::Change>) -> Result<Vec<crate::changes::Change>> {
+    // Handys schicken auch Empfangenes zurueck. Der Stand aus people_out ist keine Aenderung und kann inzwischen
+    // jemand anderen meinen
+    let stand = stand_of(&crate::changes::device(c)?);
+    list.retain(|ch| ch.device != stand);
     if s.admin {
         return Ok(list);
     }
@@ -606,7 +816,7 @@ mod tests {
             ch("date", "1", Some(json!(5))),          // eigenes: bleibt
             ch("sync_rule", "ph-anna/r1", Some(json!({}))),
             ch("sync_rule", "ph-ben/r1", Some(json!({}))),
-            ch("person", "Oma", Some(json!({}))),     // Haushalt: bleibt
+            ch("person", "Oma", Some(json!({}))),     // prueft people::merge_member
         ];
         let kept: Vec<String> = changes_in(&c, &s_anna, "ph-anna", incoming).unwrap().into_iter().map(|x| format!("{}:{}", x.kind, x.key)).collect();
         assert_eq!(kept, vec!["date:1", "sync_rule:ph-anna/r1", "person:Oma"]);
@@ -624,6 +834,234 @@ mod tests {
         assert!(fav_list(&c, ben).unwrap().is_empty());
         delete_share(&c, sx).unwrap();
         assert!(share(&c, sx).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A5.6: Das Handy eines Mitglieds bekommt Angaben nur zu Personen auf sichtbaren Fotos – die aber vollstaendig,
+    /// egal in welcher Reihenfolge und in welchen Stuecken
+    #[test]
+    fn phone_gets_only_visible_people() {
+        let dir = std::env::temp_dir().join(format!("uf-nas-ppl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        // Fotos h0–h4 sichtbar, x0–x4 nicht; h9 sichtbar, Gesichter noch nicht erkannt
+        for h in (0..5).flat_map(|k| [format!("h{k}"), format!("x{k}")]) {
+            c.execute("INSERT INTO asset(hash, size, kind, taken_at, day, created, updated) VALUES(?, 1, 'photo', 0, 1, 0, 0)", [&h]).unwrap();
+            c.execute("INSERT INTO face(asset_id, idx, x, y, w, h, score, q, emb, model_ver) VALUES(?, 0, 0, 0, 1, 1, 1, 1, x'', 1)", [c.last_insert_rowid()]).unwrap();
+        }
+        let vis: HashSet<String> = [0, 1, 2, 3, 4, 9].iter().map(|k| format!("h{k}")).collect();
+        let fid = |h: &str| c.query_row("SELECT f.id FROM face f JOIN asset a ON a.id=f.asset_id WHERE a.hash=?", [h], |r| r.get::<_, i64>(0)).unwrap();
+        let name = |h: &str, n: &str| {
+            crate::people::write_label(&c, fid(h), Some(&crate::cluster::Label::Person(n.into()))).unwrap();
+            crate::changes::face(&c, fid(h)).unwrap();
+        };
+        let birth = |n: &str, b: &str| {
+            c.execute("INSERT OR IGNORE INTO person(name, updated) VALUES(?, 0)", [n]).unwrap();
+            c.execute("UPDATE person SET birth=?2 WHERE name=?1", [n, b]).unwrap();
+            crate::changes::person_birth(&c, n).unwrap();
+        };
+        let done = |n: &str| {
+            c.execute("UPDATE person SET done=1 WHERE name=?", [n]).unwrap();
+            crate::changes::person(&c, n).unwrap();
+        };
+        let rename = |a: &str, b: &str| {
+            assert_eq!(c.execute("UPDATE person SET name=?2 WHERE name=?1", [a, b]).unwrap(), 1);
+            crate::changes::person_rename(&c, a, b).unwrap();
+        };
+        // Handy: Stuecke zu n Aenderungen, Angaben je Person danach
+        let count = std::cell::Cell::new(0);
+        let phone = |n: usize| {
+            count.set(count.get() + 1);
+            let p = crate::db::Db::open(&dir.join(format!("p{}.db", count.get()))).unwrap();
+            let mut pc = p.conn().unwrap();
+            for h in vis.iter().filter(|h| *h != "h9") {
+                pc.execute("INSERT INTO asset(hash, size, kind, taken_at, day, created, updated) VALUES(?, 1, 'photo', 0, 1, 0, 0)", [h]).unwrap();
+            }
+            let mut sent = String::new();
+            for part in crate::changes::since(&c, 0).unwrap().chunks(n) {
+                let out = people_out(&c, &vis, part.iter().filter(|x| x.kind != "face" || x.key.starts_with('h')).cloned().collect()).unwrap();
+                sent += &serde_json::to_string(&out).unwrap();
+                crate::sync::merge(&mut pc, &out).unwrap();
+            }
+            let mut st = pc.prepare("SELECT p.name, p.done, p.birth FROM person p WHERE EXISTS(SELECT 1 FROM face_label l WHERE l.person_id=p.id) ORDER BY p.name").unwrap();
+            let v: Vec<(String, bool, Option<String>)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|x| x.unwrap()).collect();
+            (sent, v)
+        };
+        let all = |want: &[(&str, bool, Option<&str>)], hidden: &[&str]| {
+            for n in [1, 2, 3, 1000] {
+                let (sent, got) = phone(n);
+                let want: Vec<_> = want.iter().map(|(a, d, b)| (a.to_string(), *d, b.map(String::from))).collect();
+                assert_eq!(got, want, "Stuecke zu {n}");
+                for h in hidden {
+                    assert!(!sent.contains(h), "{h} in {sent}");
+                }
+            }
+        };
+        // Angaben vor dem sichtbaren Gesicht; Unsichtbare gar nicht
+        birth("Opa", "1950-05-05");
+        name("x0", "Opa");
+        done("Opa");
+        name("x1", "Geheim");
+        birth("Geheim", "1960-06-06");
+        done("Geheim");
+        name("h0", "Opa");
+        all(&[("Opa", true, Some("1950-05-05"))], &["Geheim", "1960"]);
+        // „sicher nicht …“ bei einem sichtbaren Gesicht
+        crate::people::write_label(&c, fid("h1"), Some(&crate::cluster::Label::Not(vec!["Geheim".into(), "Opa".into()]))).unwrap();
+        crate::changes::face(&c, fid("h1")).unwrap();
+        all(&[("Opa", true, Some("1950-05-05"))], &["Geheim"]);
+        assert!(phone(1000).0.contains("\"not\":[\"Opa\"]"));
+        // umbenennen; unter dem alten Namen gibt es danach jemand Unsichtbaren
+        rename("Opa", "Karl");
+        rename("Geheim", "Versteckt");
+        birth("Opa", "1970-07-07");
+        name("x2", "Opa");
+        done("Opa");
+        all(&[("Karl", true, Some("1950-05-05"))], &["Geheim", "Versteckt", "1960", "1970"]);
+        // ... und wieder umbenannt: die erste Umbenennung steht dann nicht mehr im Protokoll
+        rename("Opa", "Tresor");
+        for n in [1, 1000] {
+            let (sent, _) = phone(n);
+            assert!(!["Tresor", "1970", "Versteckt"].iter().any(|h| sent.contains(h)), "{sent}");
+        }
+        // Kette und Name an jemand Sichtbaren weitergegeben
+        name("h2", "A");
+        birth("A", "1980-08-08");
+        rename("A", "B");
+        rename("B", "C");
+        name("h3", "A");
+        done("A");
+        let (_, got) = phone(1000);
+        assert!(got.contains(&("A".into(), true, None)) && got.contains(&("C".into(), false, Some("1980-08-08".into()))), "{got:?}");
+        assert_eq!(got, phone(1).1);
+        // sichtbares Foto, dessen Gesichter hier noch nicht erkannt sind
+        crate::changes::record(&c, "face", "h9#0", Some(json!({ "state": "confirmed", "person": "Neu" }))).unwrap();
+        crate::changes::record(&c, "person_birth", "Neu", Some(json!({ "birth": "1999-09-09" }))).unwrap();
+        assert!(phone(1).0.contains("1999-09-09"));
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A5.6: Geht der alte Name einer Unsichtbaren an jemand Sichtbaren und wird sie danach mit jemand Sichtbarem
+    /// zusammengefuehrt, erfaehrt das Handy ihren Namen von davor nicht
+    #[test]
+    fn phone_never_gets_former_name_of_hidden() {
+        let dir = std::env::temp_dir().join(format!("uf-nas-former-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        let c = db.conn().unwrap();
+        for h in ["h0", "h1", "x0"] {
+            c.execute("INSERT INTO asset(hash, size, kind, taken_at, day, created, updated) VALUES(?, 1, 'photo', 0, 1, 0, 0)", [h]).unwrap();
+            let mut e = vec![0u8; 512];
+            e[c.last_insert_rowid() as usize * 4 + 3] = 0x3f;
+            c.execute("INSERT INTO face(asset_id, idx, x, y, w, h, score, q, emb, model_ver) VALUES(?, 0, 0, 0, 1, 1, 1, 1, ?, 1)", params![c.last_insert_rowid(), e]).unwrap();
+        }
+        let vis: HashSet<String> = ["h0", "h1"].map(String::from).into();
+        let mut p = crate::people::People::default();
+        let mut name = |p: &mut crate::people::People, h: &str, n: &str| {
+            let f = c.query_row("SELECT f.id FROM face f JOIN asset a ON a.id=f.asset_id WHERE a.hash=?", [h], |r| r.get::<_, i64>(0)).unwrap();
+            p.set(&db, &[(f, Some(crate::cluster::Label::Person(n.into())))], true).unwrap();
+        };
+        name(&mut p, "h1", "Dora");
+        name(&mut p, "x0", "Maria");
+        p.rename(&db, "Maria", "Eva").unwrap();
+        name(&mut p, "h0", "Maria");
+        p.rename(&db, "Eva", "Dora").unwrap();
+        for n in [1, 2, 1000] {
+            let mut sent = String::new();
+            for part in crate::changes::since(&c, 0).unwrap().chunks(n) {
+                let out = people_out(&c, &vis, part.iter().filter(|x| x.kind != "face" || x.key.starts_with('h')).cloned().collect()).unwrap();
+                sent += &serde_json::to_string(&out).unwrap();
+            }
+            assert!(sent.contains("Maria") && sent.contains("Dora") && !sent.contains("Eva"), "Stuecke zu {n}: {sent}");
+        }
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A5.6: Ein Handy, das schon abgeglichen hat, bekommt nach dem Umbenennen den Geburtstag der neuen Person mit dem
+    /// alten Namen; Zurueckgeschicktes aendert am Server nichts, eine spaetere eigene Aenderung am Handy gilt
+    #[test]
+    fn phone_gets_birth_of_reused_name() {
+        let dir = std::env::temp_dir().join(format!("uf-nas-reuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        let phone = crate::db::Db::open(&dir.join("p.db")).unwrap();
+        let (c, mut pc) = (db.conn().unwrap(), phone.conn().unwrap());
+        let vis: HashSet<String> = (0..4).map(|k| format!("h{k}")).collect();
+        for h in &vis {
+            for d in [&c, &pc] {
+                d.execute("INSERT INTO asset(hash, size, kind, taken_at, day, created, updated) VALUES(?, 1, 'photo', 0, 1, 0, 0)", [h]).unwrap();
+            }
+            c.execute("INSERT INTO face(asset_id, idx, x, y, w, h, score, q, emb, model_ver) VALUES(?, 0, 0, 0, 1, 1, 1, 1, x'', 1)", [c.last_insert_rowid()]).unwrap();
+        }
+        let name = |h: &str, n: &str| {
+            let f = c.query_row("SELECT f.id FROM face f JOIN asset a ON a.id=f.asset_id WHERE a.hash=?", [h], |r| r.get::<_, i64>(0)).unwrap();
+            crate::people::write_label(&c, f, Some(&crate::cluster::Label::Person(n.into()))).unwrap();
+            crate::changes::face(&c, f).unwrap();
+        };
+        let birth = |d: &Connection, n: &str, b: Option<&str>| {
+            assert_eq!(d.execute("UPDATE person SET birth=?2 WHERE name=?1", params![n, b]).unwrap(), 1);
+            crate::changes::person_birth(d, n).unwrap();
+        };
+        let rename = |a: &str, b: &str| {
+            assert_eq!(c.execute("UPDATE person SET name=?2 WHERE name=?1", [a, b]).unwrap(), 1);
+            crate::changes::person_rename(&c, a, b).unwrap();
+        };
+        let of = |d: &Connection, n: &str| d.query_row("SELECT birth FROM person WHERE name=?", [n], |r| r.get::<_, Option<String>>(0)).unwrap();
+        let last = std::cell::Cell::new(0);
+        let pull = |pc: &mut Connection| {
+            let list = crate::changes::since(&c, last.get()).unwrap();
+            last.set(list.last().map_or(last.get(), |x| x.seq));
+            crate::sync::merge(pc, &people_out(&c, &vis, list).unwrap()).unwrap();
+        };
+        name("h0", "Oma");
+        birth(&c, "Oma", Some("1930-01-01"));
+        name("h1", "Hans");
+        birth(&c, "Hans", Some("1940-01-01"));
+        birth(&c, "Hans", None);
+        pull(&mut pc);
+        assert_eq!(of(&pc, "Oma").as_deref(), Some("1930-01-01"));
+        // Name weitergegeben: an jemand mit Geburtstag, einmal nach entferntem Geburtstag
+        rename("Oma", "Uroma");
+        name("h2", "Maria");
+        birth(&c, "Maria", Some("1955-02-02"));
+        rename("Maria", "Oma");
+        rename("Hans", "Hansi");
+        name("h3", "Johann");
+        birth(&c, "Johann", Some("1966-03-03"));
+        rename("Johann", "Hans");
+        pull(&mut pc);
+        for (n, b) in [("Uroma", Some("1930-01-01")), ("Oma", Some("1955-02-02")), ("Hansi", None), ("Hans", Some("1966-03-03"))] {
+            assert_eq!(of(&pc, n).as_deref(), b, "{n}");
+        }
+        // auch nach dem erneuten Anwenden (Einlesen neuer Fotos)
+        crate::sync::reapply(&mut pc).unwrap();
+        assert_eq!(of(&pc, "Oma").as_deref(), Some("1955-02-02"));
+        // noch einmal weitergegeben, diesmal an jemand ohne Geburtstag; das Handy schickt vorher alles zurueck
+        rename("Oma", "Tante");
+        c.execute("UPDATE person SET birth=NULL WHERE name='Hansi'", []).unwrap();
+        rename("Hansi", "Oma");
+        let s = Scope::load(&c, 1, true).unwrap();
+        let back = changes_in(&c, &s, "ph", crate::changes::since(&pc, 0).unwrap()).unwrap();
+        let mut c2 = db.conn().unwrap();
+        crate::sync::merge(&mut c2, &back).unwrap();
+        assert_eq!(of(&c, "Oma"), None, "Zurueckgeschicktes aendert nichts");
+        pull(&mut pc);
+        crate::sync::reapply(&mut pc).unwrap();
+        assert_eq!((of(&pc, "Oma"), of(&pc, "Tante").as_deref()), (None, Some("1955-02-02")));
+        // eigene spaetere Aenderung am Handy gilt, am Server und nach dem naechsten Abgleich
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        birth(&pc, "Tante", Some("1956-04-04"));
+        let back = changes_in(&c, &s, "ph", crate::changes::since(&pc, 0).unwrap()).unwrap();
+        crate::sync::merge(&mut c2, &back).unwrap();
+        pull(&mut pc);
+        assert_eq!((of(&c, "Tante"), of(&pc, "Tante")), (Some("1956-04-04".into()), Some("1956-04-04".into())));
+        drop((c, c2, pc));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

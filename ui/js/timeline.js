@@ -384,6 +384,7 @@ const Timeline = (() => {
   let query = null, seq = 0;
   // Bereich: am Handy der gewaehlte Ordner (photofolders.js), am PC die gewaehlten Bibliotheken (libraries.js)
   const scope = () => (typeof PhotoFolders !== 'undefined' && PhotoFolders.dirs()) || (typeof Libraries !== 'undefined' && Libraries.dirs()) || null;
+  /// liefert true, wenn der Stand gezeigt wird (nicht von einem späteren Nachladen überholt)
   async function reload(fresh = false) {
     const my = ++seq;
     // neue Suche ohne schnelle Antwort (Server ausgelastet, gerade gestartet): sagen, dass gesucht wird
@@ -397,6 +398,7 @@ const Timeline = (() => {
       // Inhaltssuche lädt noch (erste Suche nach dem Start): Treffer nach Namen stehen schon da, der Rest kommt nach
       if (d.pending) Api.invoke('search', { q, scope: sc }).then(x => { if (my === seq) { setData(x); note(x); } })
         .catch(e => { Api.log('timeline', String(e)); if (my === seq) note({ ...d, pending: false }); });
+      return true;
     } catch (e) { Api.log('timeline', String(e)); if (my === seq) note({ ids: data.ids }); }
     finally { clearTimeout(slow); }
   }

@@ -47,6 +47,7 @@ pub trait Host: Send + Sync + 'static {
 pub struct AppHandle {
     host: Arc<parking_lot::RwLock<Arc<dyn Host>>>,
     state: Arc<OnceLock<crate::AppState>>,
+    starting: Arc<parking_lot::Mutex<()>>,
 }
 
 /// die App dieses Prozesses (gesetzt von init)
@@ -54,7 +55,7 @@ static GLOBAL: OnceLock<AppHandle> = OnceLock::new();
 
 impl AppHandle {
     pub fn new(host: Arc<dyn Host>) -> AppHandle {
-        AppHandle { host: Arc::new(parking_lot::RwLock::new(host)), state: Arc::new(OnceLock::new()) }
+        AppHandle { host: Arc::new(parking_lot::RwLock::new(host)), state: Arc::new(OnceLock::new()), starting: Default::default() }
     }
     pub fn host(&self) -> Arc<dyn Host> {
         self.host.read().clone()
@@ -66,6 +67,22 @@ impl AppHandle {
     /// die schon laufende App dieses Prozesses (z. B. ohne Fenster gestartet), falls es sie gibt
     pub fn global() -> Option<AppHandle> {
         GLOBAL.get().cloned()
+    }
+    /// die App dieses Prozesses, notfalls neu angelegt (noch nicht gestartet, siehe start)
+    pub fn global_or_new(host: Arc<dyn Host>) -> AppHandle {
+        GLOBAL.get_or_init(|| AppHandle::new(host)).clone()
+    }
+    /// Einmal starten, auch wenn mehrere gleichzeitig kommen (zwei Auftraege von WorkManager, das Fenster): alle warten,
+    /// bis der Start fertig ist. War er schon erledigt: Ok(false), die Huelle bleibt. Scheitert er, versucht es der
+    /// Naechste wieder.
+    pub fn start(&self, host: Arc<dyn Host>, init: impl FnOnce(&AppHandle) -> anyhow::Result<()>) -> anyhow::Result<bool> {
+        let _one = self.starting.lock();
+        if self.ready() {
+            return Ok(false);
+        }
+        self.set_host(host);
+        init(self)?;
+        Ok(true)
     }
     pub(crate) fn set_global(&self) {
         let _ = GLOBAL.set(self.clone());

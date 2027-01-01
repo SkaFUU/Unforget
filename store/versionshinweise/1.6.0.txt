@@ -1,0 +1,16 @@
+<en-US>
+New in 1.6:
+• New photos usually reach your PC or server within seconds, even when Unforget is closed
+• Refresh button in “Photos”: fetch new photos now and see what arrived
+• People: similar faces are assigned by themselves; on the PC or server Unforget only asks when unsure
+• Clearer “People” page, every answer can be undone
+• Names stay the same on phone, PC and server
+</en-US>
+<de-DE>
+Neu in 1.6:
+• Neue Fotos sind meist nach Sekunden am PC oder Server, auch wenn Unforget am Handy zu ist
+• Aktualisieren-Zeichen in „Fotos“: neue Fotos sofort holen und sehen, was gekommen ist
+• Personen: Ähnliche Gesichter werden von selbst zugeordnet; am PC oder Server fragt Unforget nur, wenn es unsicher ist
+• Seite „Personen“ übersichtlicher, jede Antwort lässt sich rückgängig machen
+• Namen bleiben auf Handy, PC und Server gleich
+</de-DE>

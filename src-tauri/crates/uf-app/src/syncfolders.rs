@@ -131,7 +131,7 @@ pub fn handle(app: &AppHandle, dev: &str, op: &str, plain: &[u8]) -> anyhow::Res
             }
             pc_meter(dev, t.elapsed(), bytes.len() as u64, done.is_some());
             if let Some(p) = &done {
-                arrived(app, &c, p);
+                arrived(app, &c, dev, p);
                 changed(app, false);
             }
             serde_json::json!({ "done": done.is_some() })
@@ -199,7 +199,7 @@ fn changed(app: &AppHandle, now: bool) {
 }
 
 /// Neue Datei am PC: ihr Zielordner gehoert zur Bibliothek (Entscheidung 2: liegt er schon darin, kommt nichts dazu)
-fn arrived(app: &AppHandle, c: &Connection, p: &Path) {
+fn arrived(app: &AppHandle, c: &Connection, dev: &str, p: &Path) {
     let ps = p.to_string_lossy().to_lowercase().replace('\\', "/");
     let inside = library::roots(c).map(|rs| rs.iter().any(|x| ps.starts_with(&format!("{}/", x.path.to_lowercase().replace('\\', "/").trim_end_matches('/'))))).unwrap_or(true);
     if !inside {
@@ -214,6 +214,7 @@ fn arrived(app: &AppHandle, c: &Connection, p: &Path) {
             let _ = library::add_root(c, &b);
         }
     }
+    crate::live::got_photo(dev, p);
     // nur den Ordner der Datei einlesen
     crate::syncnet::index_soon_in(app, p.parent());
 }

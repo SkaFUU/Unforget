@@ -14,7 +14,8 @@ import org.json.JSONObject
 
 // Neue Fotos sofort in Unforget (wie bei Google Fotos): Android meldet Aenderungen der Mediathek.
 // - start (Unforget im Vordergrund): Beobachter auf Bilder und Videos, gebuendelt hoechstens alle 300 ms; dazu einmal
-//   sofort (Start/Zurueckkommen). stop: beim Verlassen wieder ab – im Hintergrund meldet nichts.
+//   sofort (Start/Zurueckkommen). stop: beim Verlassen wieder ab – im Hintergrund
+//   weckt Android den PhotoWatchWorker (Backup.kt).
 // - Jede Meldung ruft Native.mediaChanged; Rust (quick.rs) fragt dann ueber Bridge.call("mediaChanges") ab, was neu ist:
 //   ab Android 11 ueber die Generation der Mediathek (GENERATION_MODIFIED > letzter Stand), sonst DATE_ADDED.
 //   Den Stand merkt sich Rust in den Einstellungen („mediaSince“).
@@ -23,6 +24,8 @@ import org.json.JSONObject
 object MediaWatch {
   private val main = Handler(Looper.getMainLooper())
   private var observer: ContentObserver? = null
+  // Unforget im Vordergrund: der Beobachter meldet neue Fotos selbst (Backup.kt muss nicht wecken)
+  val foreground get() = observer != null
   private var lastFire = 0L
   private var scheduled = false
   private val lock = Any()

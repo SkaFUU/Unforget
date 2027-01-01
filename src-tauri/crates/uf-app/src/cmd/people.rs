@@ -3,13 +3,28 @@
 use crate::*;
 
 // ---------- Personen ----------
+/// Fotos, die dieses Konto in den gewaehlten Bibliotheken sieht (None = alle)
+fn visible(state: &AppState) -> R<Option<std::collections::HashSet<i64>>> {
+    uf_core::libraries::view_ids(&state.db.conn().map_err(err)?).map_err(err)
+}
+
+/// A5.5: Mitglieder am Server aendern nur Personen, von denen sie selbst ein Foto sehen
+fn may_change(p: &mut people::People, db: &uf_core::db::Db, name: &str, new: Option<&str>) -> R<()> {
+    let Some(s) = uf_core::nas::current() else { return Ok(()) };
+    match p.denied(db, &s, name, new).map_err(err)? {
+        Some(why) => Err(why.into()),
+        None => Ok(()),
+    }
+}
+
 // async: laufen nicht im Hauptthread, Gruppieren dauert bei vielen Gesichtern einen Moment
 #[uf_cmd::command]
 pub async fn people_view(state: State<'_, AppState>) -> R<people::View> {
-    let mut v = state.people.lock().view(&state.db).map_err(err)?;
+    let keep = visible(&state)?;
+    let mut v = state.people.lock().view_for(&state.db, keep.as_ref()).map_err(err)?;
     // eine Personenliste fuer alle Bibliotheken (Namen und Training gelten ueberall), gezeigt nur mit Gesichtern
     // aus den gewaehlten Bibliotheken
-    if let Some(keep) = uf_core::libraries::view_ids(&state.db.conn().map_err(err)?).map_err(err)? {
+    if let Some(keep) = keep {
         for g in &mut v.groups {
             g.faces.retain(|f| keep.contains(&f.a));
             g.photos = g.faces.iter().map(|f| f.a).collect::<std::collections::HashSet<_>>().len();
@@ -25,9 +40,14 @@ pub async fn people_view(state: State<'_, AppState>) -> R<people::View> {
             let ign: usize = v.ignored_groups.iter().map(|g| g.len()).sum();
             v.face_count = v.groups.iter().map(|g| g.faces.len()).sum::<usize>() + v.unassigned.len() + ign;
             v.ignored = ign;
-            let seen: std::collections::HashSet<&str> = v.groups.iter().filter_map(|g| g.name.as_deref()).collect();
-            v.lib.retain(|n| seen.contains(n.as_str()));
         }
+    }
+    // Fragen beantwortet nur der Verwalter (am Server mit Freigaben hat auch er einen Sichtbereich)
+    if uf_core::nas::current().is_some_and(|s| !s.admin) {
+        v.questions = None;
+        v.asked = 0;
+        // Rueckgaengig ist ein gemeinsamer Verlauf aller Zuordnungen: nur fuer Verwalter (guard.rs)
+        v.can_undo = false;
     }
     Ok(v)
 }
@@ -49,57 +69,42 @@ pub async fn people_assign(state: State<'_, AppState>, ids: Vec<i64>, name: Opti
 }
 
 #[uf_cmd::command]
-pub async fn people_undo(state: State<'_, AppState>) -> R<usize> {
-    let n = state.people.lock().undo(&state.db).map_err(err)?;
+pub async fn people_undo(state: State<'_, AppState>) -> R<Option<usize>> {
+    let n = state.people.lock().undo_step(&state.db).map_err(err)?;
     Ok(n)
 }
 
 #[uf_cmd::command]
 pub async fn people_rename(state: State<'_, AppState>, old: String, new: String) -> R<()> {
-    state.people.lock().rename(&state.db, &old, &new).map_err(err)
+    let mut p = state.people.lock();
+    may_change(&mut p, &state.db, &old, Some(&new))?;
+    p.rename(&state.db, &old, &new).map_err(err)
 }
 
 #[uf_cmd::command]
 pub async fn people_done(state: State<'_, AppState>, name: String, done: bool) -> R<()> {
-    state.people.lock().set_done(&state.db, &name, done).map_err(err)
+    let mut p = state.people.lock();
+    may_change(&mut p, &state.db, &name, None)?;
+    p.set_done(&state.db, &name, done).map_err(err)
 }
 
 /// Geburtstag (freiwillig, „JJJJ-MM-TT“, leer = keiner)
 #[uf_cmd::command]
 pub async fn people_birth(state: State<'_, AppState>, name: String, birth: Option<String>) -> R<()> {
-    state.people.lock().set_birth(&state.db, &name, birth.as_deref()).map_err(err)
+    let mut p = state.people.lock();
+    may_change(&mut p, &state.db, &name, None)?;
+    p.set_birth(&state.db, &name, birth.as_deref()).map_err(err)
 }
 
 #[uf_cmd::command]
-pub async fn people_reset(state: State<'_, AppState>) -> R<usize> {
-    let n = state.people.lock().reset(&state.db).map_err(err)?;
-    Ok(n)
-}
-
-/// Auffaelligkeiten; fresh: ganz neu gruppieren anstoßen („Erneut pruefen“) – 1.2.10: wartet nicht auf den Lauf
-/// (am Server Minuten), gibt leer zurück; die Oberfläche fragt nach „people-changed“ ohne fresh nach
-#[uf_cmd::command]
-pub async fn people_anomalies(state: State<'_, AppState>, fresh: bool) -> R<Vec<people::VAnomaly>> {
-    if fresh {
-        let mut p = state.people.lock();
-        p.want_fresh = true;
-        p.dirty = true;
-        // beim Loslassen stößt die Sperre den Lauf im Hintergrund an
-        return Ok(vec![]);
-    }
-    state.people.lock().anomalies(&state.db).map_err(err)
+pub async fn people_reset(state: State<'_, AppState>) -> R<people::Reset> {
+    state.people.lock().reset(&state.db).map_err(err)
 }
 
 /// 1.2.10: Personen werden im Hintergrund sortiert (Hinweis beim Laden der Oberfläche; danach Ereignis „people-busy“)
 #[uf_cmd::command]
 pub async fn people_busy(state: State<'_, AppState>) -> R<bool> {
     Ok(state.people.busy())
-}
-
-#[uf_cmd::command]
-pub async fn people_learn(state: State<'_, AppState>) -> R<Vec<(String, usize)>> {
-    let out = state.people.lock().learn(&state.db).map_err(err)?;
-    Ok(out)
 }
 
 #[uf_cmd::command]
@@ -113,9 +118,21 @@ pub async fn people_clash(state: State<'_, AppState>, ids: Vec<i64>, name: Strin
 }
 
 #[uf_cmd::command]
-pub async fn quiz_next(state: State<'_, AppState>, skipped: Vec<i64>) -> R<Option<people::Question>> {
-    let s = skipped.into_iter().collect();
-    state.people.lock().quiz_next(&state.db, &s).map_err(err)
+pub async fn quiz_next(state: State<'_, AppState>) -> R<Option<people::Question>> {
+    let keep = visible(&state)?;
+    state.people.lock().quiz_next_for(&state.db, keep.as_ref()).map_err(err)
+}
+
+/// „Weiß nicht“ / „bleibt so“: nicht mehr fragen (gid: ganze Gruppe ohne Namen)
+#[uf_cmd::command]
+pub async fn quiz_skip(state: State<'_, AppState>, ids: Vec<i64>, gid: Option<String>) -> R<()> {
+    let keep = visible(&state)?;
+    state.people.lock().quiz_skip_for(&state.db, &ids, gid.as_deref(), keep.as_ref()).map_err(err)
+}
+
+#[uf_cmd::command]
+pub async fn quiz_again(state: State<'_, AppState>) -> R<()> {
+    state.people.lock().quiz_again(&state.db).map_err(err)
 }
 
 #[uf_cmd::command]

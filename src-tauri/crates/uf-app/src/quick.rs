@@ -85,6 +85,23 @@ pub fn media_kick(app: &AppHandle) {
     });
 }
 
+/// Wird die Mediathek gerade abgefragt?
+pub fn busy() -> bool {
+    RUN.load(Ordering::SeqCst)
+}
+
+/// Vor einem Abgleich: Mediathek abfragen und kurz darauf warten – so ist auch das eben gemachte Foto dabei
+pub fn settle(app: &AppHandle) {
+    if SOURCE.get().is_none() {
+        return;
+    }
+    media_kick(app);
+    let t = Instant::now();
+    while busy() && t.elapsed().as_secs() < 3 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 fn media_step(app: &AppHandle) {
     let Some(src) = SOURCE.get() else { return };
     let state = app.state::<AppState>();

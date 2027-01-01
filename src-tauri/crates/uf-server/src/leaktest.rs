@@ -39,7 +39,23 @@ fn no_leaks_between_accounts() {
     std::env::set_var("UNFORGET_DATA", &data);
     let host = Arc::new(ServerHost { data: data.clone(), res: dir.clone(), subs: Mutex::new(vec![]) });
     let app = AppHandle::new(host.clone());
-    uf_app::init(&app).unwrap();
+    // Handy: zwei Auftraege im Hintergrund und das Fenster starten gleichzeitig – nach einem Fehlstart genau ein Start,
+    // und wer zurueckkommt, findet eine fertige App vor
+    assert!(app.start(host.clone(), |_| Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into())).is_err());
+    let runs = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let r = app.start(host.clone(), |a| {
+                    runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(100));
+                    uf_app::init(a)
+                });
+                assert!(r.is_ok() && app.ready());
+            });
+        }
+    });
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
     let srv = Srv { app: app.clone(), host, auth: auth::Auth::load(&data), ui: dir.clone(), allow: vec![], upd: Arc::new(crate::update::Updater::load(&data)), https: crate::https::Https::with_port(&data, "127.0.0.1:1", &[], 0), tv: crate::tv::Tv::load(&data) };
     // Konten
     let code = srv.auth.setup_code.lock().clone().unwrap();
@@ -172,6 +188,18 @@ fn no_leaks_between_accounts() {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
+        // A4.14 (erst nach dem Einlesen, das sonst Gesichter neu erkennt): Gesichter – je eine unbekannte Person auf den privaten Fotos von Anna, auf denen am Server und auf denen von
+        // Ben (diese auch auf einem Foto der Familie: der Verwalter sieht nur eines davon). Eigene Nummern, damit keine einem Foto gleicht
+        if who == "anna" {
+            let one_fam: HashSet<i64> = iff.iter().take(1).copied().collect();
+            for (k, (axis, id)) in [(1, &ia), (20, &isrv), (30, &ib), (30, &one_fam)].into_iter().flat_map(|(x, set)| set.iter().map(move |id| (x, *id))).enumerate() {
+                let mut e = [0f32; 128];
+                e[axis] = 1.0;
+                e[60 + k] = 0.2;
+                let blob: Vec<u8> = e.iter().flat_map(|x| x.to_le_bytes()).collect();
+                c().execute("INSERT INTO face(id, asset_id, idx, x, y, w, h, score, q, emb, model_ver) VALUES(?, ?, 0, 0.1, 0.1, 0.2, 0.2, 1, 1, ?, 1)", uf_core::rusqlite::params![1000 + k as i64, id, blob]).unwrap();
+            }
+        }
         {
             let st = srv.app.state::<AppState>();
             *st.progress.lock() = uf_core::index::Progress { running: true, phase: "meta".into(), root: p("Anna"), done: 1, total: 9, error: Some(format!("{}: kaputt", p("Anna"))), err_file: Some("anna-geheim-0.jpg".into()), ..Default::default() };
@@ -222,8 +250,93 @@ fn no_leaks_between_accounts() {
                 }
             }
         }
-        probe("people_view", serde_json::json!({})).expect("people_view");
+        let pv = probe("people_view", serde_json::json!({})).expect("people_view");
+        // A4.14: Fragen zu Personen beantwortet nur der Admin
+        if who != "admin" {
+            assert!(pv["questions"].is_null(), "{who}: Fragen");
+            for c in ["quiz_next", "quiz_skip", "quiz_again"] {
+                assert!(run_cmd(&srv, scope.clone(), c, serde_json::json!({ "ids": [one_ok] })).is_err(), "{who}: {c}");
+            }
+        } else {
+            // auch mit Freigaben – aber nie nach Gesichtern auf fremden privaten Fotos (people.rs: asks_only_about_visible)
+            assert_eq!(pv["questions"].as_i64(), Some(1), "Verwalter mit Freigaben wird gefragt: {pv}");
+            let q = probe("quiz_next", serde_json::json!({})).expect("quiz_next");
+            assert_eq!((q["faces"].as_array().unwrap().len(), q["open"].as_i64()), (3, Some(1)), "{q}");
+            assert!(q["faces"].as_array().unwrap().iter().all(|f| ok.contains(&f["a"].as_i64().unwrap())), "{q}");
+            probe("quiz_skip", serde_json::json!({ "ids": [], "gid": q["gid"] })).expect("quiz_skip");
+            assert!(run_cmd(&srv, scope.clone(), "quiz_next", serde_json::json!({})).unwrap().is_null());
+            assert_eq!(probe("people_view", serde_json::json!({})).unwrap()["asked"], 3);
+        }
+        assert!(who != "anna" || (pv["questions"].is_null() && pv["can_undo"] == false), "Mitglied: kein Rückgängig: {pv}");
         probe("people_names", serde_json::json!({})).expect("people_names");
+        // A5.5: Mitglieder aendern Name, „Fertig“ und Geburtstag nur bei Personen, von denen sie ein Foto sehen –
+        // ueber die Befehle und ueber Handy/Umzug. PAnna: nur Annas Fotos, PFam: automatisch auf dem Foto der Familie
+        // (benannt auf einem von Ben), PSrv: nur am Server
+        if who == "anna" {
+            let face = |set: &HashSet<i64>| -> i64 { c().query_row("SELECT id FROM face WHERE asset_id=? AND id>=1000", [set.iter().next().unwrap()], |r| r.get(0)).unwrap() };
+            for (id, n) in [(face(&ia), "PAnna"), (face(&isrv), "PSrv")] {
+                run_cmd(&srv, None, "people_set", serde_json::json!({ "ids": [id], "name": n })).unwrap();
+            }
+            let bens: Vec<i64> = c().prepare("SELECT f.id FROM face f JOIN file x ON x.asset_id=f.asset_id WHERE f.id>=1000 AND x.rel_path LIKE '%ben-geheim%'").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+            run_cmd(&srv, None, "people_set", serde_json::json!({ "ids": bens, "name": "PFam" })).unwrap();
+            let t0 = std::time::Instant::now();
+            while !run_cmd(&srv, scope.clone(), "people_names", serde_json::json!({})).unwrap().to_string().contains("PFam") {
+                assert!(t0.elapsed().as_secs() < 60, "PFam nicht automatisch auf dem Foto der Familie");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let row = |n: &str| -> Option<(bool, Option<String>)> { use uf_core::rusqlite::OptionalExtension; c().query_row("SELECT done, birth FROM person WHERE name=?", [n], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap() };
+            let own = |cmd: &str, a: Value| run_cmd(&srv, scope.clone(), cmd, a).map_err(|e| e.to_string());
+            let no = "Von dieser Person siehst du keine Fotos.";
+            for n in ["PSrv", "GibtEsNicht"] {
+                assert_eq!(own("people_rename", serde_json::json!({ "old": n, "new": "Neu" })).unwrap_err(), no, "{n}");
+                assert_eq!(own("people_done", serde_json::json!({ "name": n, "done": true })).unwrap_err(), no, "{n}");
+                assert_eq!(own("people_birth", serde_json::json!({ "name": n, "birth": "2000-01-01" })).unwrap_err(), no, "{n}");
+            }
+            // nicht mit einer unsichtbaren Person zusammenfuehren
+            for n in ["PSrv", " PSrv "] {
+                assert_eq!(own("people_rename", serde_json::json!({ "old": "PAnna", "new": n })).unwrap_err(), "Den Namen gibt es schon.");
+            }
+            assert_eq!((row("PSrv"), row("PAnna")), (Some((false, None)), Some((false, None))));
+            for n in ["PAnna", "PFam"] {
+                own("people_done", serde_json::json!({ "name": n, "done": true })).unwrap();
+                own("people_birth", serde_json::json!({ "name": n, "birth": "1990-02-03" })).unwrap();
+                assert_eq!(row(n), Some((true, Some("1990-02-03".into()))), "{n}");
+                let tmp = format!("{n}2");
+                own("people_rename", serde_json::json!({ "old": n, "new": tmp })).unwrap();
+                own("people_rename", serde_json::json!({ "old": tmp, "new": n })).unwrap();
+            }
+            // Umzug und Handy (beide ueber people::merge_member)
+            let at = uf_core::db::now_ms() + 1000;
+            let hash: String = c().query_row("SELECT hash FROM asset WHERE id=(SELECT asset_id FROM face WHERE id=?)", [face(&ia)], |r| r.get(0)).unwrap();
+            let ch = |k: i64, kind: &str, key: &str, v: Value| serde_json::json!({ "seq": k + 1, "at": at + k, "device": "pc-anna", "kind": kind, "key": key, "value": v });
+            let send = |list: Vec<Value>| migrate_changes(&srv, scope.clone(), &serde_json::json!({ "changes": list })).unwrap();
+            let r = send(vec![
+                ch(0, "person", "PSrv", serde_json::json!({ "done": true })),
+                ch(1, "person_birth", "PSrv", serde_json::json!({ "birth": "2000-01-01" })),
+                ch(2, "person_birth", "GibtEsNicht", serde_json::json!({ "birth": "2000-01-01" })),
+                ch(3, "person_rename", "PSrv", serde_json::json!("Neu")),
+                ch(4, "person_rename", "PAnna", serde_json::json!("PSrv")),
+            ]);
+            assert_eq!((r["sent"].as_i64(), r["accepted"].as_i64(), r["taken"].as_i64()), (Some(5), Some(0), Some(0)), "{r}");
+            assert_eq!((row("PSrv"), row("GibtEsNicht"), row("Neu")), (Some((false, None)), None, None));
+            assert!(row("PAnna").is_some());
+            // in einer Liste: Gesicht benennen, umbenennen, Angaben zum neuen Namen (Geburtstag davor in einem eigenen Stueck)
+            assert_eq!(send(vec![ch(8, "person_birth", "PNeu2", serde_json::json!({ "birth": "2001-01-01" }))])["accepted"], 0);
+            let r = send(vec![
+                ch(5, "face", &format!("{hash}#0"), serde_json::json!({ "state": "confirmed", "person": "PNeu" })),
+                ch(6, "person_rename", "PNeu", serde_json::json!("PNeu2")),
+                ch(7, "person", "PNeu2", serde_json::json!({ "done": true })),
+            ]);
+            assert_eq!(r["accepted"], 4, "{r}");
+            assert_eq!(row("PNeu2"), Some((true, Some("2001-01-01".into()))));
+            // Verwalter: ohne Einschraenkung, auch bei Personen auf fremden privaten Fotos
+            let boss = scope_of(&srv, &admin).unwrap();
+            run_cmd(&srv, boss.clone(), "people_done", serde_json::json!({ "name": "PNeu2", "done": false })).unwrap();
+            run_cmd(&srv, boss, "people_rename", serde_json::json!({ "old": "PNeu2", "new": "PAnna" })).unwrap();
+            // zurueck auf Anfang: die uebrigen Pruefungen erwarten unbenannte Gesichter
+            run_cmd(&srv, None, "people_reset", serde_json::json!({})).unwrap();
+            c().execute("DELETE FROM person", []).unwrap();
+        }
         probe("docs_list", serde_json::json!({ "text": "" })).expect("docs_list");
         probe("docs_counts", serde_json::json!({})).expect("docs_counts");
         probe("docs_upcoming", serde_json::json!({})).expect("docs_upcoming");
@@ -406,6 +519,13 @@ fn no_leaks_between_accounts() {
     let st = run_cmd(&srv, sa.clone(), "sync_state", serde_json::json!({})).unwrap();
     let devs: Vec<&str> = st["peers"].as_array().unwrap().iter().map(|p| p["device"].as_str().unwrap()).collect();
     assert_eq!(devs, vec!["ph-anna"], "nur eigene Handys");
+    // „Neue Fotos holen“: nur die eigenen Handys
+    for a in [serde_json::json!({}), serde_json::json!({ "at": 1 })] {
+        let f = run_cmd(&srv, sa.clone(), "sync_fetch", a).unwrap();
+        let devs: Vec<&str> = f["phones"].as_array().unwrap().iter().map(|p| p["device"].as_str().unwrap()).collect();
+        assert_eq!(devs, vec!["ph-anna"], "{f}");
+        assert_eq!(f["phones"][0]["state"], "offline", "{f}");
+    }
     assert!(run_cmd(&srv, sa.clone(), "folders_view", serde_json::json!({ "device": "ph-anna" })).is_ok());
     assert!(run_cmd(&srv, sa.clone(), "folders_view", serde_json::json!({ "device": "ph-ben" })).is_err_and(|e| e.contains("nicht dein Handy")));
     assert!(run_cmd(&srv, sa.clone(), "folders_view", serde_json::json!({})).is_err(), "ohne Geraet = der Server selbst");

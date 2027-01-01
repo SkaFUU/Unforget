@@ -76,9 +76,9 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     ['Personen', [
       ['Strg+Klick', 'Mehrere Gesichter wählen'], ['Umschalt+Klick', 'Bereich auswählen'], ['Rahmen ziehen', 'Viele auf einmal wählen'],
       ['Rechtsklick', 'Namen zuweisen'], ['Strg+Z', 'Rückgängig'], ['Esc', 'Auswahl aufheben / zurück']]],
-    ['Schnell zuordnen', [
+    ['Fragen zu Personen', [
       ['Enter', 'Vorschlag übernehmen'], ['1 … 9', 'Andere Person aus der Liste'], ['Buchstabe tippen', 'Anderen Namen eingeben'],
-      ['0', 'Weiß nicht'], ['Entf', 'Kein Gesicht'], ['→', 'Überspringen'], ['← / Strg+Z', 'Rückgängig'], ['Esc', 'Beenden']]],
+      ['→', 'Weiß nicht'], ['Entf', 'Kein Gesicht'], ['← / Strg+Z', 'Rückgängig'], ['Esc', 'Beenden']]],
     ['Überall', [['?', 'Diese Übersicht'], ['Esc', 'Fenster / Menü schließen']]],
   ];
   App.showKeys = () => {
@@ -111,7 +111,7 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     Onboard.relabel();
     // Übertragungsstand (Statuszeile links unten, Leiste am Handy) neu schreiben – zusammengesetzte Texte
     // erkennt translateDom nicht
-    Transfer.load();
+    Transfer.load(); Fetch.label();
     // Sprache auch fuer Meldungen aus Rust (z. B. „Unforget ist bereit“)
     Api.invoke('settings_set', { key: 'lang', value: I18n.lang }).catch(() => {});
   }
@@ -186,6 +186,7 @@ if (App.mobile) document.documentElement.classList.add('mobile');
     // PC: Bibliotheken (Auswahl gilt fuer alle Ansichten)
     await Libraries.load();
     Transfer.init();
+    Fetch.init();
     Timeline.init((data, i) => {
       // Ordner nicht erreichbar (NAS aus): Hinweis, die Ansicht zeigt dann nur das Vorschaubild
       if (data.off?.includes(data.ids[i])) Files.toast(T('Der Ordner dieses Fotos ist gerade nicht erreichbar (z. B. NAS aus) – nur das Vorschaubild.'));
@@ -304,8 +305,6 @@ if (App.mobile) document.documentElement.classList.add('mobile');
       if (dev[1] === 'region' || dev[1] === 'logo') { setTimeout(() => Docs.openFirst(), 1000); return setTimeout(() => Docs.demoRegion(dev[2].split(',').map(Number), dev[1] === 'logo'), 4000); }
       setTimeout(() => { if (dev[1] !== 'add') Docs.openFirst(); Docs.show(); }, dev[1] === 'add' ? 0 : 1500);
     }, 2500);
-    // people:sugg = Filter „nur mit Vorschlag“
-    if (dev[0] === 'people' && dev[1] === 'sugg') { Util.pref.set('pplFilter', 'suggest'); setTimeout(() => People.render(), 2500); }
     if (dev[0] === 'photos' && dev[1] === 'filter') setTimeout(() => $('#tlFilterBtn').click(), 1500);
     if (dev[0] === 'photos' && dev[1] === 'search') setTimeout(() => {
       const i = $('#tlSearch');
@@ -374,7 +373,7 @@ if (App.mobile) document.documentElement.classList.add('mobile');
         let leave = false;
         try {
           const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-          // oberste Ebene: Blase, Menü-Blatt, Fenster (wie ein Tippen daneben), „Schnell zuordnen“ … (util.js closeTop)
+          // oberste Ebene: Blase, Menü-Blatt, Fenster (wie ein Tippen daneben), „Fragen zu Personen“ … (util.js closeTop)
           if (QrScan.back()) { /* Scanner zu */ }
           else if (document.querySelector('.sheet-back:not(#moreSheet)')) Util.closeMenu();
           else if (Util.closeTop(true)) { /* geschlossen */ }

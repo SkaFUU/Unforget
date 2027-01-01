@@ -48,6 +48,12 @@ pub fn date_fix(c: &Connection, asset: i64) -> Result<()> {
 
 /// Gesicht: bestaetigt (Person), kein Gesicht, ignorieren, sicher nicht … (None = offen)
 pub fn face(c: &Connection, face_id: i64) -> Result<()> {
+    let (key, v) = face_value(c, face_id)?;
+    record(c, "face", &key, v)
+}
+
+/// Schluessel und heutiger Stand eines Gesichts
+pub(crate) fn face_value(c: &Connection, face_id: i64) -> Result<(String, Option<Value>)> {
     let (hash, idx): (String, i64) = c.query_row("SELECT a.hash, f.idx FROM face f JOIN asset a ON a.id=f.asset_id WHERE f.id=?", [face_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let label: Option<(String, Option<String>)> = c
         .query_row("SELECT l.state, p.name FROM face_label l LEFT JOIN person p ON p.id=l.person_id WHERE l.face_id=?", [face_id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -67,7 +73,7 @@ pub fn face(c: &Connection, face_id: i64) -> Result<()> {
         (None, true) => None,
         (l, _) => Some(json!({ "state": l.as_ref().map(|x| x.0.clone()), "person": l.and_then(|x| x.1), "not": not, "box": bx })),
     };
-    record(c, "face", &format!("{hash}#{idx}"), v)
+    Ok((format!("{hash}#{idx}"), v))
 }
 
 /// Einmalig (0.3.0, PC): benannte Gesichter noch einmal festhalten – jetzt mit Lage im Foto, damit das Handy sie ohne
@@ -172,7 +178,7 @@ pub fn doc_pick(c: &Connection, asset: i64, state: i64) -> Result<()> {
 }
 
 // ---------- Lesen (fuer den Abgleich) ----------
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Change {
     pub seq: i64,
     pub at: i64,

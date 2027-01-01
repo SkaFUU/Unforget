@@ -52,6 +52,17 @@ pub struct GFace {
     pub f: usize,
     pub auto: bool,
     pub sim: f64,
+    /// Aehnlichkeit zur besten anderen bekannten Person, die es auf dem Foto sein koennte (−1 = keine)
+    pub alt: f64,
+    /// automatisch zugeordnet, aber nicht sicher: soll gefragt werden
+    pub ask: bool,
+}
+
+impl GFace {
+    /// Zuordnung ohne gerechnete Sicherheit (bestaetigt oder bis zum naechsten Lauf)
+    pub fn plain(f: usize, auto: bool) -> GFace {
+        GFace { f, auto, sim: f64::NAN, alt: -1.0, ask: false }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +98,9 @@ pub struct SGroup {
     p: Vec<Vec<f32>>,
     c: Option<Vec<f32>>,
     fixed: Vec<i64>,
+    /// unsichere automatische Zuordnungen (fehlt in Dateien aelterer Versionen: bis zum naechsten Lauf keine)
+    #[serde(default)]
+    ask: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -264,6 +278,18 @@ impl<'a> Params<'a> {
     }
 }
 
+/// Automatische Zuordnung so unsicher, dass gefragt wird: der Person selbst nicht aehnlich genug oder eine andere
+/// bekannte Person passt fast gleich gut
+pub fn unsure(sim: f64, alt: f64, min_sim: f64) -> bool {
+    sim < min_sim + ASK_SIM || sim - alt < ASK_GAP
+}
+pub const ASK_SIM: f64 = 0.05;
+pub const ASK_GAP: f64 = 0.1;
+/// Unbenannte Gruppe ab so vielen Gesichtern, die im Schnitt so viel ueber der Schwelle zu einer Person passt: ohne
+/// Rueckfrage zuordnen (gemessen 2026-12: Erwachsene 1322 von 1322 richtig, Kinder und grosse Altersspannen 497 von 498)
+pub const WHOLE_FACES: usize = 3;
+pub const WHOLE_SIM: f64 = 0.15;
+
 fn q(f: &CFace) -> f64 {
     f.q.unwrap_or(1.0)
 }
@@ -415,8 +441,19 @@ pub fn cluster(faces: Vec<CFace>, labels: HashMap<i64, Label>, prm: &Params) -> 
     let mut home: HashMap<i64, usize> = HashMap::new();
     if let Some(prev) = prm.prev {
         let mut seeds: Vec<usize> = Vec::new();
-        for (pi, pg) in prev.iter().enumerate() {
-            let _ = pi;
+        let index: HashMap<i64, usize> = if prm.regroup { all.iter().enumerate().map(|(i, f)| (f.id, i)).collect() } else { HashMap::new() };
+        let named = groups.len();
+        for pg in prev {
+            // Passt eine unbenannte Gruppe inzwischen zu einer benannten Person, haelt sie ihre Gesichter nicht fest:
+            // jedes wird neu verglichen (sonst bliebe nach ein paar benannten Beispielen der Rest unbenannt, A4.10).
+            // Nur die offenen zaehlen: die eben benannten sind auf ihren Fotos schon vergeben
+            if prm.regroup && pg.name.is_none() {
+                let ms: Vec<usize> = pg.faces.iter().filter(|x| x.1).filter_map(|x| index.get(&x.0).copied()).filter(|&fi| is_free(&all[fi])).collect();
+                let near = groups[..named].iter().any(|g| ms.iter().map(|&fi| fit(&all[fi], g, true)).sum::<f64>() > min_sim * ms.len() as f64);
+                if near {
+                    continue;
+                }
+            }
             let mut seed: Option<usize> = None;
             for &(fid, auto) in &pg.faces {
                 if !auto {
@@ -547,6 +584,21 @@ pub fn cluster(faces: Vec<CFace>, labels: HashMap<i64, Label>, prm: &Params) -> 
     for g in groups.iter_mut().filter(|g| g.alive) {
         centre(g, &all);
     }
+    // zweitbeste Person je automatisch benanntem Gesicht (gleiche Zeitregel, ohne auf dem Foto bestaetigte Personen):
+    // knapper Abstand = unsicher
+    let mut alts: HashMap<usize, f64> = HashMap::new();
+    let on_photo: Vec<HashSet<i64>> = groups.iter().map(|g| if g.name.is_some() { g.fixed.iter().map(|&fi| all[fi].item).collect() } else { HashSet::new() }).collect();
+    for (gi, g) in groups.iter().enumerate().filter(|(_, g)| g.alive && g.name.is_some()) {
+        for &fi in &g.members {
+            let mut a = -1f64;
+            for (oi, o) in groups.iter().enumerate() {
+                if oi != gi && o.name.is_some() && !on_photo[oi].contains(&all[fi].item) {
+                    a = a.max(fit(&all[fi], o, false));
+                }
+            }
+            alts.insert(fi, a);
+        }
+    }
     // Sicherheit je Gesicht, sicherste zuerst
     let mut sims: HashMap<usize, f64> = HashMap::new();
     for g in groups.iter_mut().filter(|g| g.alive) {
@@ -566,8 +618,11 @@ pub fn cluster(faces: Vec<CFace>, labels: HashMap<i64, Label>, prm: &Params) -> 
             faces: g
                 .fixed
                 .iter()
-                .map(|&fi| GFace { f: fi, auto: false, sim: f64::NAN })
-                .chain(g.members.iter().map(|&fi| GFace { f: fi, auto: true, sim: sims[&fi] }))
+                .map(|&fi| GFace::plain(fi, false))
+                .chain(g.members.iter().map(|&fi| {
+                    let (sim, alt) = (sims[&fi], alts.get(&fi).copied().unwrap_or(-1.0));
+                    GFace { f: fi, auto: true, sim, alt, ask: g.name.is_some() && unsure(sim, alt, min_sim) }
+                }))
                 .collect(),
             photos: 0,
             suggest: None,
@@ -628,8 +683,26 @@ pub fn cluster(faces: Vec<CFace>, labels: HashMap<i64, Label>, prm: &Params) -> 
             sugg.push((gi, (n, bs)));
         }
     }
-    for (gi, s) in sugg {
-        out[gi].suggest = Some(s);
+    for (gi, (n, s)) in sugg {
+        // Passt die ganze Gruppe deutlich, gehoert sie zur Person, auch wenn ihre Fotos Jahre von den benannten entfernt
+        // sind. Kinder mit Geburtstag nicht (strenges Zeitfenster), Gesichter auf Fotos mit der Person auch nicht.
+        if prm.regroup && s >= min_sim + WHOLE_SIM && out[gi].faces.len() >= WHOLE_FACES {
+            let child = |f: &CFace| births.get(&n).is_some_and(|&b| f.t - b < CHILD_MS);
+            let (go, stay): (Vec<GFace>, Vec<GFace>) = std::mem::take(&mut out[gi].faces).into_iter().partition(|x| x.auto && !res.taken(&n, x.f) && !child(&res.faces[x.f]));
+            out[gi].faces = stay;
+            let ti = known.iter().copied().find(|&k| out[k].name.as_deref() == Some(n.as_str())).unwrap();
+            for x in go {
+                let d = &res.faces[x.f].d;
+                let sim = res.score_group(d, &out[ti]);
+                let alt = known.iter().filter(|&&k| k != ti && !res.taken(out[k].name.as_ref().unwrap(), x.f)).map(|&k| res.score_group(d, &out[k])).fold(-1.0, f64::max);
+                res.present.entry(n.clone()).or_default().insert(res.faces[x.f].item, res.faces[x.f].id);
+                // Gefragt wird nur, wenn dieses eine Gesicht einer anderen Person aehnlicher ist
+                out[ti].faces.push(GFace { sim, alt, ask: alt > sim, ..x });
+            }
+        }
+        if !out[gi].faces.is_empty() {
+            out[gi].suggest = Some((n, s));
+        }
     }
     // Gesichter einer Gruppe mit Vorschlag, auf deren Foto die vorgeschlagene Person schon ist: eigene Gruppe mit der
     // zweitbesten (dort noch freien) Person als Vorschlag – statt „Nico?“ fuer eine Gruppe, in der Paul steckt.
@@ -816,6 +889,7 @@ impl Clustering {
                     if cur_name.as_deref() == Some(n.as_str()) {
                         if let Some(x) = self.groups[cur.unwrap()].faces.iter_mut().find(|x| x.f == fi) {
                             x.auto = false;
+                            x.ask = false;
                         }
                         continue;
                     }
@@ -830,7 +904,7 @@ impl Clustering {
                             self.groups.len() - 1
                         }
                     };
-                    self.groups[gi].faces.push(GFace { f: fi, auto: false, sim: f64::NAN });
+                    self.groups[gi].faces.push(GFace::plain(fi, false));
                 }
                 Some(Label::Ignore) => {
                     if cur.is_some() || in_un {
@@ -891,7 +965,7 @@ impl Clustering {
         let mut old: HashMap<String, Group> = self.groups.drain(..).map(|g| (g.id.clone(), g)).collect();
         let mut placed = HashSet::new();
         for pg in prev {
-            let faces: Vec<GFace> = pg.faces.iter().filter_map(|(id, auto)| idx.get(id).map(|&f| GFace { f, auto: *auto, sim: f64::NAN })).collect();
+            let faces: Vec<GFace> = pg.faces.iter().filter_map(|(id, auto)| idx.get(id).map(|&f| GFace::plain(f, *auto))).collect();
             if faces.is_empty() && pg.name.is_none() {
                 continue;
             }
@@ -1005,6 +1079,7 @@ impl Clustering {
                     p: g.p.clone(),
                     c: g.c.clone(),
                     fixed: g.fixed.iter().map(|&fi| id(fi)).collect(),
+                    ask: g.faces.iter().filter(|x| x.ask).map(|x| id(x.f)).collect(),
                 })
                 .collect(),
             ignored_groups: self.ignored_groups.iter().map(|g| g.iter().map(|&fi| id(fi)).collect()).collect(),
@@ -1030,15 +1105,22 @@ impl Clustering {
         res.groups = s
             .groups
             .into_iter()
-            .map(|g| Group {
-                id: g.id,
-                name: g.name,
-                faces: g.faces.iter().filter_map(|&(id, auto, sim)| idx.get(&id).map(|&f| GFace { f, auto, sim: sim.unwrap_or(f64::NAN) })).collect(),
-                photos: 0,
-                suggest: g.suggest,
-                p: g.p,
-                c: g.c,
-                fixed: g.fixed.iter().filter_map(|id| idx.get(id).copied()).collect(),
+            .map(|g| {
+                let ask: HashSet<i64> = g.ask.iter().copied().collect();
+                Group {
+                    id: g.id,
+                    name: g.name,
+                    faces: g
+                        .faces
+                        .iter()
+                        .filter_map(|&(id, auto, sim)| idx.get(&id).map(|&f| GFace { sim: sim.unwrap_or(f64::NAN), ask: ask.contains(&id), ..GFace::plain(f, auto) }))
+                        .collect(),
+                    photos: 0,
+                    suggest: g.suggest,
+                    p: g.p,
+                    c: g.c,
+                    fixed: g.fixed.iter().filter_map(|id| idx.get(id).copied()).collect(),
+                }
             })
             .filter(|g| g.name.is_some() || !g.faces.is_empty())
             .collect();
@@ -1063,6 +1145,23 @@ impl Clustering {
         res.births = births;
         res.tidy();
         res
+    }
+
+    /// A4.18 (Handy): Gesichter, die der PC automatisch zugeordnet hat, gingen als benannt in den Lauf – hier wieder als
+    /// automatisch kennzeichnen, mit ihrer eigenen Zuordnung (None = keine)
+    pub fn mark_auto(&mut self, own: Vec<(i64, Option<Label>)>) {
+        let ids: HashSet<i64> = own.iter().map(|x| x.0).collect();
+        for g in self.groups.iter_mut() {
+            for x in g.faces.iter_mut().filter(|x| ids.contains(&self.faces[x.f].id)) {
+                x.auto = true;
+            }
+        }
+        for (id, l) in own {
+            match l {
+                Some(l) => self.labels.insert(id, l),
+                None => self.labels.remove(&id),
+            };
+        }
     }
 
     /// Letztes Ergebnis als Startpunkt fuer die naechste Rechnung (offene Gesichter bleiben in ihrer Gruppe)

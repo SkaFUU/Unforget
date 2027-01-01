@@ -43,7 +43,11 @@ fn quick_adds_and_removes_without_duplicates() {
     fs::create_dir_all(base.join("anders")).unwrap();
     fs::copy(fix.join("src/gps-hoch.jpg"), base.join("anders/y.jpg")).unwrap();
     let add: Vec<PathBuf> = vec![a.clone(), m.clone(), dcim.join(".thumbnails/x.jpg"), dcim.join("_fotos/x.jpg"), cam.join("notiz.txt"), base.join("anders/y.jpg")];
+    // noch nicht eingelesen: nur, was zur Bibliothek gehoert; Altes zaehlt nicht
+    let fresh = [a.clone(), m.clone(), cam.join("alt.jpg"), base.join("anders/y.jpg")];
+    assert_eq!(index::not_yet(&db.conn().unwrap(), &fresh).unwrap(), 2);
     let q = index::quick(&db, &add, &[]).unwrap();
+    assert_eq!(index::not_yet(&db.conn().unwrap(), &fresh).unwrap(), 0);
     assert_eq!((q.added, q.removed, q.ids.len()), (2, 0, 2), "{q:?}");
     assert_eq!(count(&db), 3);
     let c = db.conn().unwrap();
@@ -102,6 +106,40 @@ fn quick_adds_and_removes_without_duplicates() {
     let q = index::quick(&db, &[], &[cam.join("Urlaub")]).unwrap();
     assert_eq!(q.removed, 1);
     assert_eq!(count(&db), 3);
+
+    // 6) Name und Favorit eines anderen Geraets waren vor dem Foto da: gelten gleich nach dem schnellen Einlesen
+    let late = cam.join("PXL_spaet.jpg");
+    let data = [fs::read(fix.join("src/gps-hoch.jpg")).unwrap(), b"spaet".to_vec()].concat();
+    fs::write(&late, &data).unwrap();
+    // Kennung des Fotos: einmal einlesen, dann wieder weg
+    let hash: String = {
+        let q = index::quick(&db, &[late.clone()], &[]).unwrap();
+        let h = db.conn().unwrap().query_row("SELECT hash FROM asset WHERE id=?", [q.ids[0]], |r| r.get(0)).unwrap();
+        fs::remove_file(&late).unwrap();
+        assert_eq!(index::quick(&db, &[], &[late.clone()]).unwrap().removed, 1);
+        db.conn().unwrap().execute("DELETE FROM asset WHERE hash=?", [&h]).unwrap();
+        h
+    };
+    let ch = |kind: &str, key: String, v: serde_json::Value| uf_core::changes::Change { seq: 0, at: 1_700_000_000_000, device: "handy".into(), kind: kind.into(), key, value: Some(v) };
+    let list = [
+        ch("face", format!("{hash}#0"), serde_json::json!({ "state": "confirmed", "person": "Oma", "box": [0.2, 0.3, 0.1, 0.15] })),
+        ch("fav", hash.clone(), serde_json::json!(true)),
+    ];
+    let m = uf_core::sync::merge(&mut db.conn().unwrap(), &list).unwrap();
+    assert_eq!((m.taken, m.pending), (0, 2), "{m:?}");
+    fs::write(&late, &data).unwrap();
+    let q = index::quick(&db, &[late.clone()], &[]).unwrap();
+    assert_eq!(q.added, 1);
+    let got: (String, bool) = db
+        .conn()
+        .unwrap()
+        .query_row(
+            "SELECT p.name, EXISTS(SELECT 1 FROM fav WHERE asset_id=f.asset_id) FROM face_label l JOIN person p ON p.id=l.person_id JOIN face f ON f.id=l.face_id WHERE f.asset_id=?",
+            [q.ids[0]],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(got, ("Oma".into(), true));
     drop(db);
     let _ = fs::remove_dir_all(&base);
 }

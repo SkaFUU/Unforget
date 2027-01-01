@@ -13,6 +13,17 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 static STOP_WHY: Mutex<Option<&'static str>> = parking_lot::const_mutex(None);
 /// pausiert bis (ms) wegen des Zeitlimits von Android (dataSync hoechstens 6 h am Tag)
 static UNTIL: Mutex<Option<i64>> = parking_lot::const_mutex(None);
+/// WorkManager hat den vollen Abgleich bestellt (nicht nur ein neues Foto): auch die Ordner durchsehen
+static KICKED: AtomicBool = AtomicBool::new(false);
+
+/// Darf jetzt in allen Ordnern nach Neuem gesucht werden? Am Handy ohne Fenster nur, wenn der volle Abgleich dran war
+/// (einmal je Bestellung) – ein neues Foto allein traegt quick.rs ein, das spart Akku.
+pub(crate) fn may_scan() -> bool {
+    scan_ok(cfg!(mobile), crate::transfer::FOREGROUND.load(Ordering::SeqCst), &KICKED)
+}
+fn scan_ok(mobile: bool, window: bool, kicked: &AtomicBool) -> bool {
+    kicked.swap(false, Ordering::SeqCst) || window || !mobile
+}
 
 fn setting_bool(c: &Connection, key: &str, default: bool) -> bool {
     db::setting_get(c, key).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(default)
@@ -107,8 +118,11 @@ pub fn status() -> Value {
     }
     let tx = crate::transfer::last();
     let running = crate::transfer::running();
+    // gleich geht es los (App faehrt hoch, Mediathek wird abgefragt, Abgleich beginnt): der Worker wartet noch
+    let pending = !AppHandle::global().is_some_and(|a| a.ready()) || crate::quick::busy() || crate::syncnet::pending();
     serde_json::json!({
         "running": running,
+        "pending": pending,
         "state": tx.as_ref().map(|t| t.state.clone()),
         "reason": tx.as_ref().and_then(|t| t.reason.clone()),
         "sent": tx.as_ref().map(|t| t.sent).unwrap_or(0),
@@ -124,6 +138,7 @@ pub fn kick(app: &AppHandle) {
     let ok = app.state::<AppState>().db.conn().map(|c| bg_on(&c) && network_ok(&c)).unwrap_or(false);
     if ok {
         *UNTIL.lock() = None;
+        KICKED.store(true, Ordering::SeqCst);
         crate::syncnet::wake(app);
     }
 }
@@ -140,6 +155,8 @@ pub fn pause(app: &AppHandle) {
     }
     stop("paused");
     uf_core::uflog!("hintergrund", "Sichern angehalten (Benachrichtigung)");
+    // nichts mehr einplanen, auch kein Wecken bei neuen Fotos
+    schedule(app);
     let _ = app.emit("sync-changed", ());
 }
 
@@ -233,5 +250,21 @@ pub async fn bg_action(what: String) -> R<Value> {
     {
         let _ = what;
         Err("Nur am Handy".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ein neues Foto ohne Fenster loest nie das Einlesen aller Ordner aus, egal wie lange Unforget schon laeuft
+    #[test]
+    fn scan_only_with_window_or_full_sync() {
+        let k = AtomicBool::new(false);
+        assert!(!scan_ok(true, false, &k));
+        assert!(scan_ok(true, true, &k) && scan_ok(false, false, &k));
+        k.store(true, Ordering::SeqCst);
+        assert!(scan_ok(true, false, &k));
+        assert!(!scan_ok(true, false, &k));
     }
 }

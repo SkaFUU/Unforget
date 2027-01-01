@@ -1,16 +1,21 @@
-// Personen: oben alle benannten Personen (Klick = alle Fotos der Person), darunter das Zuordnen wie in Sort My Pictures:
-// Gruppen benennen, zusammenfuehren (gleicher Name), Gesichter per Drag & Drop, Rahmen oder Rechtsklick verschieben.
-// Die Rechnung (Gruppieren, Vorschlaege, Auffaelligkeiten) laeuft in Rust (people.rs), hier nur Anzeige.
+// Personen: alle benannten Personen (Klick = alle Fotos der Person) und die Zahl der offenen Fragen (facequiz.js).
+// Aehnliche Gesichter ordnet Unforget von selbst zu, bestaetigen muss man nichts (A4.10–A4.14).
+// „Von Hand sortieren“ (Menue ⋯) wie in Sort My Pictures: Gruppen benennen, zusammenfuehren (gleicher Name),
+// Gesichter per Drag & Drop, Rahmen oder Rechtsklick verschieben.
+// Die Rechnung (Gruppieren, Vorschlaege, Fragen) laeuft in Rust (people.rs), hier nur Anzeige.
 // Besondere Namen: '#none' = „Nicht zugeordnet“, '#ignore' = fremd / kein Gesicht, '!Name' = sicher nicht diese Person.
 const People = (() => {
   const { h, pref } = Util;
   let box = null, view = null, expanded = null, showIgnored = false, person = null, loading = null;
+  let manual = false;     // „Von Hand sortieren“
   const sel = new Set();  // ausgewaehlte Gesichter (Strg/Umschalt + Klick, Rahmen)
   let order = [], lastClicked = null;
   let twice = new Set();  // bestaetigte Gesichter einer Person, die auf demselben Foto mehrmals vorkommt
   let faceById = new Map();
   const face = id => Api.face(id);
   const dateOf = f => new Date(f.t);
+  // noch nicht untersuchte Fotos: das Handy erkennt Gesichter nicht selbst, dort ginge die Zahl nie weg (A4.18)
+  const waiting = p => App.mobile && !Api.server ? 0 : p.pending;
 
   // Feste Reihenfolge der unbenannten Gruppen: Rust gibt jeder Gruppe eine feste Kennung (people.rs stable_ids,
   // bleibt bei denselben Gesichtern gleich); der Platz haengt an dieser Kennung – neue Gruppen kommen ans Ende
@@ -22,7 +27,6 @@ const People = (() => {
   // Platzhalter: verschwindet eine Gruppe durch Zuordnen/Ignorieren, bleibt an ihrer Stelle „✓ P2 zugeordnet“,
   // bis man die Ansicht verlaesst – nichts rueckt nach. „Rueckgaengig“ nur beim letzten Schritt (people_undo).
   const ghosts = new Map();   // Gruppen-Kennung -> { text, step, ids }
-  let lastLib = [];           // gemerkte Personen (für das Menü ⋯)
   let shown = [];             // zuletzt gezeigte unbenannte Gruppen [{ id, ids }]
   const seen = new Set();     // einmal gezeigte Gruppen bleiben sichtbar, auch wenn sie klein werden
   // Buendel nach „Alle uebernehmen“: ein spaeterer Vorschlag fuer dieselbe Person ist eine neue Karte (am Ende),
@@ -108,7 +112,6 @@ const People = (() => {
     try { view = await my; } catch (e) { Api.log('people_view', String(e)); return; }
     if (my !== loading) return;
     render();
-    if (checkFrom && !view.busy) checkDone();
   }
   // Gesichter, deren Foto die Person schon hat -> Rueckfrage (wie in Sort My Pictures)
   async function setNames(ids, name) {
@@ -119,8 +122,8 @@ const People = (() => {
         const n = new Set(clash.map(id => faceById.get(id)?.a)).size;
         const all = clash.length === ids.length;
         if (!await Ask.confirm(all
-          ? T('{0} ist auf diesem Foto schon vorhanden.\n\nOK = trotzdem zuordnen (wird bei „Fehler suchen“ als Fehler gemeldet)\nAbbrechen = nichts ändern', name)
-          : T('{0} ist auf {1} dieser Fotos schon vorhanden.\n\nOK = trotzdem alle zuordnen (wird bei „Fehler suchen“ als Fehler gemeldet)\nAbbrechen = diese Gesichter auslassen, die anderen zuordnen', name, n))) {
+          ? T('{0} ist auf diesem Foto schon vorhanden.\n\nOK = trotzdem zuordnen\nAbbrechen = nichts ändern', name)
+          : T('{0} ist auf {1} dieser Fotos schon vorhanden.\n\nOK = trotzdem alle zuordnen\nAbbrechen = diese Gesichter auslassen, die anderen zuordnen', name, n))) {
           if (all) return;
           const skip = new Set(clash);
           ids = ids.filter(id => !skip.has(id));
@@ -137,10 +140,21 @@ const People = (() => {
     await Api.invoke('people_assign', { ids, name, skip: [] }).catch(e => Ask.alert(String(e)));
     await reload();
   }
+  // Mitglieder am Server ordnen nicht zu: kein Rückgängig (der Verlauf gehört dem Verwalter)
+  const canUndo = () => view?.questions != null;
+  const undoButton = () => {
+    const b = document.getElementById('pplUndo');
+    b.disabled = !view?.can_undo;
+    b.hidden = !view?.face_count || !canUndo();
+  };
   async function undo() {
-    const n = await Api.invoke('people_undo').catch(() => 0);
-    if (n && step > 0) { step--; diffed = step; }
-    toast(n ? T('Rückgängig: {0} Gesichter', n) : T('Nichts zum Rückgängigmachen.'));
+    if (!canUndo()) return;
+    const had = view.can_undo;
+    const n = await Api.invoke('people_undo').catch(() => null);
+    const done = n || (n === 0 && had);  // 0 trotz offenem Schritt: verbraucht, ändert aber nichts (z. B. vom Abgleich überholt)
+    if (done && person?.was.at(-1)?.[0] === step) person.gid = person.was.pop()[1];  // zurück zur Person vor dem Umbenennen
+    if (done && step > 0) { step--; diffed = step; }
+    toast(n ? T('Rückgängig: {0} Gesichter', n) : done ? T('Nichts zurückgenommen: Das würde an den Namen nichts ändern.') : T('Nichts zum Rückgängigmachen.'));
     await reload();
   }
 
@@ -229,55 +243,17 @@ const People = (() => {
     });
   }
 
-  // ---------- Erneut pruefen / Personen merken ----------
-  let lastCheck = null;  // automatisch zugeordnete je Person beim letzten Pruefen
-  const autoCounts = p => new Map(p.groups.filter(g => g.name).map(g => [g.name, g.faces.filter(f => f.auto).length]));
-  // Ganz neu rechnen und Auffaelligkeiten unter den bestaetigten Gesichtern zum Nachpruefen anbieten
-  // 1.2.10: der Lauf geht im Hintergrund (am Server Minuten) – Ergebnis, sobald die neue Einteilung da ist (reload)
-  let checkFrom = null;
-  async function recheck() {
-    const before = lastCheck || new Map();
-    if (await Api.invoke('people_anomalies', { fresh: true }).then(() => false, e => { Ask.alert(String(e)); return true; })) return;
-    checkFrom = before;
-    toast(T('Wird neu geprüft – das Ergebnis kommt, sobald die Gesichter sortiert sind.'));
-    await reload();
-  }
-  async function checkDone() {
-    const before = checkFrom;
-    checkFrom = null;
-    const odd = await Api.invoke('people_anomalies', { fresh: false }).catch(e => { Ask.alert(String(e)); return null; });
-    if (!odd) return;
-    const after = autoCounts(view);
-    let more = 0;
-    for (const [n, c] of after) more += Math.max(0, c - (before.get(n) || 0));
-    lastCheck = after;
-    const sug = view.groups.filter(g => !g.name && g.suggest).length;
-    toast(T('Neu geprüft mit {0} bekannten Personen: {1} Gesichter neu zugeordnet (zum Prüfen), {2} Gruppen mit Namensvorschlag, {3} Auffälligkeiten.', after.size, more, sug, odd.length));
-    if (odd.length && await Ask.confirm(T('{0} Auffälligkeiten gefunden (Person zweimal auf einem Foto oder Gesicht passt besser zu einer anderen Person). Jetzt durchgehen?', odd.length))) FaceQuiz.check(odd);
-    else box.querySelector('.suggest')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
-  async function learnPeople() {
-    const named = view ? view.groups.filter(g => g.name && g.faces.some(f => !f.auto)) : [];
-    if (!named.length) { Ask.alert(T('Noch keine Person mit bestätigten Gesichtern.')); return; }
-    if (!await Ask.confirm(T('Diese Personen merken, damit sie auch in neuen Ordnern und später wiedererkannt werden?\n\n{0}\n\nGespeichert werden nur Gesichtsmerkmale (Zahlen, keine Bilder) in der Datenbank auf diesem Gerät. Je mehr bestätigte Gesichter, desto besser.',
-      named.map(g => `${g.name} (${g.faces.filter(f => !f.auto).length})`).join(', ')))) return;
-    const r = await Api.invoke('people_learn').catch(e => { Ask.alert(String(e)); return null; });
-    if (!r) return;
-    await reload();
-    toast(T('{0} Personen gemerkt.', r.length));
-  }
-  async function forget() {
-    const names = view?.lib || [];
-    if (!names.length) { Ask.alert(T('Es sind keine Personen gemerkt.')); return; }
-    if (!await Ask.confirm(T('Gemerkte Personen löschen?\n\n{0}\n\nDie Namen an den Gesichtern bleiben erhalten.', names.join(', ')), { ok: T('Löschen'), danger: true })) return;
-    await Api.invoke('people_forget').catch(e => Ask.alert(String(e)));
-    await reload();
-  }
+  const setDone = (g, done) => Api.invoke('people_done', { name: g.name, done }).then(() => true, e => { Ask.alert(T(String(e))); return false; });
+
   async function resetAll() {
-    if (!await Ask.confirm(T('Alle Namen und Ausschlüsse der Gesichter löschen? (Die Erkennung selbst bleibt gespeichert.)'), { ok: T('Löschen'), danger: true })) return;
-    const n = await Api.invoke('people_reset').catch(e => { Ask.alert(String(e)); return 0; });
+    if (!await Ask.confirm(T('Alle Namen und Ausschlüsse der Gesichter löschen? Unforget vergisst dabei auch, wie die Personen aussehen. (Die Erkennung selbst bleibt gespeichert.)'), { ok: T('Löschen'), danger: true })) return;
+    const r = await Api.invoke('people_reset').catch(e => { Ask.alert(T(String(e))); return null; });
     await reload();
-    toast(T('{0} Zuordnungen gelöscht – Strg+Z macht es rückgängig.', n));
+    if (!r) return;
+    toast(r.n ? T('{0} Zuordnungen gelöscht – Strg+Z macht es rückgängig.', r.n)
+      : r.done && r.asked ? T('„Fertig“ ist überall entfernt, übersprungene Fragen werden wieder gestellt – Strg+Z macht es rückgängig.')
+      : r.done ? T('„Fertig“ ist bei allen Personen entfernt – Strg+Z macht es rückgängig.')
+      : r.asked ? T('Übersprungene Fragen werden wieder gestellt – Strg+Z macht es rückgängig.') : T('Es war kein Name vergeben.'));
   }
 
   // Ziel fuer Drag & Drop: onDrop(ids) bekommt die gezogenen Gesichter
@@ -309,15 +285,15 @@ const People = (() => {
     const mark = blk ? (blk.alt ? blk.alt + '?' : '≠') : null;
     const blkTitle = blk ? (blk.alt ? T('{0} ist auf diesem Foto schon – passt am zweitbesten zu {1}, wird {1} zugeordnet', group.suggest[0], blk.alt)
       : T('{0} ist auf diesem Foto schon – wird nicht {0} zugeordnet', group.suggest[0])) : '';
-    const auto = f.auto && group?.name;
-    const el = h('div', { class: 'face' + (auto ? ' auto' : '') + (sel.has(f.id) ? ' sel' : '') + (small ? ' small' : '') + (blk ? ' blk' : '') + (two ? ' twice' : ''),
+    const auto = f.auto && group?.name, ask = f.ask && group?.name;
+    const el = h('div', { class: 'face' + (ask ? ' auto' : '') + (sel.has(f.id) ? ' sel' : '') + (small ? ' small' : '') + (blk ? ' blk' : '') + (two ? ' twice' : ''),
       draggable: 'true', 'data-id': f.id, 'data-alt': mark },
       h('img', { 'data-src': face(f.id), draggable: 'false',
         title: Util.fmtDate(dateOf(f)) + (blkTitle ? '\n' + blkTitle : '') + (two ? '\n' + T('{0} ist auf diesem Foto mehrmals zugeordnet – das geht nicht.', group.name) : '') +
           (auto ? ` (${T('automatisch zugeordnet')}, ${Math.round((f.sim ?? 0) * 100)} %)` : '') + '\n' +
           T('Strg+Klick: auswählen · Umschalt+Klick: Bereich · auf freier Fläche ziehen: Rahmen · Rechtsklick: Namen zuweisen') }),
       small ? null : [
-        auto ? h('button', { class: 'ok', title: T('Ja, das ist {0}', group.name), onclick: e => { e.stopPropagation(); assign([f.id], group.name); } }, '✓') : null,
+        ask ? h('button', { class: 'ok', title: T('Ja, das ist {0}', group.name), onclick: e => { e.stopPropagation(); assign([f.id], group.name); } }, '✓') : null,
         h('button', { title: removeTo === '#ignore' ? T('Kein Gesicht / endgültig ausblenden') : removeTo[0] === '!' ? T('Nicht {0}', removeTo.slice(1)) : T('Nicht diese Person – nach „Nicht zugeordnet“'),
           onclick: e => { e.stopPropagation(); assign(sel.has(f.id) ? [...sel] : [f.id], removeTo); } }, Util.icon('i-close'))]);
     el.addEventListener('click', e => {
@@ -364,6 +340,7 @@ const People = (() => {
 
   function render() {
     if (!box || App.view !== 'people') return;
+    if (view) prepare(view);
     if (person) return renderPerson();
     const scroll = box.scrollTop;
     order = [];
@@ -371,17 +348,10 @@ const People = (() => {
     const p = view;
     const info = document.getElementById('pplInfo');
     if (!p) { box.replaceChildren(h('div', { class: 'hint pad loading' }, T('Lade …'))); reload(); return; }
-    faceById = new Map();
-    for (const g of p.groups) for (const f of g.faces) faceById.set(f.id, f);
-    for (const f of p.unassigned) faceById.set(f.id, f);
-    for (const g of p.ignored_groups) for (const f of g) faceById.set(f.id, f);
     restoreGhosts(p);
-    if (!lastCheck) lastCheck = autoCounts(p);
-    document.getElementById('pplUndo').disabled = !p.can_undo;
     // Knoepfe oben nur, wenn es Gesichter gibt
-    // Handy (0.3.0): Namen kommen vom PC – kein „Neu prüfen“ und kein „Schnell zuordnen“
-    for (const id of ['pplUndo', 'pplMore', 'pplQuiz']) document.getElementById(id).hidden = !p.face_count || (App.mobile && id !== 'pplUndo');
-    lastLib = p.lib;
+    undoButton();
+    document.getElementById('pplMore').hidden = !p.face_count;
     // 1.2.10: nach dem Start, bis die gespeicherte Einteilung geladen ist (sonst stünde hier „keine Gesichter“)
     if (p.loading) {
       info.textContent = '';
@@ -403,12 +373,7 @@ const People = (() => {
       return;
     }
     const named = p.groups.filter(g => g.name).sort((a, b) => a.name.localeCompare(b.name));
-    twice = new Set();
-    for (const g of named) {
-      const by = new Map();
-      for (const f of g.faces) if (!f.auto) { if (!by.has(f.a)) by.set(f.a, []); by.get(f.a).push(f.id); }
-      for (const v of by.values()) if (v.length > 1) v.forEach(id => twice.add(id));
-    }
+    if (!manual) return renderPeople(p, named, scroll);
     const minG = App.settings.faceMinGroup || 3;
     const showSmall = pref.get('pplSmall', false);
     const allUnnamed = p.groups.filter(g => !g.name);
@@ -435,12 +400,11 @@ const People = (() => {
       .sort((a, b) => a[0] - b[0]).map(x => x[1]());
     info.textContent = T('{0} Gesichter · {1} Personen benannt · {2} unbenannte Gruppen', p.face_count, named.length, allUnnamed.length) +
       (hidden ? T(' ({0} kleine ausgeblendet)', hidden) : '') + (p.ignored ? T(' · {0} ignoriert', p.ignored) : '') +
-      (p.pending ? ' · ' + T('{0} Fotos werden noch untersucht', p.pending.toLocaleString(Util.locale())) : '') +
-      (p.lib.length ? ' · ' + T('{0} gemerkt', p.lib.length) : '') +
+      (waiting(p) ? ' · ' + T('{0} Fotos werden noch untersucht', p.pending.toLocaleString(Util.locale())) : '') +
       (p.busy ? ' · ' + T('Gesichter werden sortiert …') : '');
 
     const dl = h('datalist', { id: 'personNames' }, named.map(g => h('option', { value: g.name })));
-    const out = [dl];
+    const out = [dl, h('div', { class: 'phead pmanual' }, h('button', { class: 'back', onclick: () => setManual(false), title: T('Zurück') }, '‹'), h('b', {}, T('Von Hand sortieren')))];
 
     // Alle Personen als runde Bilder (wie in einer Galerie): Klick zeigt ihre Fotos
     if (named.length) {
@@ -450,18 +414,14 @@ const People = (() => {
     }
 
     // Auswahl-Leiste
-    out.push(h('div', { id: 'pplSel', class: 'ppl-sel', hidden: !sel.size },
-      h('span', {}), h('button', { onclick: e => { const r = e.target.getBoundingClientRect(); showMenu(r.left, r.bottom + 4); } }, T('Namen zuweisen …')),
-      h('button', { onclick: async () => { const n = await askName(); if (n) assign([...sel], n); } }, T('Neue Person …')),
-      h('button', { onclick: () => assign([...sel], '#none') }, T('Nicht zugeordnet')),
-      h('button', { onclick: () => { sel.clear(); render(); } }, T('Auswahl aufheben'))));
+    out.push(selBar());
 
     // Fertige Personen klein als Leiste (bleiben Ziel fuer Drag & Drop)
     const fin = named.filter(g => g.done && expanded !== g.id);
     const open = named.filter(g => !fin.includes(g));
     if (fin.length && !pref.get('pplHideDone', false)) {
       out.push(h('h3', {}, T('Fertig')), h('div', { class: 'ppl-done' }, fin.map(g => dropTarget(h('div', { class: 'pchip', title: T('Klick: wieder aufklappen · Gesichter hierher ziehen = {0}', g.name),
-        onclick: async () => { await Api.invoke('people_done', { name: g.name, done: false }); g.done = false; render(); } },
+        onclick: async () => { if (await setDone(g, false)) { g.done = false; render(); } } },
         h('img', { src: face(cover(g)) }), h('b', {}, g.name), h('span', {}, g.faces.length)), ids => assign(ids, g.name)))));
     }
     if (open.length) out.push(h('h3', {}, T('Personen')), h('div', { class: 'pcards' }, open.map(card)));
@@ -495,6 +455,73 @@ const People = (() => {
     box.scrollTop = scroll;
     updateSelInfo();
     requestAnimationFrame(fitMore);
+  }
+
+  // Auswahl-Leiste
+  const selBar = () => h('div', { id: 'pplSel', class: 'ppl-sel', hidden: !sel.size },
+    h('span', {}), h('button', { onclick: e => { const r = e.target.getBoundingClientRect(); showMenu(r.left, r.bottom + 4); } }, T('Namen zuweisen …')),
+    h('button', { onclick: async () => { const n = await askName(); if (n) assign([...sel], n); } }, T('Neue Person …')),
+    h('button', { onclick: () => assign([...sel], '#none') }, T('Nicht zugeordnet')),
+    h('button', { onclick: () => { sel.clear(); render(); } }, T('Auswahl aufheben')));
+
+  // Nachschlagen: Gesicht nach Kennung, Personen mehrmals auf demselben Foto
+  function prepare(p) {
+    faceById = new Map();
+    for (const g of p.groups) for (const f of g.faces) faceById.set(f.id, f);
+    for (const f of p.unassigned) faceById.set(f.id, f);
+    for (const g of p.ignored_groups) for (const f of g) faceById.set(f.id, f);
+    twice = new Set();
+    for (const g of p.groups) {
+      if (!g.name) continue;
+      const by = new Map();
+      for (const f of g.faces) if (!f.auto) { if (!by.has(f.a)) by.set(f.a, []); by.get(f.a).push(f.id); }
+      for (const v of by.values()) if (v.length > 1) v.forEach(id => twice.add(id));
+    }
+  }
+
+  function setManual(on) {
+    manual = on;
+    person = null;
+    expanded = null;
+    sel.clear();
+    render();
+    box.scrollTop = 0;
+  }
+
+  // ---------- Die Seite: offene Fragen und alle Personen ----------
+  function renderPeople(p, named, scroll) {
+    document.getElementById('pplInfo').textContent = [named.length === 1 ? T('1 Person') : named.length ? T('{0} Personen', named.length) : '',
+      waiting(p) ? T('{0} Fotos werden noch untersucht', p.pending.toLocaleString(Util.locale())) : '',
+      p.busy ? T('Gesichter werden sortiert …') : ''].filter(Boolean).join(' · ');
+    const out = [h('datalist', { id: 'personNames' }, named.map(g => h('option', { value: g.name })))];
+    // Handy: Namen kommen vom PC; Mitglieder am Server werden nicht gefragt (questions = null)
+    const n = App.mobile ? null : p.questions;
+    if (n) {
+      out.push(h('div', { class: 'pask' },
+        h('div', { class: 'pask-t' }, h('b', {}, n === 1 ? T('1 offene Frage') : T('{0} offene Fragen', n)),
+          h('div', { class: 'hint' }, named.length ? T('Hier ist Unforget unsicher oder kennt die Person noch nicht. Alles andere ist schon zugeordnet.')
+            : T('Sag Unforget, wer die Personen sind. Ein paar Fotos genügen, ähnliche Gesichter werden danach von selbst zugeordnet.'))),
+        h('button', { class: 'primary', id: 'pplQuiz', onclick: () => FaceQuiz.open() }, T('Fragen beantworten'))));
+    } else if (n === 0 && named.length && !p.busy && !p.pending) {
+      out.push(h('div', { class: 'hint pask-ok' }, Util.icon('i-check'), T('Keine offenen Fragen')));
+    }
+    if (named.length) {
+      const byCount = [...named].sort((a, b) => b.photos - a.photos || a.name.localeCompare(b.name));
+      out.push(h('div', { class: 'pavatars' }, byCount.map(g => h('button', { class: 'pavatar', title: g.photos === 1 ? T('1 Foto') : T('{0} Fotos', g.photos), onclick: () => openPerson(g.id) },
+        h('img', { src: face(cover(g)) }), h('b', {}, g.name), h('span', { class: 'hint' }, g.photos)))));
+    } else if (App.mobile) {
+      out.push(h('div', { class: 'empty welcome' }, h('p', {}, Api.server ? T('Noch keine Namen. Zum Benennen Unforget am PC in einem breiten Fenster öffnen.')
+        : T('Noch keine Namen. Vergeben werden sie am PC oder Server und kommen beim Abgleich hierher.'))));
+    } else if (n == null) {
+      // Mitglied am Server: gefragt wird nur der Verwalter
+      out.push(h('div', { class: 'empty' }, h('p', {}, T('Noch keine Namen. Unforget fragt danach den Verwalter dieses Servers. Du kannst Gesichter auch selbst benennen.')),
+        h('button', { onclick: () => setManual(true) }, T('Von Hand sortieren'))));
+    } else if (!n && !p.busy) {
+      out.push(h('div', { class: 'empty' }, h('p', {}, T('Noch keine Namen. Unforget fragt, sobald eine Person auf mindestens 3 Fotos ist.')),
+        h('button', { onclick: () => setManual(true) }, T('Von Hand sortieren'))));
+    }
+    box.replaceChildren(...out);
+    box.scrollTop = scroll;
   }
 
   // ---------- Karten: Raster gleich hoher Karten; zugeklappt zwei Reihen Gesichter, Fusszeile Name/„Name?“ + ⋮ ----------
@@ -572,46 +599,38 @@ const People = (() => {
     const isOpen = expanded === g.id;
     const blk = new Map(g.blk.map(([id, alt]) => [id, { alt }]));
     const opts = f => ({ group: g, blk: blk.get(f.id) || null });
-    const autoCount = g.name ? g.faces.filter(f => f.auto).length : 0;
+    const autoCount = g.name ? g.faces.filter(f => f.ask).length : 0;
     const twiceFaces = g.name ? g.faces.filter(f => twice.has(f.id)) : [];
-    const twiceBadge = twiceFaces.length ? h('button', { class: 'pbadge warn', title: T('{0} ist auf manchen Fotos mehrmals zugeordnet – Klick: einzeln prüfen', g.name),
-      onclick: async e => { e.stopPropagation(); FaceQuiz.check((await Api.invoke('people_anomalies', { fresh: false })).filter(a => a.kind === 'twice' && a.name === g.name)); } },
+    const twiceBadge = twiceFaces.length ? h('span', { class: 'pbadge warn', title: T('{0} ist auf manchen Fotos mehrmals zugeordnet.', g.name) },
       Util.icon('i-warn'), T('{0} doppelt', new Set(twiceFaces.map(f => f.a)).size)) : null;
-    const autoBadge = autoCount ? h('span', { class: 'pbadge', title: T('{0} automatisch zugeordnet – ✓ bestätigt, ✕ entfernt.', autoCount), 'data-tip': T('{0} automatisch zugeordnet – ✓ bestätigt, ✕ entfernt.', autoCount) }, T('{0} zu prüfen', autoCount)) : null;
+    const autoBadge = autoCount ? h('span', { class: 'pbadge', title: unsureText(autoCount), 'data-tip': unsureText(autoCount) }, T('{0} unsicher', autoCount)) : null;
     let body;
     if (isOpen && g.name) {
-      // Benannte Person: automatisch zugeordnete zum Bestaetigen, dann die bestaetigten (je nach Datum)
-      const auto = g.faces.filter(f => f.auto);
-      body = h('div', { class: 'pbody' },
-        auto.length ? h('div', { class: 'hint' }, T('{0} automatisch zugeordnet – ✓ bestätigt, ✕ entfernt.', auto.length)) : null,
-        auto.length ? h('div', { class: 'faces' }, byYear(auto, f => faceEl(f, g.faces, opts(f)))) : null,
-        h('div', { class: 'hint' }, T('{0} bestätigt', g.faces.length - auto.length)),
-        h('div', { class: 'faces' }, byYear(g.faces.filter(f => !f.auto), f => faceEl(f, g.faces, opts(f)))),
+      body = h('div', { class: 'pbody' }, personFaces(g, opts),
         h('div', { class: 'pbadges' }, twiceBadge),
         moreBtn(g.id, g.faces.length, true));
     } else {
-      // zugeklappt: bei Personen zuerst die zu pruefenden
-      const list = g.name ? [...g.faces.filter(f => f.auto), ...g.faces.filter(f => !f.auto)] : g.faces;
+      // zugeklappt: bei Personen zuerst die unsicheren
+      const list = g.name ? [...g.faces.filter(f => f.ask), ...g.faces.filter(f => !f.ask)] : g.faces;
       body = facesBox(list, g.faces, opts, g.id, isOpen, [autoBadge, twiceBadge]);
     }
     const items = [
       [T('Fotos'), () => openPhotos(g.faces), T('{0} Gesichter · {1} Fotos', g.faces.length, g.photos)],
       [T('Alle auswählen'), () => selectAll(ids), T('Alle Gesichter dieser Gruppe auswählen (dann Rechtsklick oder ziehen)')],
-      g.name && autoCount ? [T('Prüfen'), () => { expanded = g.id; render(); }] : null,
       !g.name && g.suggest ? [T('Anderer Name …'), async () => { const n = await askName(); if (n) setNames(ids, n); }] : null,
       'hr',
       g.name ? [T('Fertig'), async () => {
-        await Api.invoke('people_done', { name: g.name, done: true });
+        if (!await setDone(g, true)) return;
         if (expanded === g.id) expanded = null;
-        if (autoCount) assign(g.faces.filter(f => f.auto).map(f => f.id), g.name); else reload();
-      }, T('Mit dieser Person fertig: klein oben ablegen. Automatisch zugeordnete Gesichter werden dabei bestätigt.')]
+        reload();
+      }, T('Mit dieser Person fertig: klein oben ablegen.')]
         : [T('Ignorieren'), () => assign(ids, '#ignore'), T('Diese Gruppe ignorieren (keine Person)')]];
     // Fusszeile: Vorschlag als Knopf „P1?“, sonst das Namensfeld
     const nameField = h('input', { type: 'text', list: 'personNames', value: g.name || '', placeholder: T('Name …'),
       title: T('{0} Gesichter · {1} Fotos', g.faces.length, g.photos),
       onchange: async e => {
         const n = e.target.value.trim();
-        if (g.name && n) { if (n !== g.name) { await Api.invoke('people_rename', { old: g.name, new: n }).then(() => renamed(g.name, n), err => Ask.alert(String(err))); await reload(); } }
+        if (g.name && n) { if (n !== g.name) { await Api.invoke('people_rename', { old: g.name, new: n }).then(() => renamed(g.name, n), err => Ask.alert(T(String(err)))); await reload(); } }
         else setNames(ids, n || null);
       } });
     const el = h('div', { class: 'pcard' + (isOpen ? ' open' : '') + (g.name ? ' named' : '') },
@@ -629,23 +648,47 @@ const People = (() => {
   }
 
   // ---------- Eine Person: alle Fotos ----------
-  async function openPerson(gid) {
-    person = { gid, tl: null };
+  const unsureText = n => n === 1 ? T('Bei einem Gesicht unsicher: ✓ stimmt, ✕ entfernt.') : T('Bei {0} Gesichtern unsicher: ✓ stimmt, ✕ entfernt.', n);
+  // Gesichter einer Person: unsichere zuerst, dann alle nach Jahren
+  function personFaces(g, opts = () => ({ group: g, removeTo: '!' + g.name })) {
+    const ask = g.faces.filter(f => f.ask), rest = g.faces.filter(f => !f.ask);
+    const list = fs => h('div', { class: 'faces' }, byYear(fs, f => faceEl(f, g.faces, opts(f))));
+    return [ask.length ? [h('div', { class: 'hint' }, unsureText(ask.length)), list(ask)] : [],
+      rest.length ? [ask.length ? h('div', { class: 'hint' }, T('Alle anderen')) : [], list(rest)] : []].flat(3);
+  }
+  function openPerson(gid, faces = false) {
+    // of: Fotos, zu denen tl gehört; was: [Schritt, Kennung] vor jedem Umbenennen
+    person = { gid, tl: null, of: null, faces, was: person?.gid === gid ? person.was : [] };
+    sel.clear();
     renderPerson();
-    const tl = await Api.invoke('group_photos', { gid }).catch(() => null);
-    if (person?.gid !== gid) return;
-    person.tl = tl;
+    box.scrollTop = 0;
+  }
+  async function personPhotos() {
+    const p = person;
+    const tl = await Api.invoke('group_photos', { gid: p.gid }).catch(() => null);
+    if (person !== p) return;
+    p.tl = tl;
     renderPerson();
   }
   function closePerson() { person = null; render(); }
   function renderPerson() {
-    const g = view?.groups.find(x => x.id === person.gid);
+    let g = view?.groups.find(x => x.id === person.gid);
+    // Umbenennen zurueckgenommen: bei der Person bleiben
+    while (!g && person.was.length) {
+      person.gid = person.was.pop()[1];
+      g = view?.groups.find(x => x.id === person.gid);
+    }
     if (!g) { person = null; return render(); }
-    const tl = person.tl;
+    // Fotos der Person haben sich geändert (umbenannt, zurückgenommen, neu gruppiert): neu holen
+    const of = g.id + ':' + g.faces.map(f => f.a).sort((a, b) => a - b).join();
+    if (person.of !== of) { person.of = of; personPhotos(); }
+    const tl = person.tl, scroll = box.scrollTop;
+    order = [];
+    closeMenu();
+    undoButton();
     document.getElementById('pplInfo').textContent = '';
-    const autoCount = g.faces.filter(f => f.auto).length;
     const grid = h('div', { class: 'pgrid' });
-    if (tl) {
+    if (tl && !person.faces) {
       let y = null;
       tl.ids.forEach((id, i) => {
         const yr = String(tl.day[i]).slice(0, 4);
@@ -656,6 +699,7 @@ const People = (() => {
       });
     }
     box.replaceChildren(
+      h('datalist', { id: 'personNames' }, view.groups.filter(x => x.name).map(x => h('option', { value: x.name }))),
       h('div', { class: 'phead' },
         h('button', { class: 'back', onclick: closePerson, title: T('Zurück') }, '‹'),
         h('img', { class: 'pface', 'data-src': face(cover(g)) }),
@@ -663,17 +707,18 @@ const People = (() => {
           h('input', { type: 'text', value: g.name, list: 'personNames', onchange: async e => {
             const n = e.target.value.trim();
             if (!n || n === g.name) { e.target.value = g.name; return; }
-            await Api.invoke('people_rename', { old: g.name, new: n }).then(() => renamed(g.name, n), err => Ask.alert(String(err)));
+            const p = person;
+            try { await Api.invoke('people_rename', { old: g.name, new: n }); } catch (err) { e.target.value = g.name; Ask.alert(T(String(err))); return; }
+            renamed(g.name, n);
+            if (person === p) { p.was.push([step, p.gid]); p.gid = 'n:' + n; }
             await reload();
-            person.gid = 'n:' + n;
-            renderPerson();
           } }),
-          h('div', { class: 'hint' }, T('{0} Fotos', g.photos), autoCount ? ' · ' + T('davon {0} automatisch erkannt (noch nicht bestätigt)', autoCount) : '')),
+          h('div', { class: 'hint' }, g.photos === 1 ? T('1 Foto') : T('{0} Fotos', g.photos))),
         h('div', { class: 'grow' }),
-        h('button', { title: T('In „Fotos“ mit Filter auf diese Person – dort mit weiteren Filtern kombinierbar'),
+        h('div', { class: 'pbtns' }, h('button', { title: T('In „Fotos“ mit Filter auf diese Person – dort mit weiteren Filtern kombinierbar'),
           onclick: () => { App.show('photos'); Search.showPerson(g.name); } }, T('In Fotos filtern')),
         tl?.ids.length ? h('button', { title: T('Fotos dieser Person als Kopien in einen Ordner (auf Wunsch verkleinert)'), onclick: () => Tools.exportIds(tl.ids, T('Person „{0}“', g.name)) }, T('Exportieren …')) : null,
-        autoCount ? h('button', { onclick: () => { expanded = g.id; person = null; render(); box.querySelector('.pcard.open')?.scrollIntoView({ block: 'start' }); } }, T('Gesichter prüfen')) : null),
+        h('button', { title: person.faces ? '' : T('Alle Gesichter dieser Person ansehen und falsche entfernen'), onclick: () => openPerson(g.id, !person.faces) }, person.faces ? T('Fotos ansehen') : T('Gesichter ansehen')))),
       // Geburtstag: freiwillig, nur hier – nirgends abgefragt
       h('label', { class: 'pbirth' },
         h('span', {}, T('Geburtstag (freiwillig)')),
@@ -682,41 +727,46 @@ const People = (() => {
           await Api.invoke('people_birth', { name: g.name, birth: v }).then(() => reload(), err => { Ask.alert(T(String(err))); e.target.value = g.birth || ''; });
         } }),
         h('span', { class: 'hint' }, T('Hilft, Kinder über die Jahre richtig zuzuordnen. Bei Erwachsenen nicht nötig.'))),
-      tl ? grid : h('div', { class: 'hint pad loading' }, T('Lade …')));
-    box.scrollTop = 0;
+      person.faces ? h('div', {}, selBar(), h('div', { class: 'pcard open pfaces' }, personFaces(g)))
+        : tl ? grid : h('div', { class: 'hint pad loading' }, T('Lade …')));
+    box.scrollTop = scroll;
+    updateSelInfo();
   }
 
   function init() {
     const sec = document.getElementById('v-people');
     box = sec.querySelector('#pplBox');
     lasso(box);
-    document.getElementById('pplQuiz').onclick = () => FaceQuiz.open();
-    // ⋯: Seltenes (Ansicht, Fehler suchen, Personen merken) – „Alle Namen löschen“ rot am Ende
+    // ⋯: Seltenes – „Alle Namen löschen“ rot am Ende (beides nur, wer auch gefragt wird)
     const more = document.getElementById('pplMore');
     more.onclick = () => {
       const tog = (key, label) => ({ ic: pref.get(key, false) ? 'i-check' : null, label, fn: () => { pref.set(key, !pref.get(key, false)); render(); } });
+      const sort = { ic: manual ? 'i-check' : 'i-grid', label: T('Von Hand sortieren'), fn: () => setManual(!manual) };
+      const admin = !App.mobile && view?.questions != null;
+      const again = admin && view.asked ? { ic: 'i-undo', label: T('Übersprungene Fragen wieder zeigen'), fn: async () => { await Api.invoke('quiz_again').catch(e => Ask.alert(String(e))); await reload(); } } : false;
+      if (App.mobile) return Util.menu(more, [sort]);
+      const end = admin ? [null, { ic: 'i-trash', label: T('Alle Namen löschen …'), danger: true, fn: resetAll }] : [];
+      if (!manual || person) return Util.menu(more, [sort, again, ...end]);
       Util.menu(more, [
-        { ic: 'i-search', label: T('Fehler suchen'), sub: T('Auffälligkeiten unter den bestätigten Gesichtern'), fn: recheck },
+        sort, again,
         null,
         tog('pplSmall', T('Kleine Gruppen zeigen')),
         { ic: showIgnored ? 'i-check' : null, label: T('Ignorierte zeigen'), fn: () => { showIgnored = !showIgnored; render(); if (showIgnored) box.querySelector('.ig-head')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
         tog('pplHideDone', T('Fertige ausblenden')),
-        null,
-        { ic: 'i-pin', label: T('Personen merken …'), sub: T('auch in neuen Ordnern wiedererkennen'), fn: learnPeople },
-        lastLib.length ? { label: T('Gemerkte löschen …'), fn: forget } : false,
-        { ic: 'i-trash', label: T('Alle Namen löschen …'), danger: true, fn: resetAll },
+        ...end,
       ]);
     };
     document.getElementById('pplUndo').onclick = undo;
     document.addEventListener('keydown', e => {
       if (App.view !== 'people' || document.querySelector('.quiz, .ask-back') || !document.getElementById('viewer').hidden) return;
+      if (e.key === 'Escape' && sel.size && !menu) { sel.clear(); refreshSel(); return; }
       if (e.key === 'Escape' && person) { closePerson(); return; }
-      if (e.key === 'Escape' && sel.size && !menu) { sel.clear(); refreshSel(); }
+      if (e.key === 'Escape' && manual && !menu) { setManual(false); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); undo(); }
     });
   }
   // beim Wechsel in den Bereich: aktuellen Stand holen
-  const show = () => { ghosts.clear(); seen.clear(); taken.clear(); if (view) render(); reload(); };
+  const show = () => { manual = false; ghosts.clear(); seen.clear(); taken.clear(); if (view) render(); reload(); };
   // Bibliothek hat sich geaendert (Indexlauf): nur neu laden, wenn sichtbar. 1.2.6 A3: versteckt bleibt der alte Stand
   // stehen – show() zeichnet ihn sofort und tauscht nach reload (statt „Lade …“ beim Zurückkehren)
   const changed = () => { if (App.view === 'people' && !document.querySelector('.quiz')) reload(); };

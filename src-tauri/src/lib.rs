@@ -166,6 +166,20 @@ fn ufapp(app: &tauri::AppHandle) -> uf_app::AppHandle {
     app.state::<uf_app::AppHandle>().inner().clone()
 }
 
+/// fertig gestartet? Die Oberflaeche kann schon fragen, waehrend die App noch hochfaehrt (Handy)
+fn started(app: &tauri::AppHandle) -> bool {
+    app.try_state::<uf_app::AppHandle>().is_some_and(|a| a.ready())
+}
+fn wait_started(app: &tauri::AppHandle) -> bool {
+    for _ in 0..600 {
+        if started(app) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
 // 1.2.6 PC-Schlussprüfung: ein Testbuild mit eigener Kennung (tauri build --no-bundle --config
 // {"identifier":"com.skafuu.unforget.test"}) hat eigene Daten, eigenes WebView2-Profil und eigene Einzelinstanz.
 // Was trotzdem systemweit ist, fasst er nie an: Autostart-Eintrag (HKCU\…\Run „Unforget“), Update-Installer,
@@ -192,6 +206,12 @@ fn test_build(app: tauri::AppHandle) -> bool {
 async fn uf(app: tauri::AppHandle, cmd: String, args: Option<Value>) -> R<Value> {
     if TEST_BLOCKED.contains(&cmd.as_str()) && is_test_build(&app) {
         return Err("Testbuild: keine Netzlaufwerke".into());
+    }
+    if !started(&app) {
+        let w = app.clone();
+        if !tauri::async_runtime::spawn_blocking(move || wait_started(&w)).await.map_err(err)? {
+            return Err("Unforget ist noch nicht bereit".into());
+        }
     }
     let a = ufapp(&app);
     match uf_app::dispatch(a, &cmd, args.unwrap_or(Value::Null)) {
@@ -314,6 +334,22 @@ fn proto_pool() -> &'static rayon::ThreadPool {
 fn fern_pool() -> &'static rayon::ThreadPool {
     static P: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     P.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(6).thread_name(|i| format!("uf-fern-{i}")).build().unwrap())
+}
+
+/// eine Anfrage an das uf-Protokoll beantworten
+fn serve(app: uf_app::AppHandle, req: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    // Bilder ueber die Warteschlange (neueste zuerst, veraltete verwerfen), Dateien direkt
+    if uf_app::protoqueue::queued(req.uri().path()) {
+        uf_app::protoqueue::push(app, req, Box::new(move |r| responder.respond(r)));
+        return;
+    }
+    // 0.4 Dateien ansehen: Dateien, die woanders liegen (Netzlaufwerk, PC/Server, Handy) – eigener Vorrat,
+    // ein langsames Netz hält die Bilder der Bibliothek nicht auf
+    let pool = if uf_app::protocol::remote_kind(req.uri().path()) { fern_pool() } else { proto_pool() };
+    pool.spawn(move || {
+        let state = app.state::<AppState>();
+        responder.respond(uf_app::protocol::handle(&state, &req));
+    });
 }
 
 /// Android: Dekodierer des Systems (MediaPlugin.kt) fuer Video-Standbilder und HEIC/AVIF in den Kern einhaengen
@@ -457,32 +493,27 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol("uf", |ctx, req, responder| {
-            let app = ufapp(ctx.app_handle());
-            // Bilder ueber die Warteschlange (neueste zuerst, veraltete verwerfen), Dateien direkt
-            if uf_app::protoqueue::queued(req.uri().path()) {
-                uf_app::protoqueue::push(app, req, Box::new(move |r| responder.respond(r)));
+            if !started(ctx.app_handle()) {
+                let w = ctx.app_handle().clone();
+                std::thread::spawn(move || {
+                    if wait_started(&w) {
+                        serve(ufapp(&w), req, responder);
+                    } // sonst faellt der Responder weg, das Bild gilt als nicht geladen
+                });
                 return;
             }
-            // 0.4 Dateien ansehen: Dateien, die woanders liegen (Netzlaufwerk, PC/Server, Handy) – eigener Vorrat,
-            // ein langsames Netz hält die Bilder der Bibliothek nicht auf
-            let pool = if uf_app::protocol::remote_kind(req.uri().path()) { fern_pool() } else { proto_pool() };
-            pool.spawn(move || {
-                let state = app.state::<AppState>();
-                responder.respond(uf_app::protocol::handle(&state, &req));
-            });
+            serve(ufapp(ctx.app_handle()), req, responder);
         })
         .setup(|app| {
             let host = Arc::new(TauriHost(app.handle().clone()));
             // Android: lief das Sichern im Hintergrund schon (ohne Fenster gestartet), dieselbe App übernehmen –
             // nur die Hülle wechselt (Ereignisse gehen jetzt an die Oberfläche)
-            if let Some(a) = uf_app::AppHandle::global() {
+            // faehrt sie gerade erst hoch, wartet start; war sie gescheitert, versucht es das Fenster neu
+            let a = uf_app::AppHandle::global_or_new(host.clone());
+            app.manage(a.clone());
+            if !a.start(host.clone(), uf_app::init)? {
                 a.set_host(host);
-                app.manage(a.clone());
                 uf_core::uflog!("start", "Oberflaeche uebernimmt die laufende Sicherung");
-            } else {
-                let a = uf_app::AppHandle::new(host);
-                app.manage(a.clone());
-                uf_app::init(&a)?;
             }
             #[cfg(desktop)]
             tray::setup(app.handle())?;

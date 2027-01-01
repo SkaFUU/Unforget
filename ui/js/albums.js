@@ -325,7 +325,7 @@ const Albums = (() => {
           a.max_km != null ? ' · ' + T('bis {0} km von zu Hause', Math.round(a.max_km)) : '',
           null)),
       h('div', { class: 'grow' }),
-      !received && p?.tl.ids.length ? h('button', { onclick: () => { open.sel = new Set(); renderAlbum(); } }, T('Auswählen')) : null,
+      h('div', { class: 'pbtns' }, !received && p?.tl.ids.length ? h('button', { onclick: () => { open.sel = new Set(); renderAlbum(); } }, T('Auswählen')) : null,
       manual ? h('button', { class: 'alb-share', onclick: e => shareMenu(e.currentTarget, a, p?.tl.ids || []) }, T('Teilen …')) : null,
       p?.tl.ids.length ? h('button', { title: T('Fotos dieses Albums als Kopien in einen Ordner (auf Wunsch verkleinert)'), onclick: () => Tools.exportIds(p.tl.ids, T('Album „{0}“', title(a))) }, T('Exportieren …')) : null,
       received ? h('button', { onclick: async () => {
@@ -340,7 +340,7 @@ const Albums = (() => {
         open = null; reload();
       } }, T('Album löschen')) : [
         h('select', { title: T('Art des Albums'), onchange: e => set({ kind: e.target.value }) }, kinds),
-        h('button', { class: a.ok ? 'on-ok' : '', title: T('Album als geprüft markieren'), onclick: () => set({ ok: !a.ok }) }, a.ok ? [Util.icon('i-check'), T('Geprüft')] : T('Als geprüft markieren'))]);
+        h('button', { class: a.ok ? 'on-ok' : '', title: T('Album als geprüft markieren'), onclick: () => set({ ok: !a.ok }) }, a.ok ? [Util.icon('i-check'), T('Geprüft')] : T('Als geprüft markieren'))]));
     const why = a.reason ? h('div', { class: 'hint alb-why' }, T('Erkannt als {0}: {1}', kindLabel(kindOf(a.auto_kind)), reasonText(a.reason))) : null;
     const exclude = async (id, back) => { await Api.invoke('album_exclude', { id: a.id, ids: [id], back }).catch(err => Ask.alert(String(err))); changed(); };
     const removeMenu = (e, id) => popup(e.clientX, e.clientY, [[T('Aus dem Album entfernen'), () => exclude(id, false)]]);

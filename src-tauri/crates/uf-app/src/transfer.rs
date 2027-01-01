@@ -6,7 +6,7 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use uf_core::rusqlite::Connection;
 
 /// Stand einer Übertragung (Handy und PC gleich)
@@ -34,6 +34,19 @@ pub struct Tx {
     /// 0.3.0: pausiert wegen des Zeitlimits von Android bis (ms) – „geht um … weiter“
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
+    /// 1.6: bis zu welcher Bitte des PCs („neue Fotos holen“, Kennung aus „wait“) dieser Stand gilt; 0 = noch keine.
+    /// Fehlt bei älteren Handys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<i64>,
+}
+
+/// Handy: letzte Bitte des PCs. Ein Abgleich beantwortet nur, was vor seinem Beginn gebeten wurde.
+static ASK: AtomicI64 = AtomicI64::new(0);
+pub(crate) fn asked(id: i64) {
+    ASK.fetch_max(id, Ordering::SeqCst);
+}
+pub(crate) fn ask_now() -> i64 {
+    ASK.load(Ordering::SeqCst)
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -56,6 +69,8 @@ struct Run {
     /// erledigt zu Beginn des laufenden Schritts (die Fotos zählen ab hier)
     phase0: u64,
     last_post: Option<Instant>,
+    /// Bitte des PCs, die dieser Lauf beantwortet
+    ask: i64,
 }
 static RUN: Mutex<Option<Run>> = parking_lot::const_mutex(None);
 static LAST: Mutex<Option<Tx>> = parking_lot::const_mutex(None);
@@ -200,7 +215,8 @@ fn follow_pc(app: &AppHandle, host: &str, me: &str, key: &[u8]) {
             if RUN.lock().is_some() {
                 break;
             }
-            let Some(tx) = last() else { break };
+            // nur „fertig“ wiederholen (ein inzwischen überholtes „angehalten“ käme beim PC als neuer Stand an)
+            let Some(tx) = last().filter(|t| t.state == "done") else { break };
             let Ok(r) = crate::syncnet::post(&host, "prog", &me, &key, &serde_json::to_vec(&tx).unwrap_or_default(), 5) else { break };
             let idx = serde_json::from_slice::<Value>(&r).ok().and_then(|v| v.get("index").cloned()).filter(|v| !v.is_null());
             let running = idx.as_ref().and_then(|v| v.get("running")).and_then(Value::as_bool).unwrap_or(false);
@@ -216,8 +232,8 @@ fn follow_pc(app: &AppHandle, host: &str, me: &str, key: &[u8]) {
 
 /// Abgleich beginnt (Handy). Noch keine Meldung – erst, wenn ein Schritt etwas zu senden hat oder der Lauf endet
 /// (sonst stünde bei jedem Abgleich kurz „Übertragung läuft“).
-pub fn start(c: &Connection) {
-    *RUN.lock() = Some(Run { base: session(c), started: Instant::now(), planned: 0, done: 0, phase0: 0, last_post: None });
+pub fn start(c: &Connection, ask: i64) {
+    *RUN.lock() = Some(Run { base: session(c), started: Instant::now(), planned: 0, done: 0, phase0: 0, last_post: None, ask });
     *METER.lock() = Some(Meter::default());
     *RATE.lock() = None;
 }
@@ -229,12 +245,12 @@ fn current(app: &AppHandle) -> Option<Tx> {
     let sent = run.base.sent + run.done;
     let secs = run.base.secs + run.started.elapsed().as_secs_f64();
     let open = run.planned.saturating_sub(run.done);
-    let done = run.done;
+    let (done, ask) = (run.done, Some(run.ask));
     drop(r);
     rate_sample(done);
     // Restzeit aus der letzten Minute; am Anfang (noch keine Minute) der Schnitt der Sitzung
     let eta = rolling_eta(open).or_else(|| eta(sent, secs, open));
-    Some(Tx { state: "running".into(), reason: None, sent, total: sent + open, open, eta, indexing: indexing(app), at: db::now_ms(), all: true, until: None })
+    Some(Tx { state: "running".into(), reason: None, sent, total: sent + open, open, eta, indexing: indexing(app), at: db::now_ms(), all: true, until: None, ask })
 }
 
 /// Ein Schritt weiß jetzt, wie viel er senden wird (Ordner-Dateien bzw. Fotos)
@@ -242,7 +258,7 @@ pub fn plan(app: &AppHandle, c: &Connection, n: u64, post: (&str, &str, &[u8])) 
     {
         let mut r = RUN.lock();
         if r.is_none() {
-            *r = Some(Run { base: session(c), started: Instant::now(), planned: 0, done: 0, phase0: 0, last_post: None });
+            *r = Some(Run { base: session(c), started: Instant::now(), planned: 0, done: 0, phase0: 0, last_post: None, ask: 0 });
         }
         let run = r.as_mut().unwrap();
         run.planned += n;
@@ -303,11 +319,11 @@ pub fn open_now() -> u64 {
 
 /// Abgleich zu Ende: open noch offen; reason = Grund, warum aufgehört wurde (None = alles gesendet, was es gab)
 pub fn end(app: &AppHandle, c: &Connection, open: u64, reason: Option<&str>, post: (&str, &str, &[u8])) {
-    let (base, secs, done) = {
+    let (base, secs, done, ask) = {
         let r = RUN.lock().take();
         match r {
-            Some(run) => (run.base, run.started.elapsed().as_secs_f64(), run.done),
-            None => (session(c), 0.0, 0),
+            Some(run) => (run.base, run.started.elapsed().as_secs_f64(), run.done, run.ask),
+            None => (session(c), 0.0, 0, 0),
         }
     };
     let mut s = Session { sent: base.sent + done, secs: base.secs + secs };
@@ -338,7 +354,7 @@ pub fn end(app: &AppHandle, c: &Connection, open: u64, reason: Option<&str>, pos
         None => "done",
     };
     let until = if reason == Some("bglimit") { crate::bg::paused_until() } else { None };
-    let tx = Tx { state: state.into(), reason: reason.map(String::from), sent: s.sent, total: s.sent + open, open, eta: eta(s.sent, s.secs, open), indexing: idx, at: db::now_ms(), all: true, until };
+    let tx = Tx { state: state.into(), reason: reason.map(String::from), sent: s.sent, total: s.sent + open, open, eta: eta(s.sent, s.secs, open), indexing: idx, at: db::now_ms(), all: true, until, ask: Some(ask) };
     if state == "done" {
         s = Session::default();
     }
@@ -347,6 +363,13 @@ pub fn end(app: &AppHandle, c: &Connection, open: u64, reason: Option<&str>, pos
     if state == "done" {
         follow_pc(app, post.0, post.1, post.2);
     }
+}
+
+/// Handy pausiert („Anhalten“) und der PC fragt nach neuen Fotos: sagen, warum nichts kommt
+pub fn report_paused(app: &AppHandle, post: (&str, &str, &[u8])) {
+    let l = last().unwrap_or_default();
+    let tx = Tx { state: "waiting".into(), reason: Some("paused".into()), eta: None, at: db::now_ms(), all: true, until: None, ask: Some(ask_now()), ..l };
+    publish(app, tx, Some(post), true);
 }
 
 /// Grund einer Unterbrechung durch Verbindungsfehler: Bildschirm aus/Hintergrund oder WLAN/PC
@@ -368,6 +391,23 @@ pub fn received(app: &AppHandle, c: &Connection, dev: &str, mut tx: Tx) {
     let _ = db::setting_set(c, &format!("syncTx:{dev}"), &serde_json::to_value(&tx).unwrap_or_default());
     PC.lock().get_or_insert_with(HashMap::new).insert(dev.to_string(), tx);
     let _ = app.emit("sync-transfer", ());
+}
+
+/// PC: das Handy ist mitten in einer Übertragung verschwunden (Zeichen „Neue Fotos holen“): nicht weiter „läuft“ zeigen
+pub(crate) fn lost(app: &AppHandle, dev: &str, before: i64) {
+    let hit = PC.lock().as_mut().and_then(|m| m.get_mut(dev)).filter(|t| t.state == "running").map(|t| {
+        (t.state, t.reason) = ("interrupted".into(), Some("wifi".into()));
+        // keine Antwort auf die Bitte
+        t.at = t.at.min(before - 1);
+    });
+    if hit.is_some() {
+        let _ = app.emit("sync-transfer", ());
+    }
+}
+
+/// PC: letzter Stand eines Handys (seit dem Start)
+pub fn of(dev: &str) -> Option<Tx> {
+    PC.lock().as_ref().and_then(|m| m.get(dev).cloned())
 }
 
 /// Stand je Handy (PC) bzw. eigener (Handy) und ob der PC einliest

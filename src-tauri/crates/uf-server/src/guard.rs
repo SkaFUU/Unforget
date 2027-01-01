@@ -103,6 +103,7 @@ const MEMBER: &[(&str, A)] = &[
     ("face_candidates", A::Face("id")),
     ("people_set", A::Face("ids")),
     ("people_assign", A::Face("ids")),
+    // A5.5: nur Personen, von denen das Konto ein Foto sieht (prueft der Befehl, People::denied)
     ("people_rename", A::No),
     ("people_birth", A::No),
     ("people_done", A::No),
@@ -124,6 +125,7 @@ const MEMBER: &[(&str, A)] = &[
     ("docs_rotate", A::Write("id")),
     // Handys (0.4): eigene koppeln, sehen, einrichten, trennen; Ziele prueft der Kern (nur wo das Konto schreiben darf)
     ("sync_state", A::No),
+    ("sync_fetch", A::No),
     ("sync_invite", A::No),
     ("sync_invite_stop", A::No),
     ("sync_rename", A::Phone("device")),

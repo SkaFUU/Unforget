@@ -136,7 +136,19 @@ pub fn start_server(app: &AppHandle) {
                 std::thread::spawn(move || {
                     LAST_REQ.store(uf_core::db::now_ms().max(0) as u64, std::sync::atomic::Ordering::Relaxed);
                     let mut body = vec![];
-                    let _ = std::io::Read::read_to_end(req.as_reader(), &mut body);
+                    let dev = header(&req, "x-uf-dev").unwrap_or_default();
+                    // in Stücken: im langsamen WLAN ist schon jedes davon ein Lebenszeichen des Handys
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        match std::io::Read::read(req.as_reader(), &mut buf) {
+                            Ok(n) if n > 0 => {
+                                body.extend_from_slice(&buf[..n]);
+                                crate::live::heard(&dev);
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                            _ => break,
+                        }
+                    }
                     let (code, out) = match handle(&app, &req, &body) {
                         Ok(b) => (200, b),
                         Err(e) => {
@@ -209,6 +221,7 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
         let reply = crate::live::handle(app, &dev, &op, &plain)?;
         return w::seal(&key, &format!("{op}-r:{dev}"), &reply);
     }
+    let _work = crate::live::work(&dev);
     let reply: Vec<u8> = match op.as_str() {
         "pull" => {
             let p: w::Pull = serde_json::from_slice(&plain)?;
@@ -223,6 +236,8 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
                 w::set_peer_app(&c, &dev, p.app.as_ref())?;
                 let _ = app.emit("sync-changed", ());
             }
+            // so viel vom eigenen Protokoll hat das Handy (sync::Side)
+            w::set_seqs(&c, &dev, None, Some(p.since))?;
             let mut out = w::outgoing(&c, p.since, 2000)?;
             out.name = Some(w::my_name(&c)?);
             out.app = Some(app_info(app));
@@ -249,7 +264,7 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
                 list = uf_core::nas::changes_in(&c, &s, &dev, list)?;
             }
             let folders = list.iter().any(|x| x.kind == "sync_rule" || x.kind == "sync_job");
-            let m = uf_core::sync::merge(&mut state.db.conn()?, &list)?;
+            let (m, list) = state.people.merge(uf_core::nas::current().as_deref(), &uf_core::sync::Side::phone(&c, &dev, peer.pushed_seq)?, list)?;
             uf_core::share::claim(&c, &peer, &list)?;
             w::set_seqs(&c, &dev, Some(ch.upto), None)?;
             if m.taken > 0 {
@@ -295,6 +310,22 @@ fn handle(app: &AppHandle, req: &tiny_http::Request, body: &[u8]) -> anyhow::Res
                 }
                 serde_json::to_vec(&w::Geo { entries: uf_core::albums::geo_all(&c)? })?
             }
+        }
+        // A4.18: automatisch zugeordnete Personen fuer ein eigenes Handy (autosync.rs), mit den Rechten seines Kontos
+        "auto" => {
+            let peer = w::peer(&c, &dev)?.ok_or_else(|| anyhow::anyhow!("Unbekanntes Geraet"))?;
+            anyhow::ensure!(peer.owner != "other", "Nur fuer eigene Geraete");
+            let a: uf_core::autosync::Ask = serde_json::from_slice(&plain)?;
+            // zuerst vormerken, dann nachsehen: endet der Lauf dazwischen, fehlt der Anstoß nicht
+            PEOPLE_WAIT.lock().insert(dev.clone());
+            let (faces, busy) = {
+                let p = state.people.lock();
+                (p.auto_faces(), p.busy() || !p.ready())
+            };
+            if !busy {
+                PEOPLE_WAIT.lock().remove(&dev);
+            }
+            serde_json::to_vec(&uf_core::autosync::answer(&c, uf_core::nas::current().as_deref(), faces, busy, &a)?)?
         }
         // Ergebnis des Fotosendens vom Handy (ab 0.1.14.1): gesendet, ausgelassen (mit Namen fuer die Anzeige), warten
         "report" => {
@@ -409,6 +440,7 @@ fn received_photo(app: &AppHandle, dev: &str, p: &std::path::Path) {
             let _ = library::add_root(&c, &t);
         }
     }
+    crate::live::got_photo(dev, p);
     // nur den Ordner des Fotos einlesen (Jahr/Monat bzw. wie am Handy)
     index_soon_in(app, p.parent());
 }
@@ -416,19 +448,22 @@ fn received_photo(app: &AppHandle, dev: &str, p: &std::path::Path) {
 /// Ordner, in die seit dem letzten Einlesen Dateien vom Handy gekommen sind (gezielt einlesen, 0.3.0)
 static ARRIVED: Mutex<Option<std::collections::BTreeSet<String>>> = parking_lot::const_mutex(None);
 
-/// gesammelt einlesen: hoechstens alle 20 s, und nur die Ordner, in die etwas gekommen ist (nicht jedes Mal die ganze
+/// gesammelt einlesen: das erste nach einer Pause schon nach 2 s (ein eben gemachtes Foto soll gleich zu sehen sein),
+/// danach hoechstens alle 20 s, und nur die Ordner, in die etwas gekommen ist (nicht jedes Mal die ganze
 /// Bibliothek – das kostete bei grossen Ordnern am NAS viel Zeit und liess die Statuszeile flackern). dir = Zielordner
 pub(crate) fn index_soon_in(app: &AppHandle, dir: Option<&std::path::Path>) {
+    /// (Auftrag laeuft schon, letztes Einlesen)
+    static PLAN: Mutex<(bool, Option<Instant>)> = parking_lot::const_mutex((false, None));
+    let mut l = PLAN.lock();
     if let Some(d) = dir {
         ARRIVED.lock().get_or_insert_with(Default::default).insert(d.to_string_lossy().to_string());
     }
-    static LAST: Mutex<Option<Instant>> = parking_lot::const_mutex(None);
-    let mut l = LAST.lock();
-    if l.map(|x| x.elapsed() > Duration::from_secs(20)).unwrap_or(true) {
-        *l = Some(Instant::now());
+    if !l.0 {
+        l.0 = true;
+        let wait = index_wait(l.1.map(|x| x.elapsed()));
         let app = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(20));
+            std::thread::sleep(wait);
             // laeuft gerade ein anderes Einlesen: warten (hoechstens 10 Minuten), sonst ginge der Auftrag verloren
             for _ in 0..600 {
                 if app.state::<AppState>().indexer.lock().is_none() {
@@ -436,10 +471,20 @@ pub(crate) fn index_soon_in(app: &AppHandle, dir: Option<&std::path::Path>) {
                 }
                 std::thread::sleep(Duration::from_secs(1));
             }
+            // was ab jetzt kommt, gehoert zum naechsten Auftrag
+            let mut l = PLAN.lock();
+            *l = (false, Some(Instant::now()));
             let dirs: Vec<String> = ARRIVED.lock().take().map(|s| s.into_iter().collect()).unwrap_or_default();
+            drop(l);
             crate::start_index_only(&app, if dirs.is_empty() { None } else { Some(dirs) });
         });
     }
+}
+
+/// Pause vor dem naechsten Einlesen; last = Zeit seit dem letzten
+fn index_wait(last: Option<Duration>) -> Duration {
+    let gap = Duration::from_secs(20);
+    last.map(|x| gap.saturating_sub(x)).unwrap_or_default().max(Duration::from_secs(2))
 }
 
 /// fuer den Server (Hochladen im Browser, Umzug): diesen Ordner bald einlesen
@@ -634,6 +679,17 @@ fn fetch_shared(c: &Connection, me: &str, key: &[u8], host: &str, from: &str) ->
     Ok(n)
 }
 
+/// Handys, die nach automatischen Zuordnungen gefragt haben, während hier noch sortiert wurde
+static PEOPLE_WAIT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// PC/Server: fertig sortiert – wartende Handys gleich wieder abgleichen lassen (A4.18)
+pub fn people_ready() {
+    let list = std::mem::take(&mut *PEOPLE_WAIT.lock());
+    for dev in list {
+        crate::live::nudge(&dev);
+    }
+}
+
 /// Änderungen austauschen läuft nie zweimal gleichzeitig (Abgleich und „schnell austauschen“ teilen sich die Stände)
 static EXCHANGE: Mutex<()> = parking_lot::const_mutex(());
 
@@ -689,6 +745,9 @@ fn exchange(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &str, p
         since = upto;
     }
     // 2. Aenderungen des PCs holen
+    // seit dem Schicken hier Geaendertes kennt der PC noch nicht
+    let pushed = since;
+    let side = uf_core::sync::Side::hub(c, since)?;
     let mut since = pc.pulled_seq;
     loop {
         let s = db::settings_all(c).unwrap_or_default();
@@ -716,7 +775,8 @@ fn exchange(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &str, p
         let list: Vec<uf_core::changes::Change> = ch.changes.into_iter().map(Into::into).collect();
         let list = uf_core::share::filter_in(c, &pc, list)?;
         folders |= list.iter().any(|x| x.kind == "sync_rule" || x.kind == "sync_job");
-        let m = uf_core::sync::merge(&mut state.db.conn()?, &list)?;
+        side.refresh(c)?;
+        let m = uf_core::sync::merge_from(&mut state.db.conn()?, &list, &side)?;
         uf_core::share::claim(c, &pc, &list)?;
         got += m.taken;
         w::set_seqs(c, &pc.device, Some(ch.upto), None)?;
@@ -732,11 +792,27 @@ fn exchange(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &str, p
     if got > 0 {
         let _ = app.emit("sync-changed", ());
     }
+    // 3. A4.18: automatisch zugeordnete Personen (nur am Handy, es erkennt Gesichter nicht selbst). Ein älterer PC kennt
+    // die Anfrage nicht: nur ins Protokoll, der Abgleich geht weiter.
+    let mut auto = false;
+    if pc.owner != "other" && (cfg!(mobile) || std::env::var("UNFORGET_LIVE").is_ok()) {
+        let ask = |a: &uf_core::autosync::Ask| -> anyhow::Result<uf_core::autosync::Reply> { Ok(serde_json::from_slice(&post(host, "auto", me, key, &serde_json::to_vec(a)?, 60)?)?) };
+        // auto gilt auch bei einem Abbruch mittendrin: das Uebernommene gleich zeigen
+        if let Err(e) = uf_core::autosync::fetch(&mut state.db.conn()?, pushed, &mut auto, ask) {
+            uf_core::uflog!("abgleich", "Automatisch zugeordnete Personen ausgelassen: {e}");
+        }
+    }
+    if got > 0 || auto {
+        state.people.mark();
+        let _ = app.emit("library-changed", ());
+    }
     Ok((sent, got))
 }
 
 /// Handy: einmal abgleichen (Aenderungen hin und her, dann Fotos)
 fn run(app: &AppHandle) -> anyhow::Result<Report> {
+    // Bitten des PCs bis hierher beantwortet dieser Lauf (die Fotos werden erst danach zusammengestellt)
+    let ask = crate::transfer::ask_now();
     let state = app.state::<AppState>();
     let c = state.db.conn()?;
     let me = uf_core::changes::device(&c)?;
@@ -759,14 +835,10 @@ fn run(app: &AppHandle) -> anyhow::Result<Report> {
             Err(e) => uf_core::uflog!("abgleich", "Ortsnamen ausgelassen: {e}"),
         }
     }
-    if rep.got > 0 {
-        state.people.mark();
-        let _ = app.emit("library-changed", ());
-    }
     // Ab hier werden Dateien übertragen: EIN Stand für Ordner und Fotos zusammen (transfer.rs) – am Handy und am PC
     // überall derselbe, auch während die Ordner laufen (vorher zeigte der PC dann den alten Foto-Stand)
     crate::bg::clear_stop();
-    crate::transfer::start(&c);
+    crate::transfer::start(&c, ask);
     let tx_post = (host.as_str(), me.as_str(), key.as_slice());
     // „Nur im WLAN“: über mobile Daten keine Dateien (Änderungen oben sind klein und dürfen)
     if !crate::bg::network_ok(&c) {
@@ -925,6 +997,7 @@ fn photos(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &str, pc:
     let mut skips: Vec<w::Skip> = s.get("syncSkipped").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     let now = db::now_ms();
     let n_missing = todo.len();
+    let gone = prune_skips(&mut skips, &missing);
     todo.retain(|it| !skips.iter().any(|sk| sk.hash == it.hash && w::still_skipped(sk, it, now)));
     rep.skipped_before = n_missing - todo.len();
     // Fotos fuer geteilte Alben zuerst
@@ -942,6 +1015,10 @@ fn photos(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &str, pc:
     );
     let tx_post = (host, me, key);
     if todo.is_empty() {
+        // Ausgelassene sind inzwischen geloescht oder am PC: der PC soll sie nicht weiter melden
+        if gone {
+            report(c, me, key, host, &skips, Default::default())?;
+        }
         return Ok((0, None));
     }
     if !plugged {
@@ -1015,20 +1092,36 @@ fn photos(app: &AppHandle, c: &Connection, me: &str, key: &[u8], host: &str, pc:
         rep.photos_left,
         up.stopped.as_ref().map(|m| format!(", Abbruch: {m}")).unwrap_or_default()
     );
-    // Gedaechtnis der Ausgelassenen: neue dazu, nur fuer Fotos, die noch zur Auswahl gehoeren (hoechstens 2000)
-    let keep: std::collections::HashSet<&str> = todo.iter().map(|t| t.hash.as_str()).chain(missing.iter().map(|h| h.as_str())).collect();
-    skips.retain(|sk| keep.contains(sk.hash.as_str()) && !up.skipped.iter().any(|n| n.hash == sk.hash));
+    // Gedaechtnis der Ausgelassenen: erneut versuchte raus (gesendet oder gleich wieder dabei), neue dazu
+    let sent: std::collections::HashSet<&str> = todo.iter().take(up.sent + up.skipped.len()).map(|t| t.hash.as_str()).collect();
+    skips.retain(|sk| !sent.contains(sk.hash.as_str()) && !up.skipped.iter().any(|n| n.hash == sk.hash));
     skips.extend(up.skipped.iter().cloned());
     skips.truncate(2000);
-    let _ = db::setting_set(c, "syncSkipped", &serde_json::to_value(&skips).unwrap_or_default());
-    // dem PC berichten (ab 0.1.14.1; ein aelterer PC kennt die Anfrage nicht -> nur Protokoll)
-    let mut short = up.clone();
-    short.skipped.truncate(100);
-    if let Err(e) = post(host, "report", me, key, &serde_json::to_vec(&short)?, 30) {
-        uf_core::uflog!("abgleich", "Bericht an den PC ausgelassen: {e}");
-    }
+    report(c, me, key, host, &skips, up)?;
     // Abbruch (Verbindung): run meldet erst den Stand, dann den Fehler
     Ok((photo_open, photo_reason))
+}
+
+/// Ausgelassene, die nicht mehr fehlen (am Handy geloescht, abgewaehlt oder inzwischen am PC), vergessen
+fn prune_skips(skips: &mut Vec<w::Skip>, missing: &std::collections::HashSet<String>) -> bool {
+    let n = skips.len();
+    skips.retain(|sk| missing.contains(&sk.hash));
+    skips.len() != n
+}
+
+/// Ausgelassene merken und dem PC berichten – immer alle, die noch fehlen, nicht nur die dieses Laufs (sonst hiesse es
+/// dort nach dem naechsten gesendeten Foto „Alles aktuell“). Ein PC vor 0.1.14.1 kennt die Anfrage nicht -> nur Protokoll
+fn report(c: &Connection, me: &str, key: &[u8], host: &str, skips: &[w::Skip], mut up: w::UploadReport) -> anyhow::Result<()> {
+    up.skipped = skips.iter().take(100).cloned().collect();
+    if let Err(e) = post(host, "report", me, key, &serde_json::to_vec(&up)?, 30) {
+        uf_core::uflog!("abgleich", "Bericht an den PC ausgelassen: {e}");
+        if up.sent == 0 && e.to_string().starts_with("PC nicht erreichbar") {
+            // nicht angekommen: beim naechsten Abgleich noch einmal
+            return Ok(());
+        }
+    }
+    let _ = db::setting_set(c, "syncSkipped", &serde_json::to_value(skips).unwrap_or_default());
+    Ok(())
 }
 
 // ---------- Befehle ----------
@@ -1148,7 +1241,14 @@ pub async fn sync_now(app: AppHandle) -> R<Value> {
         n.busy = true;
     }
     let a = app.clone();
-    let r = crate::async_runtime::spawn_blocking(move || run(&a)).await.map_err(err)?;
+    let r = crate::async_runtime::spawn_blocking(move || {
+        // Handy: das eben gemachte Foto gleich mitnehmen; dieser Lauf erledigt, was bis hier geweckt hat
+        crate::quick::settle(&a);
+        WAKE.store(false, std::sync::atomic::Ordering::SeqCst);
+        run(&a)
+    })
+    .await
+    .map_err(err)?;
     // Protokoll: nur Zahlen (kein Geraetename)
     match &r {
         Ok(rep) => uf_core::uflog!("abgleich", "fertig: gesendet {}, erhalten {}, Fotos {} (offen {}), geteilt {}{}", rep.sent, rep.got, rep.photos, rep.photos_left, rep.shared, if rep.waiting.is_some() { ", wartet" } else { "" }),
@@ -1270,10 +1370,15 @@ static WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 
 /// Handy: Abgleich bald (statt erst nach der Pause) – nach dem Einlesen neuer Fotos, wenn Unforget wieder vorne ist
 pub fn wake(app: &AppHandle) {
-    if cfg!(mobile) {
+    if cfg!(mobile) || std::env::var("UNFORGET_LIVE").is_ok() {
         WAKE.store(true, std::sync::atomic::Ordering::SeqCst);
         phone_loop(app);
     }
+}
+
+/// Abgleich bestellt oder am Laufen?
+pub(crate) fn pending() -> bool {
+    WAKE.load(std::sync::atomic::Ordering::SeqCst) || net().lock().busy
 }
 
 fn phone_loop(app: &AppHandle) {
@@ -1283,7 +1388,14 @@ fn phone_loop(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(20));
+        // kurz nach dem Start; geweckt (App vorne) schon nach 5 s, ohne Fenster (neues Foto) sofort
+        for i in 0..40 {
+            let front = crate::transfer::FOREGROUND.load(std::sync::atomic::Ordering::Relaxed);
+            if WAKE.load(std::sync::atomic::Ordering::SeqCst) && (!front || i >= 10) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
         loop {
             let st = app.state::<AppState>();
             let Ok(c) = st.db.conn() else { break };
@@ -1296,11 +1408,16 @@ fn phone_loop(app: &AppHandle) {
             drop(c);
             let mut delay = 15 * 60;
             if !paused {
+                // laeuft schon einer (Zeichen in „Fotos“, „Jetzt abgleichen“): danach gleich weiter – was seitdem dazukam
+                // oder der PC erbeten hat, kennt der nicht
+                while net().lock().busy {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
                 let a = app.clone();
                 let r = crate::async_runtime::block_on(async move { sync_now(a).await });
                 delay = match r {
                     // „laeuft schon“ = kein Fehler
-                    Err(_) => 15 * 60,
+                    Err(_) => 1,
                     Ok(v) if v.get("ok").and_then(|x| x.as_bool()) != Some(true) => 60,
                     Ok(v) => {
                         // noch etwas offen (und kein Warten aufs Ladekabel) oder das Handy liest noch ein: gleich weiter
@@ -1325,4 +1442,30 @@ fn phone_loop(app: &AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ein einzelnes Foto ist nach 2 s dran, bei laufender Übertragung wird höchstens alle 20 s eingelesen
+    #[test]
+    fn index_soon_for_single_photo() {
+        let s = Duration::from_secs;
+        assert_eq!(index_wait(None), s(2));
+        assert_eq!(index_wait(Some(s(300))), s(2));
+        assert_eq!(index_wait(Some(s(5))), s(15));
+        assert_eq!(index_wait(Some(s(19))), s(2));
+    }
+
+    /// am Handy geloeschte Ausgelassene verschwinden aus dem Bericht
+    #[test]
+    fn deleted_skips_are_forgotten() {
+        let sk = |h: &str| w::Skip { hash: h.into(), name: h.into(), reason: "rejected".into(), detail: String::new(), size: 1, mtime: 1, at: 1 };
+        let mut l = vec![sk("a"), sk("b")];
+        let missing = ["b".to_string()].into_iter().collect();
+        assert!(prune_skips(&mut l, &missing));
+        assert_eq!(l.iter().map(|s| s.hash.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(!prune_skips(&mut l, &missing));
+    }
 }

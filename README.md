@@ -24,7 +24,7 @@ Website: https://www.mt-automation.at/unforget/ · Downloads: [latest release](h
 - **Motion photos** play (Pixel, older Pixel "MVIMG", Samsung, iPhone Live Photo).
 - **Places:** map with zones (home, workplace, named places) and automatic albums for holidays, day trips and business trips.
 - **Content:** find photos by what's in them (tractor, horse, sunset …), in many languages – SigLIP 2, built into PC and server, an add-on on the phone ([tools/clip-model](tools/clip-model/README.md)).
-- **People:** faces are detected on the PC or server (YuNet + SFace) and grouped; name someone once and Unforget recognises them again. Names come to the phone with syncing.
+- **People:** faces are detected on the PC or server (YuNet + SFace) and grouped. Name someone once and Unforget assigns similar faces by itself, asking only when it is unsure. Names come to the phone with syncing.
 - **Edit:** crop, rotate, flip, straighten – the original can be restored.
 - **Search and filters:** people, period, camera, photo/video, album, location – combined with content search.
 
@@ -46,6 +46,7 @@ Website: https://www.mt-automation.at/unforget/ · Downloads: [latest release](h
 
 - Connect the phone to your PC or your own server by QR code. Choose per folder: keep backed up, transfer once, or off.
 - New photos show up in the gallery right away and are backed up in the background with a notification, Wi-Fi only by default – every file type, not just photos.
+- On your own Wi-Fi, a new photo usually reaches your PC or server within seconds, even when Unforget is closed on the phone. The refresh button in "Photos" fetches new photos on demand.
 - Send single files, or **Share → Unforget** from other apps.
 - Directly on your own network, end-to-end encrypted, no cloud and no online storage.
 - Names, albums, favourites and corrections sync both ways.

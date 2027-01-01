@@ -61,6 +61,7 @@ const SettingsView = (() => {
     // „Wann einlesen“: Uhrzeiten ein-/ausblenden, Karte in „Fotos“ nachziehen
     if (key.startsWith('idx')) { setTimeout(() => { render(); Onboard.refresh(); }, 600); }
     if (key === 'ocr') render();
+    if (key === 'faceUseLib' && !value) Api.invoke('people_forget').catch(e => Ask.alert(String(e)));
   };
 
   function field(label, input, help) {
@@ -265,7 +266,7 @@ const SettingsView = (() => {
           check('faces', T('Gesichter erkennen'), T('Gespeichert werden Gesichtsmerkmale und kleine Ausschnitte – nur auf diesem Gerät.')),
           field(T('Wie ähnlich Gesichter sein müssen'), strict,
             T('Werden Personen vermischt: strenger. Wird eine Person auf viele Gruppen verteilt: lockerer.')),
-          check('faceUseLib', T('Gemerkte Personen verwenden'), T('Mit „Personen merken“ gespeicherte Personen werden auch in neuen Ordnern wiedererkannt.'))],
+          check('faceUseLib', T('Personen merken'), T('Unforget lernt aus den Namen, die du vergibst. So erkennt es Personen auch dann wieder, wenn ihre alten Fotos nicht mehr da sind. Ausschalten löscht das Gelernte, die Namen bleiben.'))],
         h('h3', {}, T('Inhaltssuche')),
         cs?.available ? [
           check('clip', T('Fotos nach Inhalt durchsuchen'), T('Findet Fotos nach dem, was darauf zu sehen ist – z. B. Traktor, Hund, Schnee.')),

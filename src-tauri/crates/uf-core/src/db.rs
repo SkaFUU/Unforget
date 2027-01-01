@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Stufe der Datenbank, die diese Version anlegt (steht in der Tabelle uf_schema, ab 17).
-const VERSION: i64 = 22;
+const VERSION: i64 = 25;
 /// Stufe, die eine ältere Unforget-Version mindestens kennen muss, um die Datenbank zu öffnen – steht in
 /// PRAGMA user_version (0.3.0 prüft nur diesen Wert und lehnt alles über 16 ab, die App startet dann nicht).
 /// Regel: Schritte, die nur neue Tabellen anlegen, erhöhen nur VERSION; ältere Versionen lesen die Datenbank weiter.
@@ -694,6 +694,56 @@ fn migrate_until(c: &Connection, max: i64) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if v < 23 && max >= 23 {
+        // Personen: Fragen, die mit „Weiß nicht“ oder „bleibt so“ beantwortet sind (kommen nicht wieder).
+        // Nur eine neue Tabelle (COMPAT bleibt).
+        c.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS face_asked(
+               face_id INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE,
+               at      INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS uf_schema(id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL);
+             INSERT INTO uf_schema(id, level) VALUES(1, 23) ON CONFLICT(id) DO UPDATE SET level = max(level, 23);
+             COMMIT;",
+        )?;
+    }
+    if v < 24 && max >= 24 {
+        // A5.5: „Fertig“ und Geburtstage von Mitgliedern (Handy, Umzug), die noch auf das Gesicht warten
+        // (people::merge_member). Nur eine neue Tabelle (COMPAT bleibt).
+        c.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS member_wait(
+               id      INTEGER PRIMARY KEY,
+               account INTEGER NOT NULL,
+               at      INTEGER NOT NULL,
+               device  TEXT    NOT NULL,
+               kind    TEXT    NOT NULL,
+               key     TEXT    NOT NULL,
+               value   TEXT,
+               UNIQUE(account, kind, key)
+             );
+             CREATE TABLE IF NOT EXISTS uf_schema(id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL);
+             INSERT INTO uf_schema(id, level) VALUES(1, 24) ON CONFLICT(id) DO UPDATE SET level = max(level, 24);
+             COMMIT;",
+        )?;
+    }
+    if v < 25 && max >= 25 {
+        // A4.18: Handy – automatische Zuordnungen vom PC/Server (autosync.rs), getrennt von den Namen von Hand.
+        // Nur neue Tabellen (COMPAT bleibt).
+        c.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS face_auto(
+               face_id   INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE,
+               person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE
+             );
+             CREATE INDEX IF NOT EXISTS face_auto_person ON face_auto(person_id);
+             CREATE TABLE IF NOT EXISTS auto_sum(bucket TEXT PRIMARY KEY, sum TEXT NOT NULL, own TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS uf_schema(id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL);
+             INSERT INTO uf_schema(id, level) VALUES(1, 25) ON CONFLICT(id) DO UPDATE SET level = max(level, 25);
+             COMMIT;",
+        )?;
+    }
     if max >= VERSION {
         // Stufe festhalten (nie senken) und user_version auf die Lesestufe setzen – auch für Datenbanken aus
         // Vorabständen von 0.4, die noch user_version 17 eintrugen
@@ -879,6 +929,8 @@ mod tests {
             // 1.2 (Stufe 21): geteilte Fotos noch keinem Gerät zugeordnet; Freigaben ohne Vorgängerversionen
             assert_eq!(n("SELECT COUNT(*) FROM shared_in"), 0, "von {start}");
             assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('nas_share') WHERE name='snapshots' AND dflt_value='0'"), 1, "von {start}");
+            assert_eq!(n("SELECT COUNT(*) FROM member_wait"), 0, "von {start}");
+            assert_eq!(n("SELECT COUNT(*) FROM face_auto") + n("SELECT COUNT(*) FROM auto_sum"), 0, "von {start}");
             // Personen ohne Geburtstag (freiwillig)
             assert_eq!(n("SELECT COUNT(*) FROM person WHERE birth IS NULL"), 1, "von {start}");
             let fk: i64 = c.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();

@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,11 +27,14 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 // Sichern im Hintergrund (0.3.0, wie bei Google Fotos, abschaltbar unter „Sichern“):
 //  - Waehrend einer Uebertragung laeuft ein Dienst (Foreground-Service Typ dataSync) mit der dauerhaften Benachrichtigung
@@ -37,6 +42,9 @@ import java.util.concurrent.TimeUnit
 //    das Handy wach (Teil-Wachsperre) und das WLAN schnell (WLAN-Sperre); danach endet er von selbst.
 //  - WorkManager plant das Weitermachen: alle 15 Minuten, wenn die Bedingungen passen (WLAN bzw. Ladekabel nach den
 //    Einstellungen), auch nach einem Neustart des Handys (WorkManager plant dann selbst neu) und wenn das WLAN wiederkommt.
+//  - Neues Foto (1.6): Android selbst weckt den PhotoWatchWorker, sobald sich die Mediathek aendert (kein Dienst, keine
+//    dauerhafte Verbindung). Er bestellt sofort das Senden und stellt sich neu auf. Ohne passendes Netz bzw. Ladekabel
+//    wartet Android mit dem Wecken, bis es passt.
 //  - Ohne Fenster startet der Worker die App ueber JNI (Native.kt) – dieselbe App wie mit Fenster.
 //  - Ohne erlaubte Benachrichtigungen laeuft nichts im Hintergrund (nichts ohne sichtbare Benachrichtigung).
 object Backup {
@@ -46,7 +54,14 @@ object Backup {
   const val EXTRA_VIEW = "uf_view"
   private const val WORK = "uf-backup"
   private const val WORK_NOW = "uf-backup-now"
+  private const val WATCH = "uf-photo-watch"
+  private const val SEND = "uf-photo-send"
+  const val PHOTO = "photo"
   private const val PREFS = "uf-backup"
+  // neues Foto gemeldet, vom laufenden Worker noch nicht abgefragt
+  @Volatile var fresh = false
+  // laufende BackupWorker: solange einer die Uebertragung begleitet, braucht es keinen zweiten
+  val workers = AtomicInteger(0)
 
   fun channel(ctx: Context) {
     if (Build.VERSION.SDK_INT < 26) return
@@ -132,6 +147,7 @@ object Backup {
   fun start(ctx: Context, fallback: Boolean = true): String {
     if (!notifyAllowed(ctx)) return "nonotify"
     if (BackupService.active) return "running"
+    if (fallback && workers.get() > 0 && !MediaWatch.foreground) return "worker"
     return try {
       ContextCompat.startForegroundService(ctx, Intent(ctx, BackupService::class.java))
       "service"
@@ -156,12 +172,92 @@ object Backup {
     if (!on) {
       wm.cancelUniqueWork(WORK)
       wm.cancelUniqueWork(WORK_NOW)
+      wm.cancelUniqueWork(WATCH)
+      wm.cancelUniqueWork(SEND)
       return
     }
     val req = PeriodicWorkRequestBuilder<BackupWorker>(15, TimeUnit.MINUTES).setConstraints(constraints(ctx)).build()
     wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
+    // nur bei geaenderten Bedingungen neu aufstellen (schedule laeuft bei jedem Start, auch ohne Fenster)
+    val p = ctx.getSharedPreferences(PREFS, 0)
+    val key = "$wifi/$charging"
+    val same = p.getString("watchKey", null) == key
+    p.edit().putString("watchKey", key).apply()
+    watch(ctx, if (same) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE)
+    // schon bestellte Auftraege warten sonst weiter auf die alten Bedingungen (z. B. aufs Ladekabel) und halten mit KEEP
+    // jedes neue Foto auf. Nur wartende ersetzen: ohne wartendes Foto gibt es nichts zu senden.
+    Thread {
+      try {
+        if (!same && waiting(wm, SEND)) sendPhotos(ctx, ExistingWorkPolicy.REPLACE)
+        if (!same && waiting(wm, WORK_NOW)) enqueueNow(ctx)
+        ensureWatch(ctx)
+      } catch (e: Throwable) { android.util.Log.w("Unforget", "schedule: $e") }
+    }.start()
   }
 
+  // bestellt, aber gerade nicht am Laufen. Nicht im Hauptfaden aufrufen
+  private fun states(wm: WorkManager, name: String) = wm.getWorkInfosForUniqueWork(name).get().map { it.state }
+  private fun waiting(wm: WorkManager, name: String): Boolean {
+    val st = states(wm, name)
+    return WorkInfo.State.RUNNING !in st && (WorkInfo.State.ENQUEUED in st || WorkInfo.State.BLOCKED in st)
+  }
+
+  // auf das naechste Foto warten: Android weckt 2 s nach der letzten Aenderung, bei einer Serie spaetestens nach 10 s
+  fun watch(ctx: Context, policy: ExistingWorkPolicy) {
+    val c = Constraints.Builder(constraints(ctx))
+      .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+      .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+      .setTriggerContentUpdateDelay(2, TimeUnit.SECONDS)
+      .setTriggerContentMaxDelay(10, TimeUnit.SECONDS)
+      .build()
+    WorkManager.getInstance(ctx).enqueueUniqueWork(WATCH, policy, OneTimeWorkRequestBuilder<PhotoWatchWorker>().setConstraints(c).build())
+  }
+
+  // Steht der Weckauftrag wirklich bei Android? Startet ein Foto den Prozess, bricht WorkManager den ausgeloesten Auftrag
+  // ab und fuehrt ihn nur noch in der eigenen Liste; ohne neues Aufstellen weckt dann nichts mehr. true: neu aufgestellt
+  fun ensureWatch(ctx: Context): Boolean {
+    if (!enabled(ctx)) return false
+    val running = WorkInfo.State.RUNNING in states(WorkManager.getInstance(ctx), WATCH) // stellt sich gerade selbst neu auf
+    if (running || watchRegistered(ctx)) return false
+    watch(ctx, ExistingWorkPolicy.REPLACE)
+    return true
+  }
+
+  private fun watchRegistered(ctx: Context): Boolean {
+    var js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+    if (Build.VERSION.SDK_INT >= 34) js = js.forNamespace("androidx.work.systemjobscheduler") // Namensraum von WorkManager
+    return js.allPendingJobs.any { it.triggerContentUris != null }
+  }
+
+  // neues Foto: gleich senden. Laeuft das Senden schon, nimmt es das Foto mit (fresh)
+  fun sendPhotos(ctx: Context, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
+    fresh = true
+    val req = OneTimeWorkRequestBuilder<BackupWorker>().setConstraints(constraints(ctx)).setInputData(workDataOf(PHOTO to true)).build()
+    WorkManager.getInstance(ctx).enqueueUniqueWork(SEND, policy, req)
+  }
+
+  // neues Foto im Hintergrund. Wurde das Senden mittendrin beendet (App weggewischt), legt Android den Auftrag 30 s und
+  // laenger zurueck; mit KEEP wartete das neue Foto dahinter. Ein wartender Auftrag wird deshalb durch einen frischen ersetzt.
+  fun photoArrived(ctx: Context) =
+    sendPhotos(ctx, if (waiting(WorkManager.getInstance(ctx), SEND)) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP)
+
+  // Stand der Mediathek (ab Android 11, sonst -1)
+  fun mediaGen(ctx: Context): Long =
+    if (Build.VERSION.SDK_INT < 30) -1 else try { MediaStore.getGeneration(ctx, MediaStore.VOLUME_EXTERNAL_PRIMARY) } catch (e: Throwable) { -1 }
+
+  // bis zu diesem Stand ist das Senden durch
+  fun markSent(ctx: Context, gen: Long) = ctx.getSharedPreferences(PREFS, 0).edit().putLong("sentGen", gen).apply()
+
+  // Unforget wurde im Hintergrund gestartet. Nach dem Wegwischen aus der App-Uebersicht haelt WorkManager das fuer ein
+  // erzwungenes Beenden und stellt beim naechsten Start alles neu auf; der Weckruf fuer das Foto, das ihn ausgeloest hat,
+  // geht dabei verloren. Deshalb hier selbst nachsehen, ob seit dem letzten Senden etwas dazugekommen ist.
+  fun catchUp(ctx: Context) {
+    if (!enabled(ctx)) return
+    // der ausgeloeste Weckauftrag steht hier noch bei Android, wird aber gleich abgebrochen: immer neu aufstellen
+    if (WorkInfo.State.RUNNING !in states(WorkManager.getInstance(ctx), WATCH)) watch(ctx, ExistingWorkPolicy.REPLACE)
+    val gen = mediaGen(ctx)
+    if (gen < 0 || gen != ctx.getSharedPreferences(PREFS, 0).getLong("sentGen", -1)) photoArrived(ctx)
+  }
   fun enabled(ctx: Context) = ctx.getSharedPreferences(PREFS, 0).getBoolean("on", false)
 
   // gleich weitermachen (Dienst ging nicht, Zeit des Workers um, Zeitlimit von Android): sobald die Bedingungen passen
@@ -189,7 +285,9 @@ class BackupService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == Backup.ACTION_PAUSE) {
-      try { Native.ensure(this); Native.pause() } catch (e: Throwable) {}
+      // eigener Faden: ensure wartet, falls die App gerade hochfaehrt, und der Start braucht den Hauptfaden
+      val ctx = applicationContext
+      Thread { try { Native.ensure(ctx); Native.pause() } catch (e: Throwable) {} }.start()
       stopNow()
       return START_NOT_STICKY
     }
@@ -260,29 +358,66 @@ class BackupService : Service() {
   }
 }
 
-// WorkManager: nach Neustart, WLAN zurueck, alle 15 Minuten (nach den Einstellungen). Startet die App ohne Fenster,
-// stoesst einen Abgleich an und begleitet ihn: mit dem Dienst, wenn Android ihn erlaubt, sonst mit einer gewoehnlichen
-// Benachrichtigung (WorkManager haelt dann selbst Netz und Wachsperre, hoechstens 10 Minuten; danach gleich weiter).
-class BackupWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+// Android hat ein neues (oder geaendertes) Foto gemeldet: wieder aufstellen und das Senden bestellen. Dauert
+// Millisekunden, startet die App nicht. APPEND_OR_REPLACE: ein REPLACE wuerde diesen Worker selbst abbrechen.
+class PhotoWatchWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
   override fun doWork(): Result {
     val ctx = applicationContext
     if (!Backup.enabled(ctx)) return Result.success()
+    Backup.watch(ctx, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    // im Vordergrund meldet MediaWatch das Foto schon selbst
+    if (!MediaWatch.foreground) Backup.photoArrived(ctx)
+    return Result.success()
+  }
+}
+
+// WorkManager: nach Neustart, WLAN zurueck, alle 15 Minuten (nach den Einstellungen). Startet die App ohne Fenster,
+// stoesst einen Abgleich an und begleitet ihn: mit dem Dienst, wenn Android ihn erlaubt, sonst mit einer gewoehnlichen
+// Benachrichtigung (WorkManager haelt dann selbst Netz und Wachsperre, hoechstens 10 Minuten; danach gleich weiter).
+// Mit PHOTO (neues Foto): nur senden, wenn wirklich etwas Neues da ist, und gleich wieder aufhoeren.
+class BackupWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+  override fun doWork(): Result {
+    if (!Backup.enabled(applicationContext)) return Result.success()
+    Backup.workers.incrementAndGet()
+    try {
+      return work(applicationContext, inputData.getBoolean(Backup.PHOTO, false))
+    } finally {
+      Backup.workers.decrementAndGet()
+    }
+  }
+
+  private fun work(ctx: Context, photo: Boolean): Result {
+    var gen = -1L
     try {
       Native.ensure(ctx)
-      Native.kick()
+      Backup.fresh = false
+      gen = Backup.mediaGen(ctx)
+      if (photo) Native.mediaChanged() else Native.kick()
     } catch (e: Throwable) {
       return Result.retry()
     }
     val t0 = System.currentTimeMillis()
+    val step = if (photo) 1000L else 2000L
+    var lastRun = t0
     var idle = 0
+    var seen = 0
     var shown = false
     var running = false
     while (!isStopped && System.currentTimeMillis() - t0 < 9 * 60 * 1000L) {
-      Thread.sleep(2000)
+      Thread.sleep(step)
+      if (Backup.fresh) {
+        Backup.fresh = false
+        gen = Backup.mediaGen(ctx)
+        idle = 0
+        try { Native.mediaChanged() } catch (e: Throwable) {}
+      }
       val st = try { JSONObject(Native.status()) } catch (e: Throwable) { null }
       running = st?.optBoolean("running") == true
       if (running) {
         idle = 0
+        lastRun = System.currentTimeMillis()
+        // ein einzelnes Foto ist in Sekunden weg: erst melden, wenn es laenger dauert
+        if (photo && ++seen < 5) continue
         // laeuft der Dienst nicht, zeigen wir den Fortschritt selbst (nichts ohne sichtbare Benachrichtigung)
         if (!BackupService.active) {
           if (!shown && Backup.start(ctx, false) == "service") continue
@@ -291,13 +426,23 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
             shown = true
           }
         }
-      } else if (++idle >= 8) {
+      } else if (st?.optBoolean("pending") == true && System.currentTimeMillis() - lastRun < 60 * 1000L) {
+        // die App faehrt noch hoch, fragt die Mediathek ab oder beginnt gerade den Abgleich
+        idle = 0
+      } else if (++idle >= 5) {
         break
       }
     }
     if (shown && !BackupService.active) NotificationManagerCompat.from(ctx).cancel(Backup.NOTE_ID)
+    // war der Weckauftrag weg, hat auch niemand Fotos gemeldet, die seither dazugekommen sind
+    try { if (Backup.ensureWatch(ctx) && Backup.mediaGen(ctx) != gen) Backup.fresh = true } catch (e: Throwable) { android.util.Log.w("Unforget", "watch: $e") }
+    if (isStopped) return Result.success() // Netz weg: WorkManager plant selbst neu
+    // erst jetzt: ein abgebrochenes Senden holt catchUp beim naechsten Start nach
+    if (photo) Backup.markSent(ctx, gen)
     // Zeit um, aber noch etwas offen: gleich weiter
     if (running && !BackupService.active) Backup.enqueueNow(ctx)
+    // Foto genau zum Schluss: noch ein Durchgang
+    else if (Backup.fresh) Backup.sendPhotos(ctx, ExistingWorkPolicy.APPEND_OR_REPLACE)
     return Result.success()
   }
 }

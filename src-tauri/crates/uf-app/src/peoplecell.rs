@@ -80,6 +80,16 @@ impl PeopleCell {
         self.kick();
     }
 
+    /// Änderungen vom Handy oder Umzug übernehmen; bei Mitgliedern mit der Prüfung A5.5 (people::merge_member). Die
+    /// Sperre gilt nur kurz davor. side: was das Gerät vom Protokoll hier schon hat. Antwort: Ergebnis und die übernommene Liste
+    pub fn merge(&self, scope: Option<&uf_core::nas::Scope>, side: &uf_core::sync::Side, list: Vec<uf_core::changes::Change>) -> anyhow::Result<(uf_core::sync::Merged, Vec<uf_core::changes::Change>)> {
+        let Some(s) = scope.filter(|s| !s.admin) else {
+            return Ok((uf_core::sync::merge_from(&mut self.0.db.conn()?, &list, side)?, list));
+        };
+        let seen = self.lock().member_groups(&self.0.db, s)?;
+        people::merge_member(&self.0.db, s, side, seen, list)
+    }
+
     /// Hintergrund-Lauf anstoßen (einer zur Zeit)
     pub fn kick(&self) {
         if self.0.busy.swap(true, Ordering::AcqRel) {
@@ -172,6 +182,7 @@ impl Inner {
         }
         if done_any {
             changed();
+            crate::syncnet::people_ready();
         }
         Ok(())
     }

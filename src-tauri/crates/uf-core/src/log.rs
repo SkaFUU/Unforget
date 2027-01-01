@@ -186,7 +186,8 @@ mod tests {
         let a = fs::metadata(dir.join(FILE)).unwrap().len();
         let b = fs::metadata(dir.join("unforget.log.1")).unwrap().len();
         assert!(a <= MAX && b <= MAX, "{a} / {b}");
-        assert!(tail(3).last().unwrap().contains("Zeile 19999"));
+        // gleichzeitig laufende Tests schreiben ins selbe Protokoll: deren Zeilen nicht mitzählen
+        assert!(tail(50).iter().filter(|l| l.contains("[test]")).last().unwrap().contains("Zeile 19999"));
         line("test", r"C:\Users\x\geheim\IMG_1.jpg");
         let all = fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!all.contains("geheim") && !all.contains("IMG_1"));

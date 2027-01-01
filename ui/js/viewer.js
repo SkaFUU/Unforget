@@ -290,10 +290,10 @@ const Viewer = (() => {
     const ov = h('div', { class: 'v-fov', style: `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px` });
     for (const f of fs) {
       if (f.state === 'ignore') continue;
-      const kind = f.name && !f.auto ? 'named' : f.name ? 'auto' : 'unknown';
-      const label = f.name ? f.name + (f.auto ? ' ?' : '') : '?';
+      const kind = f.name && !f.ask ? 'named' : f.name ? 'auto' : 'unknown';
+      const label = f.name ? f.name + (f.ask ? ' ?' : '') : '?';
       const el = h('div', { class: 'v-fbox ' + kind, style: `left:${f.x * 100}%;top:${f.y * 100}%;width:${f.w * 100}%;height:${f.h * 100}%`,
-        title: f.auto ? T('Automatisch erkannt – Klick zum Bestätigen oder Ändern') : f.name ? T('Klick: Namen ändern') : T('Wer ist das? Klick: Namen geben'),
+        title: f.ask ? T('Unsicher – Klick zum Bestätigen oder Ändern') : f.name ? T('Klick: Namen ändern') : T('Wer ist das? Klick: Namen geben'),
         onclick: e => {
           e.stopPropagation();
           const r = e.currentTarget.getBoundingClientRect();
@@ -759,9 +759,9 @@ const Viewer = (() => {
     // ohne Gesichter kein Schalter „Rahmen im Bild zeigen“ daneben (M15)
     if (!fs.length) { box.previousElementSibling?.querySelector('.v-faces-toggle')?.remove(); box.append(h('div', { class: 'hint' }, T('Keine Gesichter erkannt'))); return; }
     for (const f of fs) {
-      const label = f.state === 'ignore' ? T('ignoriert') : f.name ? f.name + (f.auto ? ' ?' : '') : T('Unbekannt');
-      const b = h('button', { class: 'v-face' + (f.auto ? ' auto' : '') + (f.name && !f.auto ? ' named' : ''),
-        title: f.auto ? T('Automatisch erkannt – Klick zum Bestätigen oder Ändern') : T('Klick: Namen geben oder ändern'),
+      const label = f.state === 'ignore' ? T('ignoriert') : f.name ? f.name + (f.ask ? ' ?' : '') : T('Unbekannt');
+      const b = h('button', { class: 'v-face' + (f.ask ? ' auto' : '') + (f.name && !f.ask ? ' named' : ''),
+        title: f.ask ? T('Unsicher – Klick zum Bestätigen oder Ändern') : T('Klick: Namen geben oder ändern'),
         onclick: e => { const r = e.currentTarget.getBoundingClientRect(); People.nameMenu(r.left, r.bottom + 4, [f.id], () => { showInfo(); drawFaces(); }); },
         onmouseenter: () => mark(f), onmouseleave: () => mark(null) },
         h('img', { src: Api.face(f.id) }), h('span', {}, label));

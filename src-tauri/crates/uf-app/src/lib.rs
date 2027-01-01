@@ -677,6 +677,10 @@ pub fn init(app: &AppHandle) -> anyhow::Result<()> {
         // Ein Lauf ohne Neues liest nur die Ordnerlisten, das geht auch uebers Netzlaufwerk schnell.
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(1500));
+            // Handy ohne Fenster: die Ordner bleiben liegen, bis das Fenster kommt oder der volle Abgleich dran ist
+            while !bg::may_scan() {
+                std::thread::sleep(Duration::from_secs(1));
+            }
             start_index(&h);
             let mut last = Instant::now();
             loop {
@@ -687,13 +691,15 @@ pub fn init(app: &AppHandle) -> anyhow::Result<()> {
                     uf_core::uflog!("fehler", "Sicherung: {e}");
                 }
                 // Ladekabel/Uhrzeit geaendert: schwere Arbeit fortsetzen bzw. anhalten
+                // (Handy ohne Fenster: nur einen laufenden Lauf)
+                let ok = bg::may_scan();
                 let g = gate(&state);
-                if g != *state.gate.lock() {
+                if (ok || state.indexer.lock().is_some()) && g != *state.gate.lock() {
                     restart_index(&h);
                     continue;
                 }
                 let min = state.db.conn().ok().and_then(|c| db::setting_get(&c, "rescanMinutes").ok().flatten()).and_then(|v| v.as_u64()).unwrap_or(10);
-                if min > 0 && last.elapsed() >= Duration::from_secs(min * 60) {
+                if ok && min > 0 && last.elapsed() >= Duration::from_secs(min * 60) {
                     last = Instant::now();
                     start_index(&h);
                 }
@@ -738,6 +744,7 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "target_old" => syncfolders::target_old::call(app, args),
         "phone_list" => live::phone_list::call(app, args),
         "phone_ask_access" => live::phone_ask_access::call(app, args),
+        "sync_fetch" => live::sync_fetch::call(app, args),
         "bg_state" => bg::bg_state::call(app, args),
         "bg_action" => bg::bg_action::call(app, args),
         "bg_view" => bg::bg_view::call(app, args),
@@ -853,11 +860,11 @@ pub fn dispatch(app: AppHandle, cmd: &str, args: Value) -> Option<host::CmdFutur
         "people_done" => cmd::people::people_done::call(app, args),
         "people_birth" => cmd::people::people_birth::call(app, args),
         "people_reset" => cmd::people::people_reset::call(app, args),
-        "people_anomalies" => cmd::people::people_anomalies::call(app, args),
-        "people_learn" => cmd::people::people_learn::call(app, args),
         "people_forget" => cmd::people::people_forget::call(app, args),
         "people_clash" => cmd::people::people_clash::call(app, args),
         "quiz_next" => cmd::people::quiz_next::call(app, args),
+        "quiz_skip" => cmd::people::quiz_skip::call(app, args),
+        "quiz_again" => cmd::people::quiz_again::call(app, args),
         "face_candidates" => cmd::people::face_candidates::call(app, args),
         "face_name" => cmd::people::face_name::call(app, args),
         "group_photos" => cmd::people::group_photos::call(app, args),
@@ -1006,6 +1013,7 @@ pub const COMMANDS: &[&str] = &[
     "target_old",
     "phone_list",
     "phone_ask_access",
+    "sync_fetch",
     "bg_state",
     "bg_action",
     "bg_view",
@@ -1116,11 +1124,11 @@ pub const COMMANDS: &[&str] = &[
     "people_done",
     "people_birth",
     "people_reset",
-    "people_anomalies",
-    "people_learn",
     "people_forget",
     "people_clash",
     "quiz_next",
+    "quiz_skip",
+    "quiz_again",
     "face_candidates",
     "face_name",
     "group_photos",

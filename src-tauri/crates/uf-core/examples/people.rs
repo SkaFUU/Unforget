@@ -1,6 +1,5 @@
 // Personen-Ansicht auf einer Datenbank durchrechnen (nur lesen): Zeit, Gruppen, erste Frage, Auffaelligkeiten.
 // cargo run --release -p uf-core --example people -- <unforget.db>
-use std::collections::HashSet;
 use uf_core::db::Db;
 use uf_core::people::People;
 
@@ -37,18 +36,17 @@ fn main() -> anyhow::Result<()> {
         let s = g.suggest.as_ref().unwrap();
         println!("  {:<6} {:>3} Gesichter  Vorschlag {} ({:.2})  blk {}", g.id, g.faces.len(), s.0, s.1, g.blk.len());
     }
-    if let Some(q) = p.quiz_next(&db, &HashSet::new())? {
+    if let Some(q) = p.quiz_next(&db)? {
         println!("Frage: {} {:?} {} Gesichter (+{}), Vorschlag {:?}, andere {:?}, blk {}", q.kind, q.name, q.faces.len(), q.more, q.sugg, q.others, q.blk.len());
     }
-    let a = p.anomalies(&db)?;
-    println!("{} Auffaelligkeiten", a.len());
+    println!("{} Auffaelligkeiten, {:?} offene Fragen", p.cl.as_ref().unwrap().anomalies().len(), p.view(&db)?.questions);
     // Schreiben: erste Frage beantworten, umbenennen, rueckgaengig (nur mit --write, aendert die Datenbank)
     if std::env::args().any(|a| a == "--write") {
         let confirmed = |p: &mut People| -> anyhow::Result<usize> {
             Ok(p.view(&db)?.groups.iter().flat_map(|g| g.faces.iter()).filter(|f| !f.auto).count())
         };
         let c0 = confirmed(&mut p)?;
-        let q = p.quiz_next(&db, &HashSet::new())?.unwrap();
+        let q = p.quiz_next(&db)?.unwrap();
         let ids: Vec<i64> = q.faces.iter().map(|f| f.id).collect();
         let n = p.assign(&db, &ids, q.sugg.as_deref(), &ids[..2])?;
         let c1 = confirmed(&mut p)?;

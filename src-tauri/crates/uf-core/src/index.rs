@@ -687,18 +687,19 @@ pub fn blob_to_emb(b: &[u8]) -> Vec<f32> {
 fn store_faces(tx: &Connection, id: i64, faces: &[Face]) -> Result<()> {
     // bisherige Zuordnungen merken
     // (auch Gesichter, die nur „sicher nicht diese Person“ haben)
-    let mut prev: Vec<([f64; 4], Option<i64>, Option<String>, Vec<i64>)> = Vec::new();
+    let mut prev: Vec<([f64; 4], Option<i64>, Option<String>, Vec<i64>, Option<i64>)> = Vec::new();
     {
         let mut s = tx.prepare(
-            "SELECT f.id, f.x, f.y, f.w, f.h, l.person_id, l.state FROM face f LEFT JOIN face_label l ON l.face_id=f.id WHERE f.asset_id=?",
+            "SELECT f.id, f.x, f.y, f.w, f.h, l.person_id, l.state, k.at FROM face f LEFT JOIN face_label l ON l.face_id=f.id
+             LEFT JOIN face_asked k ON k.face_id=f.id WHERE f.asset_id=?",
         )?;
-        let rows = s.query_map([id], |r| Ok((r.get::<_, i64>(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?], r.get(5)?, r.get(6)?)))?;
+        let rows = s.query_map([id], |r| Ok((r.get::<_, i64>(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?], r.get(5)?, r.get(6)?, r.get(7)?)))?;
         for row in rows {
-            let (fid, b, person, state): (i64, [f64; 4], Option<i64>, Option<String>) = row?;
+            let (fid, b, person, state, asked): (i64, [f64; 4], Option<i64>, Option<String>, Option<i64>) = row?;
             let mut rs = tx.prepare_cached("SELECT person_id FROM face_reject WHERE face_id=?")?;
             let rej = rs.query_map([fid], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
-            if state.is_some() || !rej.is_empty() {
-                prev.push((b, person, state, rej));
+            if state.is_some() || !rej.is_empty() || asked.is_some() {
+                prev.push((b, person, state, rej, asked));
             }
         }
     }
@@ -714,7 +715,7 @@ fn store_faces(tx: &Connection, id: i64, faces: &[Face]) -> Result<()> {
     // Zuordnungen auf das Gesicht an derselben Stelle uebertragen
     let now = db::now_ms();
     let mut used = HashSet::new();
-    for (b, person, state, rej) in prev {
+    for (b, person, state, rej, asked) in prev {
         let mut best = None;
         let mut bi = 0.3;
         for (j, f) in faces.iter().enumerate() {
@@ -732,6 +733,9 @@ fn store_faces(tx: &Connection, id: i64, faces: &[Face]) -> Result<()> {
             }
             for pid in rej {
                 tx.execute("INSERT OR IGNORE INTO face_reject(face_id, person_id) VALUES(?,?)", (ids[j], pid))?;
+            }
+            if let Some(at) = asked {
+                tx.execute("INSERT OR IGNORE INTO face_asked(face_id, at) VALUES(?,?)", (ids[j], at))?;
             }
         }
     }
@@ -1272,6 +1276,14 @@ pub fn run(db: &Db, cache: &Cache, opts: &Opts, ctrl: &Ctrl, report: Report) -> 
         let t = Instant::now();
         make_media(db, cache, opts, ctrl, &mut p, report)?;
         prof::add(&prof::WALL_MEDIA, t);
+        // Namen anderer Geraete zu Gesichtern, die erst jetzt erkannt sind
+        if let Ok(mut c) = db.conn() {
+            match crate::sync::unnamed(&c).and_then(|h| crate::sync::reapply_photos(&mut c, &h)) {
+                Ok(n) if n > 0 => report(&p, true),
+                Ok(_) => {}
+                Err(e) => crate::uflog!("einlesen", "Namen nachholen: {e}"),
+            }
+        }
     }
     if let Some(l) = prof::line(opts.threads) {
         crate::uflog!("einlesen", "{l}");
@@ -1360,6 +1372,26 @@ fn places<'a>(roots: &'a [Root], excl: &[String], shows: &[String], path: &str) 
         out.push((r, rel));
     }
     out
+}
+
+/// Wie viele dieser Dateien gehören zur Bibliothek, sind aber noch nicht eingelesen?
+pub fn not_yet(c: &Connection, files: &[PathBuf]) -> Result<usize> {
+    if files.is_empty() {
+        return Ok(0);
+    }
+    let roots = crate::library::roots(c)?;
+    let mut q = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM file WHERE root_id=? AND rel_path=?)")?;
+    let mut n = 0;
+    for f in files {
+        let s = f.to_string_lossy();
+        let at: Vec<(i64, String)> = roots.iter().filter_map(|r| Some((r.id, rel_in(&r.path, &s)?))).collect();
+        let mut seen = at.is_empty();
+        for (id, rel) in &at {
+            seen = seen || q.query_row(params![id, rel], |r| r.get::<_, bool>(0))?;
+        }
+        n += usize::from(!seen);
+    }
+    Ok(n)
 }
 
 /// Neue/geaenderte Dateien (add) eintragen und verschwundene (del) austragen – sofort, auch waehrend ein ganzer Lauf
@@ -1458,6 +1490,12 @@ fn quick_(db: &Db, add: &[PathBuf], del: &[PathBuf]) -> Result<Quick> {
     q.changed = st.changed.load(Ordering::Relaxed) + st.refreshed.load(Ordering::Relaxed);
     if q.added > 0 {
         let _ = crate::share::refresh_area(&c);
+    }
+    // Namen, Favoriten, Alben … anderer Geraete, die vor dem Foto da waren
+    if !q.ids.is_empty() {
+        if let Err(e) = crate::sync::catch_up(&mut c, &q.ids) {
+            crate::uflog!("einlesen", "Angaben nachholen (schnell): {e}");
+        }
     }
     // bewegte Fotos gleich erkennen (abspielbar, sobald das Foto im Raster steht); Live-Photo-Paare neu
     if !q.ids.is_empty() || q.removed > 0 {

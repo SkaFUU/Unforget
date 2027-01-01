@@ -48,6 +48,8 @@ fn main() -> anyhow::Result<()> {
         "groups": r.groups.iter().map(|g| json!({
             "id": g.id, "name": g.name, "photos": g.photos,
             "faces": g.faces.iter().map(|x| json!([fid(x.f), x.auto, if x.sim.is_nan() { Value::Null } else { json!(x.sim) }])).collect::<Vec<_>>(),
+            // zweitbeste Person je Gesicht und ob gefragt wird (messen: tools/compare-faces/ask-quality.js)
+            "alts": g.faces.iter().map(|x| json!([x.alt, x.ask])).collect::<Vec<_>>(),
             "suggest": g.suggest.as_ref().map(|s| json!([s.0, s.1])),
             // Aehnlichkeit jedes Gesichts zur vorgeschlagenen Person (wie people.rs fuer die Buendel-Karte)
             "ss": g.suggest.as_ref().map(|s| g.faces.iter().map(|x| r.score(x.f, &s.0)).collect::<Vec<_>>()),

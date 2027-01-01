@@ -95,7 +95,7 @@ fn bind(env: &mut JNIEnv) {
 #[no_mangle]
 pub extern "system" fn Java_com_skafuu_unforget_Native_start(mut env: JNIEnv, _c: JClass, data: JString, cache: JString, version: JString) {
     bind(&mut env);
-    if uf_app::AppHandle::global().is_some() {
+    if uf_app::AppHandle::global().is_some_and(|a| a.ready()) {
         return;
     }
     let host = BgHost { data: PathBuf::from(s(&mut env, &data)), cache: PathBuf::from(s(&mut env, &cache)), version: s(&mut env, &version) };
@@ -106,9 +106,16 @@ pub extern "system" fn Java_com_skafuu_unforget_Native_start(mut env: JNIEnv, _c
     uf_core::platform::set_system_decoder(Box::new(|src, dst, size| {
         bridge_call("decode", serde_json::json!({ "src": src.to_string_lossy(), "dst": dst.to_string_lossy(), "size": size })).map(|_| ())
     }));
-    let a = uf_app::AppHandle::new(Arc::new(host));
-    match uf_app::init(&a) {
-        Ok(()) => uf_core::uflog!("hintergrund", "Unforget ohne Fenster gestartet (Sichern im Hintergrund)"),
+    let host = Arc::new(host);
+    let started = uf_app::AppHandle::global_or_new(host.clone()).start(host, |a| {
+        // ohne Fenster: im Hintergrund (keine offene Anfrage beim PC, kein Durchsehen der Ordner bei jedem Foto). Kommt
+        // das Fenster, meldet die Oberflaeche es (sync_visible)
+        uf_app::transfer::FOREGROUND.store(false, std::sync::atomic::Ordering::Relaxed);
+        uf_app::init(a)
+    });
+    match started {
+        Ok(false) => {} // ein anderer Auftrag oder das Fenster war schneller
+        Ok(true) => uf_core::uflog!("hintergrund", "Unforget ohne Fenster gestartet (Sichern im Hintergrund)"),
         Err(e) => uf_core::uflog!("fehler", "Start ohne Fenster: {e}"),
     }
 }

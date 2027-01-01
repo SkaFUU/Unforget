@@ -24,7 +24,7 @@ Website: https://www.mt-automation.at/unforget/ · Herunterladen: [neueste Versi
 - **Bewegte Fotos** spielen ab (Pixel, ältere Pixel „MVIMG“, Samsung, iPhone Live Photo).
 - **Orte:** Karte mit Zonen (Zuhause, Dienstort, benannte Orte) und automatische Alben für Urlaube, Ausflüge und Dienstreisen.
 - **Inhalt:** Fotos nach dem finden, was darauf zu sehen ist (Traktor, Pferd, Sonnenuntergang …), in vielen Sprachen – mit SigLIP 2, auf PC und Server eingebaut, am Handy als Zusatzpaket ([tools/clip-model](tools/clip-model/README.md)).
-- **Personen:** Gesichter werden auf PC oder Server erkannt (YuNet + SFace) und gruppiert; einmal benannt, erkennt Unforget sie wieder. Die Namen kommen mit dem Abgleich aufs Handy.
+- **Personen:** Gesichter werden auf PC oder Server erkannt (YuNet + SFace) und gruppiert. Einmal benannt, ordnet Unforget ähnliche Gesichter von selbst zu und fragt nur, wenn es unsicher ist. Die Namen kommen mit dem Abgleich aufs Handy.
 - **Bearbeiten:** zuschneiden, drehen, spiegeln, geraderichten – das Original ist zurückholbar.
 - **Suche und Filter:** Personen, Zeitraum, Kamera, Foto/Video, Album, Standort – zusammen mit der Inhaltssuche.
 
@@ -46,6 +46,7 @@ Website: https://www.mt-automation.at/unforget/ · Herunterladen: [neueste Versi
 
 - Handy mit dem PC oder eigenen Server per QR-Code verbinden. Je Ordner wählen: laufend sichern, einmal übertragen oder aus.
 - Neue Fotos sind sofort in der Galerie und werden im Hintergrund gesichert, mit Benachrichtigung, standardmäßig nur im WLAN – alle Dateiarten, nicht nur Fotos.
+- Im eigenen WLAN ist ein neues Foto meist nach wenigen Sekunden am PC oder Server, auch wenn Unforget am Handy zu ist. Das Aktualisieren-Zeichen in „Fotos“ holt neue Fotos auf Knopfdruck.
 - Einzelne Dateien übertragen oder aus anderen Apps **Teilen → Unforget**.
 - Direkt im eigenen Netz, Ende-zu-Ende verschlüsselt, ohne Cloud und ohne Online-Speicher.
 - Namen, Alben, Favoriten und Korrekturen gleichen sich in beide Richtungen ab.

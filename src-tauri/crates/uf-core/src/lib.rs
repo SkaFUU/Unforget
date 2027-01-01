@@ -3,6 +3,7 @@
 // die App nutzt dieselbe SQLite-Anbindung (z. B. syncnet.rs)
 pub use image;
 pub use rusqlite;
+pub mod autosync;
 pub mod albums;
 pub mod analyze;
 pub mod audit;

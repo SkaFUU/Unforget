@@ -123,6 +123,7 @@
         <div id="tlOrder" class="seg" hidden title="Reihenfolge der Suchtreffer"><button data-o="score">Beste zuerst</button><button data-o="date">Nach Datum</button></div>
         <div class="grow"></div>
         <input id="tlSearch" type="search" placeholder="Suchen: Traktor, Person, Ort …" title="Strg+F" aria-label="Fotos durchsuchen">
+        <button id="tlSync" class="ibtn" hidden title="Neue Fotos vom Handy holen"><svg class="ic"><use href="#i-sync"/></svg></button>
         <button id="tlBackup" class="ibtn" title="Sichern"><svg class="ic"><use href="#i-backup"/></svg><i class="nav-dot" hidden></i></button>
         <button id="tlFilterBtn" class="mob-only" aria-expanded="false" title="Filter: Favoriten, Personen, Zeitraum, Kamera, Foto/Video, Album, Standort"><svg class="ic"><use href="#i-filter"/></svg><span class="n"></span></button>
         <!-- Zoom: eine Stufe fuer Kachelgroesse und Tag/Monat/Jahr (Strg+Mausrad, zwei Finger) -->
@@ -183,8 +184,7 @@
       <header class="vbar">
         <h1>Personen</h1><span id="pplInfo" class="hint"></span>
         <div class="grow"></div>
-        <button id="pplUndo" class="ibtn" title="Rückgängig (Strg+Z)" disabled><svg class="ic"><use href="#i-undo"/></svg></button>
-        <button id="pplQuiz" class="primary">Schnell zuordnen</button>
+        <button id="pplUndo" class="ibtn" title="Rückgängig (Strg+Z)" disabled hidden><svg class="ic"><use href="#i-undo"/></svg></button>
         <button id="pplMore" class="ibtn" aria-haspopup="menu" title="Weitere Aktionen"><svg class="ic"><use href="#i-more"/></svg></button>
       </header>
       <div id="pplBox" class="scroll"></div>
@@ -369,6 +369,7 @@
 <script src="js/qrscan.js"></script>
 <script src="js/backup.js"></script>
 <script src="js/transfer.js"></script>
+<script src="js/fetch.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/account.js"></script>
 <script src="js/nas.js"></script>
